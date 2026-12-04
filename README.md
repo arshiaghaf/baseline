@@ -90,7 +90,6 @@ Contributions are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md), follow
 
 Developer documentation:
 
-- [Architecture](docs/ARCHITECTURE.md)
 - [Continuous Integration](docs/CI.md)
 - [Validation](docs/VALIDATION.md)
 

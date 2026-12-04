@@ -35,6 +35,26 @@ module.exports = [
     }
   },
   {
+    files: ["src/renderer/**/*.{ts,tsx}"],
+    languageOptions: { globals: { window: "readonly", self: "readonly" } },
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: ["electron", "child_process", "fs", "fs/promises", "http", "https", "net", "tls"],
+          patterns: ["node:*", "**/main/**", "**/preload"]
+        }
+      ],
+      "no-restricted-globals": [
+        "error",
+        {
+          globals: ["fetch", "XMLHttpRequest", "WebSocket", "EventSource", "process"],
+          checkGlobalObject: true
+        }
+      ]
+    }
+  },
+  {
     files: ["build-support/**/*.cjs"],
     languageOptions: { sourceType: "commonjs" },
     rules: { "@typescript-eslint/no-require-imports": "off" }

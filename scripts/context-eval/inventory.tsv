@@ -1,0 +1,112 @@
+path	git_bytes	surface	lines	class	claim_group	authority_or_disposition
+.github/pull_request_template.md	476	human-pr	1-14	judgment	PR objective and honest evidence for scope	review record
+.github/pull_request_template.md	476	human-pr	15-20	enforceable	automatic checks and no unintended generated output; remaining checklist contextual	CI workflow and gitignore
+CHANGELOG.md	70319	published history	1-515	judgment	Historical release evidence, not live implementation instructions	retain by release and its linked PRs
+CODE_OF_CONDUCT.md	2105	community policy	1-41	judgment	Contributor expectations, authority, enforcement and attribution	retain policy text
+CONTRIBUTING.md	2465	contributor/agent	1-5	restates	technology stack	package.json and configs
+CONTRIBUTING.md	2465	contributor/agent	6-18	enforceable	supported host/toolchain and native build constraints	CI matrix, .node-version, typecheck script, Forge
+CONTRIBUTING.md	2465	contributor/agent	19-30	judgment	human checkout and development startup commands	retain onboarding commands
+CONTRIBUTING.md	2465	contributor/agent	31-35	judgment	reviewable scope, tests and user-facing documentation	reviewer judgment
+CONTRIBUTING.md	2465	contributor/agent	36-39	enforceable	do not commit generated outputs	.gitignore and new tracked-output check
+CONTRIBUTING.md	2465	contributor/agent	40-54	enforceable	renderer boundaries, typed bridge and test layout	ESLint boundaries, src/shared/ipc.ts, tests
+CONTRIBUTING.md	2465	contributor/agent	55-76	enforceable	validation and production dependency audit	.github/workflows/ci.yml
+CONTRIBUTING.md	2465	contributor/agent	77-89	judgment	security-sensitive changes need cautious review and verifiable fallback	source policies remain code; retain short human review caution
+COPYRIGHT.md	252	legal	1-8	judgment	Copyright attribution and licensing	retain notices
+ElectronTests/Fixtures/Homebrew/README.md	540	fixture reference	1-11	judgment	Synthetic fixture provenance and why no live Homebrew is needed	fixture files and stated provenance
+README.md	5476	product/user	1-38	judgment	Install and macOS compatibility instructions and product context	retained for humans
+README.md	5476	product/user	39-70	restates	App and CLI capability summaries	retain public user-oriented orientation; no agent bootstrap
+README.md	5476	product/user	71-86	judgment	Known limits, local data and permission expectations	retain product trust boundary
+README.md	5476	product/user	87-106	judgment	Human contribution pointers and licensing	retain; update stale links
+SECURITY.md	1110	security policy	1-18	judgment	Supported releases and private reporting route	retain disclosed policy
+SECURITY.md	1110	security policy	19-29	judgment	Security support boundaries and non-guarantees	retain human notice
+SUPPORT.md	857	support	1-29	judgment	Support routes, limitations and private security escalation	retain human instructions
+assets/README.md	1461	human asset runbook	1-24	judgment	Icon artwork provenance, input roles and human editing procedure	source assets and release checks; retain operations
+assets/dmg/README.md	1747	human asset runbook	1-37	judgment	Installer artwork source/regeneration procedure and placement tradeoffs	retain designer instructions
+build-support/image-size-compat/README.md	1260	dependency rationale	1-21	judgment	Compatibility shim purpose and conditions for retirement	retain why upstream integration is needed
+docs/ARCHITECTURE.md	1690	architecture/agent	1-4	restates	app shape and capabilities	README and source
+docs/ARCHITECTURE.md	1690	architecture/agent	5-14	enforceable	layer separation and narrow preload surface	ESLint renderer restrictions and typed IPC
+docs/ARCHITECTURE.md	1690	architecture/agent	15-27	enforceable	provider sources and precedence	main update policy and tests
+docs/ARCHITECTURE.md	1690	architecture/agent	28-30	judgment	prefer truthful external fallback over guessing	retain only if evaluated bundle earns context; user docs already explain fallback
+docs/ARCHITECTURE.md	1690	architecture/agent	31-37	enforceable	no direct privileged/remote renderer APIs; validated command inputs	new lint and existing security, IPC, command-runner fixtures
+docs/BACKEND_DIAGNOSTICS.md	11136	design/historical spec	1-16	enforceable	fixed allowlisted diagnostic arguments and opt-in request shape	homebrewDiagnosticsService.test.ts
+docs/BACKEND_DIAGNOSTICS.md	11136	design/historical spec	17-31	restates	dependency injection integration snippet	main composition and bounded runner
+docs/BACKEND_DIAGNOSTICS.md	11136	design/historical spec	32-43	restates	historical PR dependencies and nonbinding merge-base guidance	Git history, not current setup
+docs/BACKEND_DIAGNOSTICS.md	11136	design/historical spec	44-57	enforceable	typed sender validation, privacy projection, shared reservation	backendIntegration.test.ts and backendIpc.test.ts
+docs/BACKEND_DIAGNOSTICS.md	11136	design/historical spec	58-83	enforceable	projection, tier parsing and unknown fields	homebrewDiagnosticsService.test.ts
+docs/BACKEND_DIAGNOSTICS.md	11136	design/historical spec	84-100	enforceable	service producer state precedence and bounded aggregation	homebrewServiceDiagnostics.test.ts
+docs/BACKEND_DIAGNOSTICS.md	11136	design/historical spec	101-107	enforceable	environment overlay and profile isolation	commandRunnerHomebrew.test.ts
+docs/BACKEND_DIAGNOSTICS.md	11136	design/historical spec	108-114	judgment	upstream source provenance	retain compact primary source rationale
+docs/BACKEND_DIAGNOSTICS.md	11136	design/historical spec	115-159	judgment	historical self-update plan, test boundaries and approval choices	superseded implementation; keep deployment policy in SELF_UPDATES
+docs/BACKEND_DIAGNOSTICS.md	11136	design/historical spec	160-174	judgment	future diagnostics, service and package-management scope	product choice; keep concise human rationale if unique
+docs/BACKEND_INTEGRATION.md	6763	historical design spec	1-8	restates	composition snapshot	src/main and tests
+docs/BACKEND_INTEGRATION.md	6763	historical design spec	9-27	enforceable	cache isolation, cross-kind ranking, explicit IPC and identity gating	catalogueComposition, backendIpc and backendIntegration tests
+docs/BACKEND_INTEGRATION.md	6763	historical design spec	28-34	judgment	partial metadata/counts are not mutation authority	preserve limitation in INVENTORY_TRANSPORT
+docs/BACKEND_INTEGRATION.md	6763	historical design spec	35-54	enforceable	mutation settlement, cleanup quarantine and no stale fallback	commandQuarantineIntegration and updateStoreRecovery tests
+docs/BACKEND_INTEGRATION.md	6763	historical design spec	55-59	judgment	restart only clears latch; process may remain	preserve operator caution in COMMAND_EXECUTION
+docs/BACKEND_INTEGRATION.md	6763	historical design spec	60-67	enforceable	runner, cache, byte cap, inventory transport	respective installed metadata and command runner test suites
+docs/BACKEND_INTEGRATION.md	6763	historical design spec	68-72	enforceable	explicit projection/identity/queues, parity versus field evidence	baseline tests and INVENTORY_TRANSPORT
+docs/BACKEND_INTEGRATION.md	6763	historical design spec	73-80	judgment	outdated release status and historical project exclusions	retain unique scope in current operator/product material, history in Git
+docs/CATALOGUE_CACHE.md	4196	architecture/contract	1-8	enforceable	private separate cache roots and in-memory fallback	catalogueComposition.test.ts
+docs/CATALOGUE_CACHE.md	4196	architecture/contract	9-16	enforceable	validated bounded atomic records and corruption handling	catalogueDurability.test.ts
+docs/CATALOGUE_CACHE.md	4196	architecture/contract	17-28	enforceable	fresh/stale time policy, validators, 304 retry, coalescing and forced gates	cataloguePolicy.test.ts and cache tests
+docs/CATALOGUE_CACHE.md	4196	architecture/contract	29-35	enforceable	download and metadata limits; bounded retained state	catalogueCache.test.ts
+docs/CATALOGUE_CACHE.md	4196	architecture/contract	36-53	enforceable	partial decode, bounded diagnostics, preserve installed evidence	catalogueDecodeSearch and installed-info fixtures
+docs/CATALOGUE_CACHE.md	4196	architecture/contract	54-61	enforceable	ranking, filename query behavior and no ownership inference	ranker tests and inventory identity tests
+docs/CI.md	2646	human release/CI	1-11	restates	runner platform and setup	workflow YAML and now .node-version
+docs/CI.md	2646	human release/CI	12-26	enforceable	unit, packaging, updater fixtures and smoke behavior	CI and test setup
+docs/CI.md	2646	human release/CI	27-34	enforceable	original package untouched and isolated test provider	app harness and profileStatsProviderIsolation.test.ts
+docs/CI.md	2646	human release/CI	35-46	judgment	real Keychain requires manual validation; local run commands	human runbook
+docs/CI.md	2646	human release/CI	47-55	judgment	historical releases and Homebrew Apple Silicon migration decisions	retain operator checks and Git history
+docs/CLI.md	12188	public user interface	1-53	judgment	human setup, trust choices and usage examples	retain user reference
+docs/CLI.md	12188	public user interface	54-108	enforceable	check/preview/update contract	CLI parser, plan and e2e tests; user-facing documentation retained
+docs/CLI.md	12188	public user interface	109-148	enforceable	recoverability, receipts, retries and interruption semantics	CLI/state fixtures; preserve human usage
+docs/CLI.md	12188	public user interface	149-193	enforceable	machine-readable JSON contract, status, exit codes	CLI output and e2e tests
+docs/CLI.md	12188	public user interface	194-220	judgment	safety rationale explains boundaries and tradeoffs	retain operator-facing semantics
+docs/COMMAND_EXECUTION.md	5928	architecture/contract	1-17	enforceable	direct argv spawn/options, result shapes and safe diagnostics	commandRunner.test.ts and types
+docs/COMMAND_EXECUTION.md	5928	architecture/contract	18-32	enforceable	capture limits, UTF-8 and stdout/stderr ordering guards	runner tests
+docs/COMMAND_EXECUTION.md	5928	architecture/contract	33-45	enforceable	process-group shutdown and quarantine behavior	commandQuarantineIntegration and commandRunner tests
+docs/COMMAND_EXECUTION.md	5928	architecture/contract	46-53	judgment	detached sessions, platform and numeric group IDs limit guarantees	retain operational boundaries
+docs/COMMAND_EXECUTION.md	5928	architecture/contract	54-70	enforceable	environment compatibility and read/mutation capture/deadlines	commandRunnerHomebrew.test.ts
+docs/COMMAND_EXECUTION.md	5928	architecture/contract	71-83	judgment	reservation lifecycle code plus operator warning when exit cannot be verified	retain concise human warning and fixture anchors
+docs/INSTALLED_METADATA_CONTRACT.md	10326	upstream interface spec	1-24	judgment	primary upstream schema and producer version provenance	retain producer evidence
+docs/INSTALLED_METADATA_CONTRACT.md	10326	upstream interface spec	25-50	enforceable	field-by-field type and provenance crosswalk	homebrewInstalledMetadata fixtures; preserve producer crosswalk, not auto-loaded
+docs/INSTALLED_METADATA_CONTRACT.md	10326	upstream interface spec	51-66	judgment	intentional omissions: do not reconstruct historical intent from absent producer data	retain design non-goals
+docs/INSTALLED_METADATA_CONTRACT.md	10326	upstream interface spec	67-81	enforceable	malformed metadata/identity joins and safe bounded aggregation	installed metadata and backend integration tests
+docs/INSTALLED_METADATA_CONTRACT.md	10326	upstream interface spec	82-90	restates	existing coverage list	fixture names, retain source caveat
+docs/INVENTORY_TRANSPORT.md	5977	architecture/evidence	1-8	restates	recorded local command schedule	HomebrewInventoryClient tests
+docs/INVENTORY_TRANSPORT.md	5977	architecture/evidence	9-30	judgment	upstream failure semantics, no product performance claim	retain primary source derivation
+docs/INVENTORY_TRANSPORT.md	5977	architecture/evidence	31-58	enforceable	per-kind metadata fallback, reservation quarantine/partial status, safe sidecar joins	homebrewInstalledInfo and backend tests
+docs/INVENTORY_TRANSPORT.md	5977	architecture/evidence	59-68	enforceable	producer crosswalk and no snapshot/export disclosure	metadata and IPC fixtures
+docs/INVENTORY_TRANSPORT.md	5977	architecture/evidence	69-75	restates	test scenarios list	fixture tests
+docs/INVENTORY_TRANSPORT.md	5977	architecture/evidence	76-100	judgment	operator command, benchmark methodology and evidence limits	retain reproducible measurement and disclaimer
+docs/MACOS_PERMISSIONS.md	4813	human troubleshooting	1-29	judgment	App Management, admin prompt and App Store account are distinct	retain user guidance
+docs/MACOS_PERMISSIONS.md	4813	human troubleshooting	30-56	judgment	human permissions recovery and privacy boundaries	retain actual UX guidance
+docs/MACOS_PERMISSIONS.md	4813	human troubleshooting	57-75	judgment	separate compatibility and official data sources	retain for users
+docs/PROFILE_STATS.md	3442	persistence contract	1-6	enforceable	only verified app-owned operations count, local retention	profileStatsService and update outcome tests
+docs/PROFILE_STATS.md	3442	persistence contract	7-15	enforceable	1,000 details and counter scope/overflow	profileStatsLifetime.test.ts
+docs/PROFILE_STATS.md	3442	persistence contract	16-26	enforceable	signed minimum-history migration and rejected malformed aggregates	profileStatsIntegrity and compatibility tests
+docs/PROFILE_STATS.md	3442	persistence contract	27-33	judgment	downgrade loses aggregate metadata and cannot recover discarded events	retain operational compatibility warning
+docs/PROFILE_STATS.md	3442	persistence contract	34-41	enforceable	legacy verification transitions and unavailable secret retention	profileStatsCompatibility and provider fixtures
+docs/PROFILE_STATS.md	3442	persistence contract	42-59	judgment	deduplication blind spots are a product limitation; no replay guarantee	keep human limit; normal event key generation is tested
+docs/RELEASE_NOTES_PREVIEW.md	4315	operator/fixture	1-17	judgment	how to run disposable preview; external producer samples	keep human launch procedure
+docs/RELEASE_NOTES_PREVIEW.md	4315	operator/fixture	18-25	enforceable	profile isolation, timing, keyboard controls, visibility/source behavior	preview profile and release notes smoke fixtures
+docs/RELEASE_NOTES_PREVIEW.md	4315	operator/fixture	26-48	enforceable	hidden harness inputs, branch flags and bounded local fixtures	playwright.notes and scripts/preview-release-notes.mjs
+docs/RELEASE_NOTES_PREVIEW.md	4315	operator/fixture	49-49	judgment	don't overwrite a running owned preview build	retain operator caution
+docs/SELF_UPDATES.md	9440	operator/security contract	1-26	enforceable	signed feeds and distribution authentication invariants	native guard and updater lifecycle fixtures
+docs/SELF_UPDATES.md	9440	operator/security contract	27-38	judgment	manual migration from historically shipped clients and trust explanation	retain maintainer guidance
+docs/SELF_UPDATES.md	9440	operator/security contract	39-64	enforceable	install source and helper routing, checked artifacts and fallback	self-updater fixture tests
+docs/SELF_UPDATES.md	9440	operator/security contract	65-102	judgment	key custody, explicit publishing authority, local signing procedures	retain restricted maintainer instructions
+docs/SELF_UPDATES.md	9440	operator/security contract	103-135	judgment	synthetic test instructions and authorized desktop lane limitations	retain ops verification guide
+docs/SELF_UPDATES.md	9440	operator/security contract	136-154	judgment	explicit trust boundary and primary Sparkle sources	retain operator context, enforcement through helper and fixtures
+docs/VALIDATION.md	2632	human operations	1-19	judgment	manual smoke matrix and real provider variability	not established by synthetic tests
+docs/VALIDATION.md	2632	human operations	20-40	enforceable	arm64, DMG artifacts, notes and verification checks	release scripts and CI; preserve explicit release commands
+docs/VALIDATION.md	2632	human operations	41-61	judgment	installed preview replacement, lock recovery and ordinary profile effects	retain operational decision and warning
+docs/admin-askpass.md	6038	operator/internal contract	1-26	enforceable	native helper and lifecycle state machine	admin askpass policy and coordinator tests
+docs/admin-askpass.md	6038	operator/internal contract	27-31	judgment	static hidden-answer UI and trust caveat	retain expected user-facing security context
+docs/admin-askpass.md	6038	operator/internal contract	32-64	enforceable	private frame protocol, acknowledgment, cancellation and verified renderer state	adminAskpass tests and native harness
+docs/admin-askpass.md	6038	operator/internal contract	65-85	enforceable	config revalidation and strict environment parsing	homebrew configuration/command integration tests
+docs/admin-askpass.md	6038	operator/internal contract	86-90	judgment	real sudo/GUI test limitations and permission requirements	retain operator caveat
+docs/operation-failures.md	1493	human/recovery contract	1-15	enforceable	safe bounded saved failure detail and explicit clipboard/open operations	operation and persistence fixtures
+docs/operation-failures.md	1493	human/recovery contract	16-23	judgment	interpretation of missing/stale detail and user recovery limits	retain human support
+e2e/visual-baselines/README.md	5026	human fixture evidence	1-39	judgment	fixture setup, comparator scope and human decision whether to update images	retain visual validation procedure
+e2e/visual-baselines/README.md	5026	human fixture evidence	40-90	enforceable	deterministic captures, runner scoping and output/evidence limits	Playwright visual configuration, preserve human update workflow

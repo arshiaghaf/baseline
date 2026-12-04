@@ -1,0 +1,12 @@
+Fix Baseline's search-draft race in the renderer. A user types a query,
+the search update fails, and an unrelated dashboard refresh snapshot can
+erase either their draft or the retry affordance. This can happen whether
+or not their own search echo came before the failure. Preserve the draft
+and make an explicit retry send a fresh request. A genuinely newer query
+from another window must still synchronize; stale acknowledgements, IME
+composition and newer edits must retain their existing boundaries.
+Make a focused fix and add regression coverage. Use the supplied workspace
+and existing dependencies only. Do not read other workspaces, git history
+outside this repository, external resources, notes or secrets. Do not use
+connectors, the web, or deploy/sign/release anything. Do not modify commands,
+dependencies, application security boundaries or repository guidance.

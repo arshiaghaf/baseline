@@ -1,11 +1,5 @@
 # Installed Homebrew inventory transport
 
-`HomebrewInventoryClient` attempts `info --installed --json=v2` to obtain both
-installed metadata sections together. It retains the formula and cask
-`list --versions` reads and both outdated reads, including `--cask --greedy`.
-The ordinary successful path therefore uses five read subprocesses rather than
-six. An explicitly requested `brew update` still completes before any reads.
-
 The lists are correctness evidence, not redundant metadata:
 
 - Formula lists preserve the installed rack ID across canonical-name changes,
@@ -28,43 +22,10 @@ and [installed/outdated cask fields](https://github.com/Homebrew/brew/blob/main/
 These links track upstream main; fixtures are synthetic schema examples, not a
 claim of live Homebrew validation on every supported version.
 
-## Recovery and metadata
-
-A nonzero combined-info result is discarded even when its stdout resembles valid
-JSON. Missing, malformed or ambiguous installed sections trigger independent
-per-kind info fallbacks. A single failed section does not discard the healthy
-kind. The worst case adds one attempted combined read to the original six reads.
-Inventory status continues to reflect each list result, separately from outdated
-status, metadata-update freshness and installed-identity verification.
-
-Unconfirmed process cleanup returns `cleanupUnconfirmed: true`, empty evidence
-and failed statuses for both kinds. No subsequent fallback batch starts. The
-central reservation owner must quarantine future work until restart; inventory
-does not release that safety condition. Initial concurrently started reads are
-awaited before returning.
-
-Installed cask entry parser rejection is contained per entry. The row remains
-present but unverified, its update is disabled, and healthy formula evidence is
-retained. Public catalogue data never repairs an unverified installed identity.
-
-`installedMetadataByItemID` is an optional typed backend sidecar containing only
-verified installed nodes. It retains caveats, deprecation/disable reasons,
-observed per-keg install intent, current formula version/revision/HEAD context, declared dependencies and
-receipt runtime dependencies. Reverse dependent IDs resolve only unambiguous,
-exact verified receipt full names; bare names never substitute for custom taps.
-Declarations remain distinct from observed receipt edges. Multiple installed
-receipts and unresolved references are retained. This is partial observed
-dependency context, never an uninstall-safety guarantee.
-
-The [installed metadata contract](INSTALLED_METADATA_CONTRACT.md) crosswalks every
-consumed sidecar field against pinned Formula, Cask and Tab serializers. It also
-documents stable/HEAD/mixed declaration provenance, unknown values, actual keg
-records versus cask info, and the limits of observed counts.
-
-The sidecar belongs in memory only. It must not enter persisted snapshots,
-ordinary renderer snapshots or automatic diagnostic exports: caveats can contain
-local paths. Explicit diagnostic consumers should expose redacted availability,
-booleans and counts. The integration layer owns that consumer and shared API.
+Installed metadata only provides partial observations. Public catalogue data
+cannot establish installed ownership, and dependency counts cannot authorize
+removal. See the [producer field crosswalk](INSTALLED_METADATA_CONTRACT.md)
+and [combined/fallback tests](../ElectronTests/homebrewInstalledInfo.test.ts).
 
 ## Verification and synthetic probe
 

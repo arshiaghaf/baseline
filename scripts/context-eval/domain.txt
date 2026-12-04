@@ -1,0 +1,5 @@
+# Baseline
+Keep user drafts and recovery affordances when an unrelated refresh happens.
+User intent is local until main acknowledges it; a genuinely newer cross-window
+intent can supersede it. Preserve the narrow preload bridge. If a direct action
+cannot be verified, prefer a truthful actionable recovery to guessing.
