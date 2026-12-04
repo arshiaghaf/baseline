@@ -68,7 +68,7 @@
     "@vitejs/plugin-react": "^6.3.0",
     "@vitest/ui": "^5.1.2",
     "autoprefixer": "^10.7.1",
-    "electron": "^45.2.3",
+    "electron": "^45.5.0",
     "electron-installer-dmg": "^5.0.1",
     "eslint": "^10.16.0",
     "image-size": "file:build-support/image-size-compat",
