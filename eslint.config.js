@@ -36,6 +36,7 @@ module.exports = [
   },
   {
     files: ["src/renderer/**/*.{ts,tsx}"],
+    languageOptions: { globals: { window: "readonly", self: "readonly" } },
     rules: {
       "no-restricted-imports": [
         "error",
@@ -44,7 +45,13 @@ module.exports = [
           patterns: ["node:*", "**/main/**", "**/preload"]
         }
       ],
-      "no-restricted-globals": ["error", "fetch", "XMLHttpRequest", "WebSocket", "EventSource"]
+      "no-restricted-globals": [
+        "error",
+        {
+          globals: ["fetch", "XMLHttpRequest", "WebSocket", "EventSource", "process"],
+          checkGlobalObject: true
+        }
+      ]
     }
   },
   {

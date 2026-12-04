@@ -18,7 +18,8 @@ for (const [code, rule] of [
   ['import "node:fs";', "no-restricted-imports"],
   ['import "electron";', "no-restricted-imports"],
   ['import "../main/updateStore";', "no-restricted-imports"],
-  ['void fetch("https://example.invalid/");', "no-restricted-globals"]
+  ['void fetch("https://example.invalid/");', "no-restricted-globals"],
+  ['void window.fetch("https://example.invalid/");', "no-restricted-globals"]
 ]) {
   const [result] = await lint.lintText(code, { filePath });
   assert(result.messages.some((message) => message.ruleId === rule), `Expected ${rule}: ${code}`);
