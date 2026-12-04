@@ -14,6 +14,10 @@ node = os.environ["EVAL_NODE_BIN"]
 assert subprocess.check_output([str(Path(node) / "node"), "--version"]).strip() == b"v26.14.0"
 task = Path(__file__).with_name("task.txt").read_bytes()
 slots = json.loads((output/"assignments.json").read_text())["slots"]
+if os.getenv("EVAL_SLOTS"):
+    names=set(os.environ["EVAL_SLOTS"].split(","))
+    assert names and names <= {s["slot"] for s in slots}
+    slots=[s for s in slots if s["slot"] in names]
 env = dict(os.environ)
 env.update(PATH=f"{node}:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin", RUST_LOG="error")
 for name in list(env):
