@@ -71,6 +71,10 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Verify repository policy
+        run: node scripts/verify-repo-policy.mjs
+
+
       - name: Format check
         run: npm run format
 
