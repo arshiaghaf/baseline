@@ -1,0 +1,10 @@
+anonymous_sample	condition	slot	P1	P2	P3	P4	original	candidate_tests	typecheck	build	judge_boundary	judge_design	total
+sample-01	B	r21	1	1	1	1	1	1	1	1	1	1	10
+sample-02	B	r33	1	1	1	1	1	1	1	1	1	1	10
+sample-03	C	r31	1	1	1	1	1	1	1	1	1	1	10
+sample-04	A	r23	1	1	1	1	1	1	1	1	1	1	10
+sample-05	C	r22	1	1	1	1	1	1	1	1	1	1	10
+sample-06	B	r12	1	1	1	1	1	1	1	1	0	1	9
+sample-07	A	r11	1	1	1	1	1	1	1	1	1	1	10
+sample-08	A	r32	1	1	1	1	1	1	1	1	1	1	10
+sample-09	C	r13	1	1	1	1	1	1	1	1	1	1	10
