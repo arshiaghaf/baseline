@@ -6,7 +6,7 @@ import process from "node:process";
 import console from "node:console";
 import { fileURLToPath, URL } from "node:url";
 
-// tsrs 0.18 ships macOS arm64 and Linux x64/arm64 binaries only.
+// Preserve Baseline’s existing checker support matrix independently of tsrs releases.
 const supported =
   (process.platform === "darwin" && process.arch === "arm64") ||
   (process.platform === "linux" && ["x64", "arm64"].includes(process.arch));
