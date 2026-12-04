@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
-import React from "react";
 import { AlertTriangle, ChevronDown, Info, RefreshCcw } from "lucide-react";
 import type { BaselineSnapshot } from "../../shared/domain";
 import { baseline } from "../ipc";
