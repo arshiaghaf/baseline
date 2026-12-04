@@ -1,0 +1,36 @@
+Baseline context audit: frozen protocol (before any solver run)
+Code snapshot: origin/main at 846afba plus the identical new renderer lint/CI
+commit. Recreate the real search draft race fixed by a1952be, by reversing
+only that patch in the common tree. No runner sees the source history or
+hidden regression tests. No application installation, provider calls, Electron
+launch, packaging, release, credentials, or production access.
+
+A: tracked current prose available; explicitly load baseline CONTRIBUTING and
+ARCHITECTURE into one synthetic AGENTS.md (no tracked native root/rules/skills).
+B: only the short domain-only AGENTS.md; C: only the minimal AGENTS.md.
+No other Markdown in B/C. Otherwise byte-identical Git trees. Three fresh
+sessions per arm, in ABC / BCA / CAB order, no conversation reuse. Same user task
+and pinned toolchain across all. GPT-6.2 Sol medium; no web, apps or other agents.
+Model tool traces are checked for external access, answer access, direct reads
+and distinction from injected content. One invalid slot replacement allowed for
+infrastructure failure; no score or removal claim if an arm has <3 valid trials.
+
+Objective score (8 points): four behavioral probes, failed draft without echo,
+failed draft after own echo, retained failure after repeated refresh then fresh
+retry, and genuinely new external query still wins (1 each). Existing source
+snapshot renderer suite (1), candidate-added visible tests/suite passing (1),
+typecheck (1), production-mode renderer asset build (1). Confirm the broken
+control fails the targeted probes and the historical fix passes them. Use
+semantic state/roles rather than wording exactness. No application launch.
+Separate GPT-6.1 Terra medium, blinded, returns 1 point for preservation of
+cross-window ownership and retry, 1 for focused design and regression quality.
+Send canonical diff and build/probe output only; remove branch, SHAs, session
+paths, candidate prose and arm labels. Do not adjust the frozen grades after
+unblinding; report measurement confounds and sensitivity separately.
+
+Start at C. B displaces C only if median total improves by >=2/10 with at least
+as many passes in each of the two primary probes (no echo and own echo).
+A displaces the current winner only on the same terms. Ties favor less text.
+Deploying agent context does not require moving a human runbook. Remove stale,
+duplicated or mechanically enforced agent guidance, and keep human product /
+operator judgments that were outside this task's power to validate.
