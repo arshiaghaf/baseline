@@ -4602,9 +4602,6 @@ describe("truthful update success states", () => {
   });
 });
 
-describe("Homebrew empty copy scope", () => {
-});
-
 describe("permission introduction", () => {
   it("waits for saved preferences and keeps interrupted welcomes available", async () => {
     let load!: (value: BaselineSnapshot) => void;
