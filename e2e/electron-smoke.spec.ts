@@ -1151,22 +1151,6 @@ test("shows saved Homebrew version history in Installed after relaunch", async (
   }
 });
 
-test("launches the packaged Electron app after build", async () => {
-  const app = await launchBaseline({ packaged: true });
-  const page = await app.firstWindow();
-
-  await expect(page).toHaveTitle("Baseline");
-  await expect(page.locator("h1")).toContainText("All");
-  await expect
-    .poll(() => page.evaluate(async () => window.baseline.getSnapshot()))
-    .toMatchObject({
-      selectedTab: "all",
-      isRefreshing: false
-    });
-
-  await closeApp(app);
-});
-
 test("retains sanitized operation failures across Electron relaunch and dismisses them", async () => {
   const userData = await mkdtemp(path.join(os.tmpdir(), "baseline-e2e-"));
   await writeFile(

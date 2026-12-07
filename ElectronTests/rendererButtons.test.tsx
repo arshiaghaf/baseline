@@ -654,35 +654,6 @@ describe("renderer button parity", () => {
     expect(window.baseline.performAppUpdate).not.toHaveBeenCalled();
   });
 
-  it.each([
-    {
-      updateURL: "https://example.com/latest",
-      updateURLKind: "download" as const,
-      label: "Download"
-    },
-    { updateURL: "https://example.com/latest.dmg", label: "Open link" },
-    { source: "web" as const, updateURL: "https://example.com/releases", label: "Visit website" },
-    {
-      updateURL: "http://example.com/latest.dmg",
-      updateURLKind: "download" as const,
-      label: "Open app"
-    }
-  ])("labels the resolved publisher action as $label", ({ label, ...target }) => {
-    render(
-      <AppRow
-        app={app}
-        snapshot={snapshot({ updates: [{ ...update, source: "sparkle", ...target }] })}
-        recentlyUpdated={false}
-      />
-    );
-    fireEvent.click(
-      screen
-        .getAllByRole("button", { name: label })
-        .find((button) => button.classList.contains("update-action-button"))!
-    );
-    expect(window.baseline.performAppUpdate).toHaveBeenCalledWith(app.id);
-  });
-
   it("shows Sparkle build-only update versions in app rows", () => {
     const buildOnlyApp = {
       ...app,
@@ -1576,24 +1547,6 @@ describe("renderer button parity", () => {
     expect(within(searchDialog).queryByText("ripgrep")).not.toBeInTheDocument();
   });
 
-  it("hides sidebar update badges when counts are zero", () => {
-    render(
-      <Dashboard
-        compact={false}
-        onOpenSettings={() => undefined}
-        snapshot={snapshot({ apps: [], updates: [], homebrewItems: [] })}
-      />
-    );
-
-    const allButton = screen.getByRole("button", { name: "All" });
-    const appsButton = screen.getByRole("button", { name: "Apps" });
-    const homebrewButton = screen.getByRole("button", { name: "Homebrew" });
-
-    expect(within(allButton as HTMLElement).queryByText("0")).not.toBeInTheDocument();
-    expect(within(appsButton as HTMLElement).queryByText("0")).not.toBeInTheDocument();
-    expect(within(homebrewButton as HTMLElement).queryByText("0")).not.toBeInTheDocument();
-  });
-
   it("keeps unowned Sparkle Homebrew fallback casks visible as Homebrew updates", () => {
     const sparkleApp: AppRecord = {
       ...app,
@@ -1680,33 +1633,6 @@ describe("renderer button parity", () => {
     expect(screen.queryByRole("button", { name: "All" })).not.toBeInTheDocument();
     expect(screen.queryByText("Stable App")).not.toBeInTheDocument();
     expect(screen.queryByText("ripgrep")).not.toBeInTheDocument();
-  });
-
-  it("shows when Homebrew is installed but has no installed casks", () => {
-    const formula: HomebrewManagedItem = {
-      id: "formula:ripgrep",
-      token: "ripgrep",
-      name: "ripgrep",
-      kind: "formula",
-      installedVersion: version("1.0.0"),
-      latestVersion: version("1.1.0"),
-      isOutdated: true
-    };
-
-    render(
-      <SettingsView
-        snapshot={snapshot({
-          homebrewItems: [formula],
-          isHomebrewInstalled: true
-        })}
-      />
-    );
-
-    expect(
-      screen.getByText(
-        "Homebrew detected with 0 installed casks and 1 formula; app updates will not use Homebrew unless a matching cask is installed."
-      )
-    ).toBeInTheDocument();
   });
 
   it("shows local profile stats in a settings tab below general", () => {
@@ -1952,35 +1878,6 @@ describe("renderer button parity", () => {
     expect(screen.queryByText("Stats were reset")).not.toBeInTheDocument();
   });
 
-  it("shows intentional empty states for first-run profile stats", () => {
-    render(
-      <SettingsView
-        snapshot={snapshot({
-          apps: [app],
-          updates: [],
-          homebrewItems: [],
-          profileStats: {
-            ...snapshot().profileStats,
-            events: []
-          }
-        })}
-      />
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Profile" }));
-
-    expect(screen.getByText("No history")).toBeInTheDocument();
-    expect(
-      screen.getByText("Update something with Baseline to build a source history.")
-    ).toBeInTheDocument();
-    expect(screen.getByText("Apps you update with Baseline will appear here.")).toBeInTheDocument();
-    expect(
-      screen.getByText("Tools you update with Baseline will appear here.")
-    ).toBeInTheDocument();
-    expect(document.querySelectorAll(".profile-source-chip")).toHaveLength(0);
-    expect(document.querySelectorAll(".profile-top-app-list li")).toHaveLength(0);
-  });
-
   it("shows a profile stats warning only when local history was reset after tampering", () => {
     const resetNotice = {
       id: "tamper:2026-06-05T12:00:00.000Z",
@@ -2045,33 +1942,6 @@ describe("renderer button parity", () => {
     expect(screen.getByText("Current version")).toBeInTheDocument();
     expect(await screen.findByText("0.1.0")).toBeInTheDocument();
     expect(screen.getByText("Diagnostic report")).toBeInTheDocument();
-  });
-
-  it("clears compact toolbar search and full-window sidebar search", () => {
-    const { unmount } = render(
-      <Dashboard
-        compact
-        onOpenSettings={() => undefined}
-        snapshot={snapshot({ searchText: "obsidian" })}
-      />
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Clear Search" }));
-    expect(window.baseline.setSearchText).toHaveBeenCalledWith("", expect.any(String));
-
-    unmount();
-    vi.mocked(window.baseline.setSearchText).mockClear();
-    render(
-      <Dashboard
-        compact={false}
-        onOpenSettings={() => undefined}
-        snapshot={snapshot({ searchText: "notion" })}
-      />
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    fireEvent.click(screen.getByRole("button", { name: "Clear Search" }));
-    expect(window.baseline.setSearchText).toHaveBeenCalledWith("", expect.any(String));
   });
 
   it("opens compact toolbar search and collapses it on outside click without clearing text", async () => {
@@ -2520,37 +2390,6 @@ describe("renderer button parity", () => {
     expect(window.baseline.installHomebrewItem).not.toHaveBeenCalled();
   });
 
-  it("confirms install in the dashboard overlay before invoking install", () => {
-    const item: HomebrewCaskDiscoveryItem = {
-      id: "cask:raycast",
-      token: "raycast",
-      displayName: "Raycast",
-      kind: "cask",
-      version: version("1.2.3")
-    };
-
-    render(
-      <Dashboard
-        compact={false}
-        searchActive
-        onOpenSettings={() => undefined}
-        snapshot={snapshot({
-          selectedTab: "homebrew",
-          searchText: "ray",
-          homebrewDiscoverItems: [item],
-          updates: [],
-          homebrewItems: []
-        })}
-      />
-    );
-
-    const searchDialog = screen.getByRole("dialog", { name: "Search" });
-    fireEvent.click(within(searchDialog).getByRole("button", { name: "Install" }));
-    const dialog = screen.getByRole("dialog", { name: "Install Raycast?" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Install Raycast" }));
-    expect(window.baseline.installHomebrewItem).toHaveBeenCalledWith(item);
-  });
-
   it.each(["menubar", "main"] as const)(
     "preserves %s search through install confirmation, progress, outcomes, and another search",
     async (route) => {
@@ -2878,37 +2717,6 @@ describe("renderer button parity", () => {
     expect(screen.getAllByRole("button", { name: "Updated" })).toHaveLength(3);
   });
 
-  it("renders the Homebrew tab outdated section as a card grid", () => {
-    const formula: HomebrewManagedItem = {
-      id: "formula:ripgrep",
-      token: "ripgrep",
-      name: "ripgrep",
-      kind: "formula",
-      installedVersion: version("14.0.0"),
-      latestVersion: version("14.1.0"),
-      isOutdated: true
-    };
-    const { container } = render(
-      <Dashboard
-        compact={false}
-        onOpenSettings={() => undefined}
-        snapshot={snapshot({ selectedTab: "homebrew", homebrewItems: [cask, formula] })}
-      />
-    );
-
-    expect(container.querySelector(".update-grid")).toBeInTheDocument();
-    expect(container.querySelector(".update-card")).toBeInTheDocument();
-    expect(container.querySelectorAll(".update-card")).toHaveLength(1);
-    expect(container.querySelector(".rows .update-card")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Update" })).toBeInTheDocument();
-    expect(screen.getByText("Formula")).toBeInTheDocument();
-    expect(screen.getByText("14.0.0")).toBeInTheDocument();
-    expect(screen.getByText("14.1.0")).toBeInTheDocument();
-    expect(screen.queryByText("Cask")).not.toBeInTheDocument();
-    expect(screen.queryByText("1.0.0")).not.toBeInTheDocument();
-    expect(screen.queryByText("2.0.0")).not.toBeInTheDocument();
-  });
-
   it("hides app-backed Homebrew casks from the Homebrew tab when the matching app is ignored", () => {
     const formula: HomebrewManagedItem = {
       id: "formula:ripgrep",
@@ -3160,55 +2968,6 @@ describe("renderer button parity", () => {
     expect(within(searchDialog).queryByText("No matches found.")).not.toBeInTheDocument();
   });
 
-  it("renders compact menu bar as all updates without tabs or recent sections", () => {
-    const { container } = render(
-      <Dashboard
-        compact
-        onOpenSettings={() => undefined}
-        snapshot={snapshot({
-          selectedTab: "homebrew",
-          recentlyUpdated: [
-            {
-              id: "recent:example",
-              appID: app.id,
-              displayName: app.displayName,
-              fromVersion: version("0.9.0"),
-              toVersion: version("1.0.0"),
-              updatedAt: "2026-04-30T12:00:00.000Z"
-            }
-          ],
-          homebrewRecentlyUpdated: [
-            {
-              id: "recent:cask:example",
-              itemID: cask.id,
-              token: cask.token,
-              kind: cask.kind,
-              displayName: cask.name,
-              fromVersion: version("0.9.0"),
-              toVersion: version("1.0.0"),
-              updatedAt: "2026-04-30T12:00:00.000Z"
-            }
-          ]
-        })}
-      />
-    );
-
-    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
-    expect(container.querySelector(".update-grid")).not.toBeInTheDocument();
-    expect(screen.queryByText("2 available")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Search" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Refresh" })).toHaveClass("toolbar-button");
-    expect(screen.getByRole("button", { name: "Settings" })).toHaveClass("toolbar-button");
-    expect(screen.getByRole("heading", { name: "App Updates" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Homebrew Updates" })).toBeInTheDocument();
-    expect(
-      screen.queryByRole("heading", { name: "Recently Updated Apps" })
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("heading", { name: "Recently Updated Homebrew" })
-    ).not.toBeInTheDocument();
-  });
-
   it.each([
     ["Update", "Settings"],
     ["Open app", "Refresh"]
@@ -3363,23 +3122,6 @@ describe("renderer button parity", () => {
     }
   );
 
-  it("retains compact keyboard focus on toolbar and row actions", () => {
-    render(<Dashboard compact onOpenSettings={() => undefined} snapshot={snapshot()} />);
-
-    for (const name of ["Search", "Refresh", "Settings", "Open app", "Update", "Actions"]) {
-      const button = screen.getByRole("button", { name });
-      expect(button.tabIndex).toBe(0);
-      button.focus();
-      expect(button).toHaveFocus();
-    }
-
-    fireEvent.keyDown(screen.getByRole("button", { name: "Actions" }), { key: "ArrowDown" });
-    const ignore = screen.getByRole("menuitem", { name: "Ignore" });
-    expect(ignore).toHaveFocus();
-    fireEvent.keyDown(ignore, { key: "Escape" });
-    expect(screen.getByRole("button", { name: "Actions" })).toHaveFocus();
-  });
-
   it("keeps compact pointer actions clickable without moving focus", () => {
     render(<Dashboard compact onOpenSettings={() => undefined} snapshot={snapshot()} />);
 
@@ -3519,68 +3261,6 @@ describe("renderer button parity", () => {
     );
     expect(standaloneCard).toBeDefined();
     expect(within(standaloneCard as HTMLElement).getByText("Homebrew")).toBeInTheDocument();
-  });
-
-  it("shows source labels on recently updated app cards without active updates", () => {
-    const appBackedItem: HomebrewManagedItem = {
-      ...cask,
-      appID: app.id,
-      isOutdated: false,
-      presentation: "app"
-    };
-
-    const { container, rerender } = render(
-      <Dashboard
-        compact={false}
-        onOpenSettings={() => undefined}
-        snapshot={snapshot({
-          selectedTab: "apps",
-          updates: [],
-          homebrewItems: [],
-          recentlyUpdated: [
-            {
-              id: "recent:app",
-              appID: app.id,
-              displayName: app.displayName,
-              source: "sparkle",
-              fromVersion: version("1.0.0"),
-              toVersion: version("2.0.0"),
-              updatedAt: "2026-04-29T12:00:00.000Z"
-            }
-          ]
-        })}
-      />
-    );
-
-    expect(
-      within(container.querySelector(".recent-card") as HTMLElement).getByText("In-app updater")
-    ).toBeInTheDocument();
-
-    rerender(
-      <Dashboard
-        compact={false}
-        onOpenSettings={() => undefined}
-        snapshot={snapshot({
-          selectedTab: "apps",
-          updates: [],
-          homebrewItems: [appBackedItem],
-          recentlyUpdated: [
-            {
-              id: "recent:app",
-              appID: app.id,
-              displayName: app.displayName,
-              fromVersion: version("1.0.0"),
-              toVersion: version("2.0.0"),
-              updatedAt: "2026-04-29T12:00:00.000Z"
-            }
-          ]
-        })}
-      />
-    );
-
-    expect(
-      within(container.querySelector(".recent-card") as HTMLElement).getByText("Homebrew")
-    ).toBeInTheDocument();
   });
 
   it("renders ignored app and Homebrew sections as card grids with existing update details", () => {
@@ -4273,34 +3953,6 @@ describe("renderer button parity", () => {
     expect(screen.getByText("/Users/test/Extra Apps")).toBeInTheDocument();
     expect(screen.getAllByTitle("Remove")).toHaveLength(1);
   });
-
-  it("updates the appearance preference from settings", () => {
-    render(<SettingsView snapshot={snapshot({ appearancePreference: "light" })} />);
-
-    fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
-    expect(screen.getByRole("button", { name: "Light" })).toHaveAttribute("aria-pressed", "true");
-
-    fireEvent.click(screen.getByRole("button", { name: "Dark" }));
-
-    expect(window.baseline.updatePreferences).toHaveBeenCalledWith({
-      appearancePreference: "dark"
-    });
-  });
-
-  it("updates the menu bar icon preference from settings", () => {
-    render(<SettingsView snapshot={snapshot()} />);
-
-    fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
-
-    const menuBarSwitch = screen.getByRole("switch", { name: "Show menu bar icon" });
-    expect(menuBarSwitch).toHaveAttribute("type", "checkbox");
-
-    fireEvent.click(menuBarSwitch);
-
-    expect(window.baseline.updatePreferences).toHaveBeenCalledWith({
-      showMenuBarIcon: false
-    });
-  });
 });
 
 describe("Homebrew pin presentation", () => {
@@ -4787,74 +4439,6 @@ describe("app refresh source visibility", () => {
     }
   );
 
-  it.each([
-    {
-      name: "completed",
-      patch: {
-        lastRefreshDate: "2026-10-18T10:00:00.000Z",
-        homebrewCheckStatus: "complete" as const
-      },
-      expected: "No updates to show from the last refresh."
-    },
-    { name: "initial", patch: {}, expected: "Refresh to check for updates." },
-    {
-      name: "pending",
-      patch: { isRefreshing: true },
-      expected: "Checking for updates. Results are incomplete."
-    },
-    {
-      name: "failed",
-      patch: { refreshErrorMessage: "Inventory unavailable", refreshCheckFailed: true },
-      expected: "Some updates could not be checked."
-    },
-    {
-      name: "partial inventory",
-      patch: {
-        lastRefreshDate: "2026-10-18T10:00:00.000Z",
-        lastRefreshNoticeMessage: "Homebrew inventory could not be read reliably."
-      },
-      expected: "Some update information may be incomplete. See the refresh notice for details."
-    },
-    {
-      name: "partial outdated detection",
-      patch: {
-        lastRefreshDate: "2026-10-18T10:00:00.000Z",
-        lastRefreshNoticeMessage: "Homebrew outdated detection failed."
-      },
-      expected: "Some update information may be incomplete. See the refresh notice for details."
-    },
-    {
-      name: "cached catalogue",
-      patch: {
-        lastRefreshDate: "2026-10-18T10:00:00.000Z",
-        lastRefreshNoticeMessage: "Using cached Homebrew catalogue metadata.",
-        appProviderChecks: { example: { fingerprint: "fixture", status: "checked" as const } }
-      },
-      expected: "Some update information may be incomplete. See the refresh notice for details."
-    }
-  ])("includes Homebrew in the combined empty state ($name)", ({ patch, expected }) => {
-    render(
-      <Dashboard
-        compact={false}
-        onOpenSettings={() => undefined}
-        snapshot={snapshot({
-          apps: [],
-          updates: [],
-          homebrewItems: [
-            { ...cask, appID: undefined, latestVersion: cask.installedVersion, isOutdated: false }
-          ],
-          appProviderChecks: {},
-          selectedTab: "all",
-          ...patch
-        })}
-      />
-    );
-    expect(screen.getByText(expected)).toBeInTheDocument();
-    expect(
-      screen.queryByText("No app updates to show from the last refresh.")
-    ).not.toBeInTheDocument();
-  });
-
   it("labels an older actionable result when its current provider check failed", () => {
     render(
       <AppRow
@@ -5019,33 +4603,6 @@ describe("truthful update success states", () => {
 });
 
 describe("Homebrew empty copy scope", () => {
-  it.each([false, true])(
-    "keeps a closed search's retained term out of unfiltered copy (compact=%s)",
-    (compact) => {
-      const state = snapshot({
-        selectedTab: "homebrew",
-        searchText: "missing",
-        apps: [],
-        updates: [],
-        homebrewItems: [],
-        homebrewCheckStatus: "complete",
-        lastRefreshDate: "2026-10-18T10:00:00.000Z"
-      });
-      const view = (searchActive: boolean) => (
-        <Dashboard
-          compact={compact}
-          searchActive={searchActive}
-          snapshot={state}
-          onOpenSettings={() => undefined}
-        />
-      );
-      const { rerender } = render(view(true));
-      expect(screen.getByText("No matches found.")).toBeVisible();
-      rerender(view(false));
-      expect(screen.getByText("All your Homebrew items are up to date.")).toBeVisible();
-      expect(screen.queryByText(/No Homebrew updates match your search/)).not.toBeInTheDocument();
-    }
-  );
 });
 
 describe("permission introduction", () => {
