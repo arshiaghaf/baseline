@@ -224,6 +224,34 @@ it.each(Object.keys(validArguments) as Method[])(
   }
 );
 
+it.each(Object.keys(validArguments) as Method[])(
+  "accepts valid %s calls from main and tray documents",
+  async (method) => {
+    for (const window of windows) await invoke(method, event(window), validArguments[method]);
+    if (
+      ![
+        "permissionGuide",
+        "getAppMetadata",
+        "getReleaseNotes",
+        "cancelReleaseNotes",
+        "checkForBaselineUpdates",
+        "getDiagnostics",
+        "getToolStatus",
+        "cleanUpHomebrew",
+        "refresh",
+        "chooseDirectory",
+        "copyOperationFailure",
+        "copyDiagnostics",
+        "showMainWindow",
+        "showSettings"
+      ].includes(method)
+    ) {
+      expect(store[method]).toHaveBeenCalledTimes(2);
+      expect(store[method]).toHaveBeenCalledWith(...validArguments[method]);
+    }
+  }
+);
+
 it.each([
   ["refresh", ["false"]],
   [
