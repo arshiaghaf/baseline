@@ -41,7 +41,7 @@ export class HomebrewMaintenanceOutputParser {
       return [];
     }
 
-    const kindHint = this.kindHint(command);
+    const kindHint = homebrewUpgradeKindForCommand(command);
 
     if (this.isFailureLine(normalizedLine)) {
       return matchedTokens.map((token) => ({ token, kindHint, kind: { type: "failed" } }));
@@ -69,14 +69,6 @@ export class HomebrewMaintenanceOutputParser {
       kindHint,
       kind: { type: "progress", progress }
     }));
-  }
-
-  private kindHint(command: string[]): HomebrewManagedItemKind | undefined {
-    const normalized = command.map((part) => part.toLowerCase());
-    if (normalized[0] !== "upgrade") {
-      return undefined;
-    }
-    return normalized.includes("--cask") || normalized.includes("--casks") ? "cask" : "formula";
   }
 
   private progressStage(line: string): number | undefined {
@@ -154,4 +146,14 @@ export class HomebrewMaintenanceOutputParser {
     }
     return !["@", "+", "-", "_", "."].includes(character);
   }
+}
+
+export function homebrewUpgradeKindForCommand(
+  command: string[]
+): HomebrewManagedItemKind | undefined {
+  const normalized = command.map((part) => part.toLowerCase());
+  if (normalized[0] !== "upgrade") {
+    return undefined;
+  }
+  return normalized.includes("--cask") || normalized.includes("--casks") ? "cask" : "formula";
 }
