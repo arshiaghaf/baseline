@@ -14,6 +14,7 @@ import { homebrewConfigurationBlockedMessage } from "./homebrewConfiguration";
 import {
   HomebrewMaintenanceOutputParser,
   HomebrewMaintenanceProgressStage,
+  homebrewUpgradeKindForCommand,
   type HomebrewMaintenanceRunEvent
 } from "../shared/homebrewProgress";
 import { homebrewItemHasAppRepresentation } from "../shared/homebrewAppLinking";
@@ -1478,13 +1479,6 @@ export class HomebrewOperationsService {
   }
 }
 
-function homebrewUpgradeKindForCommand(command: string[]): HomebrewManagedItemKind | undefined {
-  const normalized = command.map((part) => part.toLowerCase());
-  if (normalized[0] !== "upgrade") {
-    return undefined;
-  }
-  return normalized.includes("--cask") || normalized.includes("--casks") ? "cask" : "formula";
-}
 function addToArray<T>(values: T[], value: T): T[] {
   return values.includes(value) ? values : [...values, value];
 }

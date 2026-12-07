@@ -4,7 +4,6 @@
 import type { OperationFailure } from "./operationFailures";
 
 /** Public, additive v1 contract. Human output is deliberately not an API. */
-export const cliSchemaVersion = 1;
 export const cliExit = {
   success: 0,
   failed: 1,

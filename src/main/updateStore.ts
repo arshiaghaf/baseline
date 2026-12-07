@@ -1598,10 +1598,6 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
     );
   }
 
-  private isHomebrewCommandActive(): boolean {
-    return this.homebrewWorkLock.isCommandActive;
-  }
-
   private isHomebrewMutationActive(): boolean {
     return this.homebrewWorkLock.isMutationActive;
   }
