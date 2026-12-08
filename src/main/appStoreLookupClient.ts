@@ -44,8 +44,6 @@ export type AppStoreLookupRequest = {
 export type AppStoreBatchLookupOptions = LookupRequestOptions & {
   onOutcome?: (index: number, outcome: LookupOutcome<AppStoreLookupResult>) => void;
 };
-export type AppStoreLookupSource = Pick<AppStoreLookupClient, "lookupOutcome"> &
-  Partial<Pick<AppStoreLookupClient, "lookupOutcomes" | "storefront">>;
 
 type Scope = { platform: "mac" | "ios"; storefront: string };
 type Query = Scope & { entity?: "desktopSoftware" | "macSoftware" | "software" };
