@@ -88,11 +88,11 @@ const config: ForgeConfig = {
       build: [
         {
           entry: "src/main/main.ts",
-          config: "vite.main.config.mts"
+          config: "vite.electron.config.mts"
         },
         {
           entry: "src/main/preload.ts",
-          config: "vite.preload.config.mts"
+          config: "vite.electron.config.mts"
         }
       ],
       renderer: [

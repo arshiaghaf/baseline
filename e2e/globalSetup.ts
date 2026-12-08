@@ -90,7 +90,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     let commandFixtureIncluded = false;
     const loaded = await loadConfigFromFile(
       { command: "build", mode: "production" },
-      path.join(root, "vite.main.config.mts")
+      path.join(root, "vite.electron.config.mts")
     );
     if (!loaded) {
       throw new Error("Could not load the main-process build config.");
