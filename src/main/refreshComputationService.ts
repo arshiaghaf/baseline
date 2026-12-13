@@ -448,7 +448,9 @@ export class RefreshComputationService {
           homebrewIndex
         )
       });
-      await this.refreshDiscoverItems();
+      this.ports.patch({
+        homebrewDiscoverItems: this.discoverItemsFor(this.ports.readState().searchText)
+      });
       if (homebrewInventoryIsComplete(homebrewInventory)) {
         this.ports.setCleanupInventoryRequired(false, !lightweight);
       } else if (this.ports.isCleanupInventoryRequired() || options.onHomebrewInventoryReconciled) {
@@ -548,13 +550,10 @@ export class RefreshComputationService {
     }
   }
 
-  refreshDiscoverItems(): void {
+  discoverItemsFor(searchText: string): BaselineSnapshot["homebrewDiscoverItems"] {
+    const term = searchText.trim();
+    if (!term) return [];
     const state = this.ports.readState();
-    const term = state.searchText.trim();
-    if (!term) {
-      this.ports.patch({ homebrewDiscoverItems: [] });
-      return;
-    }
     const installedCasks = new Set(
       state.homebrewItems
         .filter((item) => item.kind === "cask")
@@ -571,7 +570,7 @@ export class RefreshComputationService {
       this.latestFormulaIndex,
       installedFormulae
     );
-    this.ports.patch({ homebrewDiscoverItems: mergeCatalogueSearchResults(term, casks, formulae) });
+    return mergeCatalogueSearchResults(term, casks, formulae);
   }
 }
 
