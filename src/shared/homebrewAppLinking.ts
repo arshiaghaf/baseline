@@ -1,45 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
-import type {
-  AppRecord,
-  HomebrewCaskDiscoveryItem,
-  HomebrewManagedItem,
-  UpdateRecord
-} from "./domain";
+import type { AppRecord, HomebrewManagedItem, UpdateRecord } from "./domain";
 
 export function homebrewItemHasAppRepresentation(
-  item: Pick<HomebrewManagedItem, "kind" | "token"> &
-    Partial<
-      Pick<HomebrewManagedItem, "appID" | "name"> & Pick<HomebrewCaskDiscoveryItem, "displayName">
-    >,
+  item: Pick<HomebrewManagedItem, "kind" | "appID">,
   apps: AppRecord[]
 ): boolean {
-  if (!isCask(item.kind)) {
-    return false;
-  }
-  if (item.appID && apps.some((app) => app.id === item.appID)) {
-    return true;
-  }
-
-  return false;
-}
-
-export function homebrewItemMatchesApp(
-  item: Pick<HomebrewManagedItem, "kind" | "token"> &
-    Partial<
-      Pick<HomebrewManagedItem, "appID" | "name"> & Pick<HomebrewCaskDiscoveryItem, "displayName">
-    >,
-  apps: AppRecord[]
-): boolean {
-  if (!isCask(item.kind)) {
-    return false;
-  }
-  if (item.appID) {
-    return apps.some((app) => app.id === item.appID);
-  }
-
-  return false;
+  return isCask(item.kind) && Boolean(item.appID) && apps.some((app) => app.id === item.appID);
 }
 
 export function isCask(kind: string): boolean {

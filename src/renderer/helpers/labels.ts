@@ -27,11 +27,6 @@ export function clampRefreshIntervalMinutes(value: number): number {
   return Math.min(Math.max(Math.trunc(value), 5), 1440);
 }
 
-export function sectionTitleLabel(title: string): string {
-  const match = /^(?<label>.+?)\s+\((?<count>\d+)\)$/u.exec(title);
-  return match?.groups?.label ?? title;
-}
-
 export function hasLongVersionLabel(...labels: string[]): boolean {
   return labels.some((label) => label.length > compactVersionLabelMaxLength);
 }

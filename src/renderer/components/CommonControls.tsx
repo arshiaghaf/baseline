@@ -29,7 +29,7 @@ import {
   floatingRowActionMenuStyle
 } from "../helpers/rowMenu";
 import { useSyntheticProgress } from "../hooks/useSyntheticProgress";
-import { sectionTitleLabel, hasLongVersionLabel } from "../helpers/labels";
+import { hasLongVersionLabel } from "../helpers/labels";
 
 export function UpdateActionButton({
   state,
@@ -418,7 +418,6 @@ export function PanelTitle({
   collapsed?: boolean;
   onToggleCollapse?: () => void;
 }) {
-  const label = sectionTitleLabel(title);
   return (
     <div className="panel-title">
       {canCollapse ? (
@@ -426,13 +425,13 @@ export function PanelTitle({
           className="section-toggle"
           aria-expanded={!collapsed}
           onClick={onToggleCollapse}
-          title={collapsed ? `Expand ${label}` : `Collapse ${label}`}
+          title={collapsed ? `Expand ${title}` : `Collapse ${title}`}
         >
-          <span>{label}</span>
+          <span>{title}</span>
           <ChevronRight size={13} className={collapsed ? "" : "expanded"} />
         </button>
       ) : (
-        <h2>{label}</h2>
+        <h2>{title}</h2>
       )}
       {action}
     </div>

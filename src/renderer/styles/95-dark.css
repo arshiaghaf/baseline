@@ -89,14 +89,12 @@
   .empty,
   .settings-row-subtext,
   .profile-metric span,
-  .profile-metric-detail,
   .profile-empty-state,
   .profile-source-chip,
   .profile-top-app-list li {
     color: rgba(235, 235, 245, 0.5);
   }
 
-  .settings-key-value-list strong,
   .settings-row-value,
   .profile-metric strong,
   .profile-source-chip strong,
@@ -704,9 +702,5 @@
 
   .good {
     color: #30d158;
-  }
-
-  .muted-icon {
-    color: rgba(235, 235, 245, 0.42);
   }
 }

@@ -36,8 +36,7 @@
 }
 
 @media (max-width: 900px) {
-  .content,
-  .settings-grid {
+  .content {
     grid-template-columns: 1fr;
   }
 
@@ -59,10 +58,6 @@
 
   .profile-start-summary span {
     justify-self: start;
-  }
-
-  .inspector {
-    display: none;
   }
 }
 
