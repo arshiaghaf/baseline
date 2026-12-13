@@ -58,6 +58,34 @@ afterEach(() => {
 });
 
 describe("release notes preview", () => {
+  it("keeps idle rows off the scroll path and cancels a pending hover on scroll", async () => {
+    const subscribe = vi.spyOn(window, "addEventListener");
+    const unsubscribe = vi.spyOn(window, "removeEventListener");
+    try {
+      render(
+        <>
+          {preview()}
+          {preview({ ...target, id: "second" }, "Second")}
+        </>
+      );
+      expect(subscribe.mock.calls.filter(([type]) => type === "scroll")).toHaveLength(0);
+      fireEvent.pointerEnter(hoverArea(), { pointerType: "mouse" });
+      const scroll = subscribe.mock.calls.filter(([type]) => type === "scroll");
+      expect(scroll).toHaveLength(1);
+      await advance(500);
+      fireEvent.scroll(window);
+      await advance(200);
+      expect(window.baseline.getReleaseNotes).not.toHaveBeenCalled();
+      expect(unsubscribe).toHaveBeenCalledWith("scroll", scroll[0]![1], true);
+      fireEvent.pointerEnter(hoverArea(), { pointerType: "mouse" });
+      await advance(600);
+      expect(window.baseline.getReleaseNotes).toHaveBeenCalledOnce();
+    } finally {
+      subscribe.mockRestore();
+      unsubscribe.mockRestore();
+    }
+  });
+
   it.each([
     { status: "unavailable" as const },
     { status: "available" as const, blocks: [] },

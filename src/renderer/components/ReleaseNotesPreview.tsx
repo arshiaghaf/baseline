@@ -54,6 +54,7 @@ function AvailableReleaseNotesPreview({
   const generation = useRef(0);
   const requestID = useRef<string | undefined>(undefined);
   const [state, setState] = useState<PreviewState>();
+  const [hoverPending, setHoverPending] = useState(false);
   const [absentKey, setAbsentKey] = useState<string>();
   const [position, setPosition] = useState<React.CSSProperties>({});
   const targetKey = JSON.stringify([
@@ -83,6 +84,7 @@ function AvailableReleaseNotesPreview({
   const close = useCallback(
     (restoreFocus = false) => {
       clearTimers();
+      setHoverPending(false);
       cancelRequest();
       const shouldRestore =
         restoreFocus &&
@@ -151,6 +153,7 @@ function AvailableReleaseNotesPreview({
   const open = useCallback(
     (fromAction: boolean) => {
       clearTimers();
+      setHoverPending(false);
       if (!current.current.target) return;
       if (absentKey === targetKey) return;
       if (!fromAction && document.activeElement?.closest(".release-notes-panel")) return;
@@ -212,6 +215,17 @@ function AvailableReleaseNotesPreview({
     dismissFocusedPanel();
     insideAnchor.current = false;
     insidePanel.current = false;
+    return () => {
+      active.current = false;
+      clearTimers();
+      cancelRequest();
+    };
+  }, [targetKey, dismissFocusedPanel, cancelRequest, clearTimers]);
+
+  // A scroll must cancel a delayed hover too. Idle rows need no window listeners.
+  const watching = hoverPending || Boolean(state);
+  useLayoutEffect(() => {
+    if (!watching) return;
     const onOtherOpen = (event: Event) => {
       if ((event as CustomEvent<string>).detail !== instanceID) close();
     };
@@ -231,11 +245,8 @@ function AvailableReleaseNotesPreview({
       window.removeEventListener("resize", dismissFocusedPanel);
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("hashchange", onBlur);
-      active.current = false;
-      clearTimers();
-      cancelRequest();
     };
-  }, [targetKey, close, dismissFocusedPanel, cancelRequest, clearTimers, instanceID]);
+  }, [watching, close, dismissFocusedPanel, instanceID]);
 
   useEffect(() => {
     if (!state) return;
@@ -290,7 +301,8 @@ function AvailableReleaseNotesPreview({
         if (event.pointerType === "touch") return;
         insideAnchor.current = true;
         clearTimeout(leaveTimer.current);
-        if (!active.current && !hoverTimer.current) {
+        if (absentKey !== targetKey && !active.current && !hoverTimer.current) {
+          setHoverPending(true);
           hoverTimer.current = setTimeout(() => {
             hoverTimer.current = undefined;
             open(false);
@@ -301,7 +313,8 @@ function AvailableReleaseNotesPreview({
         insideAnchor.current = false;
         clearTimeout(hoverTimer.current);
         hoverTimer.current = undefined;
-        scheduleClose();
+        setHoverPending(false);
+        if (active.current) scheduleClose();
       }}
       onBlur={(event) => {
         if (
