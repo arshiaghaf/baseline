@@ -14,7 +14,6 @@ import { homebrewPresentationLabel, sourceDisplayName } from "../../shared/domai
 import { homebrewConfigurationValidatedMessage } from "../../shared/homebrewConfiguration";
 import { compareVersions } from "../../shared/version";
 import { compactVersionLabelMaxLength } from "../constants";
-import { uninstallableHomebrewItemForApp } from "./sections";
 import { localCalendarDay } from "./calendar";
 
 export function defaultScanDirectoryLabel(directory: string): string {
@@ -150,11 +149,10 @@ export function sourceLabel(update: UpdateRecord): string {
 }
 
 export function appUpdateReadyLabel(
-  app: AppRecord,
-  snapshot: BaselineSnapshot,
-  update: UpdateRecord
+  update: UpdateRecord,
+  uninstallableItem: HomebrewManagedItem | undefined
 ): string {
-  if (update.source === "homebrew" && !uninstallableHomebrewItemForApp(app, snapshot)) {
+  if (update.source === "homebrew" && !uninstallableItem) {
     return "Open app";
   }
   if (update.source === "sparkle" || update.source === "web") {
@@ -172,17 +170,13 @@ export function appUpdateReadyLabel(
 
 export function appSourceLabel(
   app: AppRecord,
-  snapshot: BaselineSnapshot,
+  update: UpdateRecord | undefined,
+  uninstallableItem: HomebrewManagedItem | undefined,
   recentRecord?: RecentlyUpdatedRecord
 ): string | undefined {
   if (app.macOSManagedPath) return "Managed by macOS";
-  const update = snapshot.updates.find((candidate) => candidate.appID === app.id);
   if (update) {
-    if (
-      update.source === "homebrew" &&
-      app.sourceHint === "sparkle" &&
-      !uninstallableHomebrewItemForApp(app, snapshot)
-    ) {
+    if (update.source === "homebrew" && app.sourceHint === "sparkle" && !uninstallableItem) {
       return sourceDisplayName(app.sourceHint);
     }
     return sourceLabel(update);
@@ -190,7 +184,6 @@ export function appSourceLabel(
 
   if (recentRecord?.source && recentRecord.source !== "unknown") {
     if (recentRecord.source === "homebrew") {
-      const uninstallableItem = uninstallableHomebrewItemForApp(app, snapshot);
       if (uninstallableItem?.presentation && uninstallableItem.presentation !== "app") {
         return homebrewItemLabel(uninstallableItem);
       }
@@ -198,7 +191,6 @@ export function appSourceLabel(
     return sourceDisplayName(recentRecord.source);
   }
 
-  const uninstallableItem = uninstallableHomebrewItemForApp(app, snapshot);
   if (uninstallableItem) {
     return uninstallableItem.presentation === "app" || uninstallableItem.appID === app.id
       ? "Homebrew"

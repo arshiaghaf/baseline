@@ -95,6 +95,25 @@ describe("ignored app search", () => {
     expect(sections.allHomebrewOutdated).toEqual([]);
   });
 
+  it("preserves locale order and stable ties for installed app and package names", () => {
+    const state = fixture();
+    const names = ["Zulu", "Café", "cafe", "CAFE", "Alpha"];
+    const apps = names.map((displayName, i) => ({ ...state.apps[0]!, id: String(i), displayName }));
+    const homebrewItems = names.map((name, i) => ({
+      ...state.homebrewItems[0]!,
+      id: String(i),
+      appID: undefined,
+      name,
+      isOutdated: false
+    }));
+    const expected = [...names].sort((a, b) =>
+      a.localeCompare(b, undefined, { sensitivity: "base" })
+    );
+    const result = deriveSections({ ...state, apps, homebrewItems, searchText: "" });
+    expect(result.installedApps.map((app) => app.displayName)).toEqual(expected);
+    expect(result.homebrewInstalled.map((item) => item.name)).toEqual(expected);
+  });
+
   it("preserves ignored-update suppression without search and rejects unrelated token matches", () => {
     const state = fixture();
     expect(deriveSections({ ...state, searchText: "" }).allHomebrewOutdated).toEqual([]);

@@ -15,8 +15,7 @@ import { homebrewPresentationLabel } from "../../shared/domain";
 import { isCask } from "../../shared/homebrewAppLinking";
 import { ActionConfirmationContext } from "./ActionConfirmation";
 import {
-  appControlState,
-  appIsWaitingForAdmin,
+  useAppControlState,
   isHomebrewCommandActive,
   actionStateFromFlags,
   homebrewControlState,
@@ -94,11 +93,12 @@ export function AppUpdateCard({ app, snapshot }: { app: AppRecord; snapshot: Bas
     uninstallableItem,
     isUninstalling,
     actionState,
+    waitingForAdmin,
     isUpdating,
     homebrewUninstallBlocked,
     isHomebrewUpdatePinned
-  } = appControlState(app, snapshot);
-  const label = appSourceLabel(app, snapshot);
+  } = useAppControlState(app, snapshot);
+  const label = appSourceLabel(app, update, uninstallableItem);
 
   return (
     <article className={isIgnored ? "item-card update-card ignored-row" : "item-card update-card"}>
@@ -109,7 +109,7 @@ export function AppUpdateCard({ app, snapshot }: { app: AppRecord; snapshot: Bas
             <UpdateActionButton
               state={actionState}
               disabled={isUninstalling}
-              readyLabel={appUpdateReadyLabel(app, snapshot, update)}
+              readyLabel={appUpdateReadyLabel(update, uninstallableItem)}
               onAction={() => void baseline.performAppUpdate(app.id)}
             />
           )}
@@ -186,7 +186,7 @@ export function AppUpdateCard({ app, snapshot }: { app: AppRecord; snapshot: Bas
           )}
         </ReleaseNotesPreview>
         <AppProviderStatus snapshot={snapshot} app={app} />
-        <AdminPasswordStatus snapshot={snapshot} app={app} />
+        <AdminPasswordStatus waiting={waitingForAdmin} />
       </div>
     </article>
   );
@@ -200,12 +200,13 @@ export function RecentAppCard({ app, snapshot }: { app: AppRecord; snapshot: Bas
     uninstallableItem,
     isUninstalling,
     actionState,
+    waitingForAdmin,
     isUpdating,
     homebrewUninstallBlocked,
     isHomebrewUpdatePinned
-  } = appControlState(app, snapshot);
+  } = useAppControlState(app, snapshot);
   const recentlyUpdatedRecord = snapshot.recentlyUpdated.find((record) => record.appID === app.id);
-  const label = appSourceLabel(app, snapshot, recentlyUpdatedRecord);
+  const label = appSourceLabel(app, update, uninstallableItem, recentlyUpdatedRecord);
 
   return (
     <article className={isIgnored ? "item-card recent-card ignored-row" : "item-card recent-card"}>
@@ -216,7 +217,7 @@ export function RecentAppCard({ app, snapshot }: { app: AppRecord; snapshot: Bas
             <UpdateActionButton
               state={actionState}
               disabled={isUninstalling}
-              readyLabel={appUpdateReadyLabel(app, snapshot, update)}
+              readyLabel={appUpdateReadyLabel(update, uninstallableItem)}
               onAction={() => void baseline.performAppUpdate(app.id)}
             />
           )}
@@ -260,7 +261,7 @@ export function RecentAppCard({ app, snapshot }: { app: AppRecord; snapshot: Bas
             : "Updated recently"}
         </p>
         <AppProviderStatus snapshot={snapshot} app={app} />
-        <AdminPasswordStatus snapshot={snapshot} app={app} />
+        <AdminPasswordStatus waiting={waitingForAdmin} />
       </div>
     </article>
   );
@@ -274,11 +275,12 @@ export function IgnoredAppCard({ app, snapshot }: { app: AppRecord; snapshot: Ba
     uninstallableItem,
     isUninstalling,
     actionState,
+    waitingForAdmin,
     isUpdating,
     homebrewUninstallBlocked,
     isHomebrewUpdatePinned
-  } = appControlState(app, snapshot);
-  const label = appSourceLabel(app, snapshot);
+  } = useAppControlState(app, snapshot);
+  const label = appSourceLabel(app, update, uninstallableItem);
 
   return (
     <article className="item-card ignored-card ignored-row">
@@ -293,7 +295,7 @@ export function IgnoredAppCard({ app, snapshot }: { app: AppRecord; snapshot: Ba
                 ? {
                     state: actionState,
                     disabled: isUninstalling,
-                    readyLabel: appUpdateReadyLabel(app, snapshot, update),
+                    readyLabel: appUpdateReadyLabel(update, uninstallableItem),
                     onAction: () => void baseline.performAppUpdate(app.id)
                   }
                 : undefined
@@ -341,7 +343,7 @@ export function IgnoredAppCard({ app, snapshot }: { app: AppRecord; snapshot: Ba
           )}
         </p>
         <AppProviderStatus snapshot={snapshot} app={app} />
-        <AdminPasswordStatus snapshot={snapshot} app={app} />
+        <AdminPasswordStatus waiting={waitingForAdmin} />
       </div>
     </article>
   );
@@ -363,15 +365,16 @@ export function AppRow({
     uninstallableItem,
     isUninstalling,
     actionState,
+    waitingForAdmin,
     isUpdating,
     homebrewUninstallBlocked,
     isHomebrewUpdatePinned
-  } = appControlState(app, snapshot);
+  } = useAppControlState(app, snapshot);
   const recentlyUpdatedRecord = recentlyUpdated
     ? snapshot.recentlyUpdated.find((record) => record.appID === app.id)
     : undefined;
   const recentlyUpdatedAt = recentlyUpdatedRecord?.updatedAt;
-  const label = appSourceLabel(app, snapshot, recentlyUpdatedRecord);
+  const label = appSourceLabel(app, update, uninstallableItem, recentlyUpdatedRecord);
 
   return (
     <article className={isIgnored ? "row ignored-row" : "row"}>
@@ -435,14 +438,14 @@ export function AppRow({
           )}
         </ReleaseNotesPreview>
         <AppProviderStatus snapshot={snapshot} app={app} />
-        <AdminPasswordStatus snapshot={snapshot} app={app} />
+        <AdminPasswordStatus waiting={waitingForAdmin} />
       </div>
       <div className="row-actions">
         {update && !isHomebrewUpdatePinned && (
           <UpdateActionButton
             state={actionState}
             disabled={isUninstalling}
-            readyLabel={appUpdateReadyLabel(app, snapshot, update)}
+            readyLabel={appUpdateReadyLabel(update, uninstallableItem)}
             onAction={() => void baseline.performAppUpdate(app.id)}
           />
         )}
@@ -473,6 +476,7 @@ export function DiscoverRow({
 }) {
   const requestActionConfirmation = React.useContext(ActionConfirmationContext);
   const installing = snapshot.homebrewDiscoverInstallingItemIDs.includes(item.id);
+  const waitingForAdmin = isWaitingForAdmin(snapshot, { itemID: item.id });
   const failed = snapshot.homebrewDiscoverFailedItemIDs.includes(item.id);
   const done = snapshot.homebrewDiscoverInstalledPendingRefreshItemIDs.includes(item.id);
   const progress = snapshot.homebrewDiscoverProgressByItemID[item.id];
@@ -494,7 +498,7 @@ export function DiscoverRow({
               ? item.version.raw || item.token
               : "Homebrew is not installed. Install Homebrew to enable this source."}
         </p>
-        <AdminPasswordStatus snapshot={snapshot} itemID={item.id} />
+        <AdminPasswordStatus waiting={waitingForAdmin} />
       </div>
       <div className="row-actions">
         <UpdateActionButton
@@ -503,7 +507,7 @@ export function DiscoverRow({
             updating: installing,
             progress,
             done,
-            waitingForAdmin: isWaitingForAdmin(snapshot, { itemID: item.id })
+            waitingForAdmin
           })}
           readyLabel={
             snapshot.homebrewConfigurationBlocked
@@ -546,8 +550,14 @@ export function HomebrewUpdateCard({
   showUpdateHistory?: boolean;
 }) {
   const requestActionConfirmation = React.useContext(ActionConfirmationContext);
-  const { isUpdating, isUninstalling, isIgnored, updateState, homebrewUninstallBlocked } =
-    homebrewControlState(item, snapshot);
+  const {
+    isUpdating,
+    isUninstalling,
+    isIgnored,
+    updateState,
+    waitingForAdmin,
+    homebrewUninstallBlocked
+  } = homebrewControlState(item, snapshot);
   const history =
     showUpdateHistory && !item.isOutdated
       ? snapshot.homebrewRecentlyUpdated.find(
@@ -646,7 +656,7 @@ export function HomebrewUpdateCard({
             {updatedRelativeLabel(history.updatedAt)}
           </p>
         )}
-        <AdminPasswordStatus snapshot={snapshot} itemID={item.id} />
+        <AdminPasswordStatus waiting={waitingForAdmin} />
       </div>
     </article>
   );
@@ -662,8 +672,14 @@ export function RecentHomebrewCard({
   appCaskLabel?: string;
 }) {
   const requestActionConfirmation = React.useContext(ActionConfirmationContext);
-  const { isUpdating, isUninstalling, isIgnored, updateState, homebrewUninstallBlocked } =
-    homebrewControlState(item, snapshot);
+  const {
+    isUpdating,
+    isUninstalling,
+    isIgnored,
+    updateState,
+    waitingForAdmin,
+    homebrewUninstallBlocked
+  } = homebrewControlState(item, snapshot);
   const recentlyUpdatedRecord = snapshot.homebrewRecentlyUpdated.find(
     (record) => record.itemID === item.id
   );
@@ -705,7 +721,7 @@ export function RecentHomebrewCard({
             ? updatedRelativeLabel(recentlyUpdatedRecord.updatedAt)
             : "Updated recently"}
         </p>
-        <AdminPasswordStatus snapshot={snapshot} itemID={item.id} />
+        <AdminPasswordStatus waiting={waitingForAdmin} />
       </div>
     </article>
   );
@@ -719,8 +735,14 @@ export function IgnoredHomebrewCard({
   snapshot: BaselineSnapshot;
 }) {
   const requestActionConfirmation = React.useContext(ActionConfirmationContext);
-  const { isUpdating, isUninstalling, isIgnored, updateState, homebrewUninstallBlocked } =
-    homebrewControlState(item, snapshot);
+  const {
+    isUpdating,
+    isUninstalling,
+    isIgnored,
+    updateState,
+    waitingForAdmin,
+    homebrewUninstallBlocked
+  } = homebrewControlState(item, snapshot);
 
   return (
     <article className="item-card ignored-card ignored-row">
@@ -767,7 +789,7 @@ export function IgnoredHomebrewCard({
             item.installedVersion.raw || "unknown"
           )}
         </p>
-        <AdminPasswordStatus snapshot={snapshot} itemID={item.id} />
+        <AdminPasswordStatus waiting={waitingForAdmin} />
       </div>
     </article>
   );
@@ -783,8 +805,14 @@ export function HomebrewRow({
   recentlyUpdated?: boolean;
 }) {
   const requestActionConfirmation = React.useContext(ActionConfirmationContext);
-  const { isUpdating, isUninstalling, isIgnored, updateState, homebrewUninstallBlocked } =
-    homebrewControlState(item, snapshot);
+  const {
+    isUpdating,
+    isUninstalling,
+    isIgnored,
+    updateState,
+    waitingForAdmin,
+    homebrewUninstallBlocked
+  } = homebrewControlState(item, snapshot);
   const recentlyUpdatedAt = recentlyUpdated
     ? snapshot.homebrewRecentlyUpdated.find((record) => record.itemID === item.id)?.updatedAt
     : undefined;
@@ -830,7 +858,7 @@ export function HomebrewRow({
             </>
           )}
         </ReleaseNotesPreview>
-        <AdminPasswordStatus snapshot={snapshot} itemID={item.id} />
+        <AdminPasswordStatus waiting={waitingForAdmin} />
       </div>
       <div className="row-actions">
         {item.isOutdated && !item.pinned && (
@@ -920,18 +948,7 @@ export function HomebrewItemIcon({
   return <div className={fallbackClassName}>{fallbackIcon}</div>;
 }
 
-function AdminPasswordStatus({
-  snapshot,
-  itemID,
-  app
-}: {
-  snapshot: BaselineSnapshot;
-  itemID?: string;
-  app?: AppRecord;
-}) {
-  const waiting = app
-    ? appIsWaitingForAdmin(app, snapshot)
-    : isWaitingForAdmin(snapshot, { itemID });
+function AdminPasswordStatus({ waiting }: { waiting: boolean }) {
   return waiting ? <p role="status">Waiting for admin password</p> : null;
 }
 

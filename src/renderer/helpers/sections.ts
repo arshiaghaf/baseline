@@ -154,32 +154,22 @@ export function matchingAppForHomebrewItem(
   if (!isCask(item.kind)) {
     return undefined;
   }
-  const appFromExplicitLink = item.appID
-    ? snapshot.apps.find((app) => app.id === item.appID)
-    : undefined;
-  if (appFromExplicitLink) {
-    return appFromExplicitLink;
-  }
-
-  return undefined;
+  return item.appID ? snapshot.apps.find((app) => app.id === item.appID) : undefined;
 }
 
 export function uninstallableHomebrewItemForApp(
   app: AppRecord,
-  snapshot: BaselineSnapshot
+  snapshot: Pick<BaselineSnapshot, "homebrewItems">
 ): HomebrewManagedItem | undefined {
-  const matchedByExplicitLink = snapshot.homebrewItems.find(
+  return snapshot.homebrewItems.find(
     (item) => item.kind === "cask" && item.appID === app.id && item.caskMembershipVerified !== false
   );
-  if (matchedByExplicitLink) {
-    return matchedByExplicitLink;
-  }
-
-  return undefined;
 }
 
+const compareNames = new Intl.Collator(undefined, { sensitivity: "base" }).compare;
+
 export function sortByName(lhs: AppRecord, rhs: AppRecord): number {
-  return lhs.displayName.localeCompare(rhs.displayName, undefined, { sensitivity: "base" });
+  return compareNames(lhs.displayName, rhs.displayName);
 }
 
 export function sortByUpdateDate(
@@ -199,12 +189,9 @@ export function sortByUpdateDate(
 export function sortHomebrewOutdated(lhs: HomebrewManagedItem, rhs: HomebrewManagedItem): number {
   const left = new Date(lhs.releaseDate ?? 0).getTime();
   const right = new Date(rhs.releaseDate ?? 0).getTime();
-  return right - left || lhs.name.localeCompare(rhs.name, undefined, { sensitivity: "base" });
+  return right - left || compareNames(lhs.name, rhs.name);
 }
 
 export function sortHomebrewInstalled(lhs: HomebrewManagedItem, rhs: HomebrewManagedItem): number {
-  return (
-    lhs.kind.localeCompare(rhs.kind) ||
-    lhs.name.localeCompare(rhs.name, undefined, { sensitivity: "base" })
-  );
+  return lhs.kind.localeCompare(rhs.kind) || compareNames(lhs.name, rhs.name);
 }
