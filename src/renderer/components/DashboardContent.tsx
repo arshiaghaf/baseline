@@ -6,7 +6,6 @@ import type { AppRecord, BaselineSnapshot, HomebrewManagedItem } from "../../sha
 import { homebrewItemMatchesApp } from "../../shared/homebrewAppLinking";
 import {
   type DerivedSections,
-  uninstallableHomebrewItemForApp,
   combinedAvailableCount,
   compareRecentRows
 } from "../helpers/sections";
@@ -69,14 +68,11 @@ export function SearchResults({
   snapshot: BaselineSnapshot;
   derived: DerivedSections;
 }) {
-  const searchInstalledApps = derived.installedApps.filter(
-    (app) => !uninstallableHomebrewItemForApp(app, snapshot)
-  );
   const hasResults =
     snapshot.homebrewDiscoverItems.length > 0 ||
     derived.availableApps.length > 0 ||
     derived.allHomebrewOutdated.length > 0 ||
-    searchInstalledApps.length > 0 ||
+    derived.installedApps.length > 0 ||
     derived.homebrewInstalled.length > 0 ||
     derived.ignoredApps.length > 0 ||
     derived.homebrewIgnored.length > 0;
@@ -105,11 +101,11 @@ export function SearchResults({
           cardLayout
         />
       )}
-      {searchInstalledApps.length > 0 && (
+      {derived.installedApps.length > 0 && (
         <AppSection
           sectionID="installed"
           title="Installed Apps"
-          apps={searchInstalledApps}
+          apps={derived.installedApps}
           snapshot={snapshot}
           empty="No installed apps found."
           cardLayout

@@ -46,11 +46,9 @@ const initialSnapshot: BaselineSnapshot = {
 export function App() {
   const [snapshot, setSnapshot] = useState<BaselineSnapshot>(initialSnapshot);
   const [route, setRoute] = useState<Route>(currentRoute());
-  const [searchActive, setSearchActive] = useState(false);
   const isPermissionGuide = route === "permission-guide";
   const [welcomeOpen, setWelcomeOpen] = useState<boolean>();
   const focusAfterWelcome = useRef(false);
-  const previousSearchTextRef = useRef(initialSnapshot.searchText);
 
   useEffect(() => {
     if (isPermissionGuide) return;
@@ -108,14 +106,6 @@ export function App() {
   }, [isPermissionGuide]);
 
   useEffect(() => {
-    const previousSearchText = previousSearchTextRef.current;
-    previousSearchTextRef.current = snapshot.searchText;
-    if (route === "menubar" && !previousSearchText.trim() && snapshot.searchText.trim()) {
-      setSearchActive(true);
-    }
-  }, [route, snapshot.searchText]);
-
-  useEffect(() => {
     const onHashChange = () => setRoute(currentRoute());
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
@@ -150,10 +140,7 @@ export function App() {
     <Dashboard
       snapshot={snapshot}
       compact={route === "menubar"}
-      searchActive={searchActive}
-      onSearchActiveChange={setSearchActive}
       onOpenSettings={() => {
-        setSearchActive(false);
         void baseline.showSettings();
       }}
     />

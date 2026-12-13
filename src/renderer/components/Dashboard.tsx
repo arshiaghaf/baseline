@@ -8,11 +8,7 @@ import { AppWindowMac, Beer, CheckCircle2, EyeOff, Search, Server, Settings } fr
 import type { BaselineSnapshot, MenuTab } from "../../shared/domain";
 import { deriveSections, type DerivedSections, combinedAvailableCount } from "../helpers/sections";
 import type { ActionConfirmation } from "../types";
-import {
-  focusableElementsIn,
-  setElementInert,
-  suppressCompactPopoverControlFocus
-} from "../helpers/focus";
+import { focusableElementsIn, suppressCompactPopoverControlFocus } from "../helpers/focus";
 import { ToolbarSearch, SearchPalette } from "./Search";
 import { sidebarIconStrokeWidth } from "../constants";
 import {
@@ -32,13 +28,11 @@ export function Dashboard({
   snapshot: backendSnapshot,
   compact,
   searchActive: controlledSearchActive,
-  onSearchActiveChange,
   onOpenSettings
 }: {
   snapshot: BaselineSnapshot;
   compact: boolean;
   searchActive?: boolean;
-  onSearchActiveChange?: (active: boolean) => void;
   onOpenSettings: () => void;
 }) {
   const searchDraft = useSearchDraft(backendSnapshot);
@@ -55,13 +49,9 @@ export function Dashboard({
   const searchActive = controlledSearchActive ?? uncontrolledSearchActive;
   const setSearchActive = (active: boolean) => {
     if (!active) searchDraft.finishComposition();
-    if (onSearchActiveChange) {
-      onSearchActiveChange(active);
-      return;
-    }
     setUncontrolledSearchActive(active);
   };
-  const previousSearchTextRef = useRef(snapshot.searchText);
+  const previousSearchTextRef = useRef(backendSnapshot.searchText);
   const sectionInputs = useMemo(
     () => ({
       apps: snapshot.apps,
@@ -132,7 +122,6 @@ export function Dashboard({
   const keyboardFocusRef = useRef(false);
   const lastKeyboardControlRef = useRef<HTMLElement | null>(null);
   const compactShellRef = useRef<HTMLElement>(null);
-  const appContentRef = useRef<HTMLDivElement>(null);
   const searchButtonRef = useRef<HTMLButtonElement>(null);
   const searchPaletteReturnFocusRef = useRef<HTMLElement | null>(null);
   const confirmationReturnFocusRef = useRef<HTMLElement | null>(null);
@@ -165,11 +154,11 @@ export function Dashboard({
       return;
     }
     const previousSearchText = previousSearchTextRef.current;
-    previousSearchTextRef.current = snapshot.searchText;
-    if (!previousSearchText.trim() && snapshot.searchText.trim()) {
+    previousSearchTextRef.current = backendSnapshot.searchText;
+    if (!previousSearchText.trim() && backendSnapshot.searchText.trim()) {
       setSearchActive(true);
     }
-  }, [compact, controlledSearchActive, snapshot.searchText]);
+  }, [compact, controlledSearchActive, backendSnapshot.searchText]);
 
   useEffect(() => {
     if (compact) {
@@ -195,16 +184,6 @@ export function Dashboard({
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [compact, searchActive, blockingModal]);
-
-  useEffect(() => {
-    const appContent = appContentRef.current;
-    if (!appContent || compact) {
-      return undefined;
-    }
-
-    setElementInert(appContent, searchActive);
-    return () => setElementInert(appContent, false);
-  }, [compact, searchActive]);
 
   useEffect(() => {
     const previous = lastKeyboardControlRef.current;
@@ -281,7 +260,6 @@ export function Dashboard({
             <ToolbarSearch
               searchDraft={searchDraft}
               open={searchActive}
-              snapshot={snapshot}
               onToggle={() => setSearchActive(!searchActive)}
               onClose={() => {
                 if (!confirmationOpenRef.current) setSearchActive(false);
@@ -289,7 +267,14 @@ export function Dashboard({
             />
             <UpdateCheckStatus snapshot={snapshot} />
             <RefreshControl snapshot={snapshot} />
-            <button className="toolbar-button" onClick={onOpenSettings} title="Settings">
+            <button
+              className="toolbar-button"
+              onClick={() => {
+                setSearchActive(false);
+                onOpenSettings();
+              }}
+              title="Settings"
+            >
               <Settings size={16} />
             </button>
           </div>
@@ -386,7 +371,7 @@ export function Dashboard({
           inert={blockingModal}
         >
           <div
-            ref={appContentRef}
+            inert={!compact && searchActive}
             className="app-content-surface"
             aria-hidden={!compact && searchActive ? true : undefined}
           >

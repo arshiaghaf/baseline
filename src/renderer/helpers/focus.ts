@@ -53,10 +53,6 @@ export function compactPopoverControlFocusTarget(
   return focusTarget;
 }
 
-export function setElementInert(element: HTMLElement, inert: boolean): void {
-  (element as HTMLElement & { inert: boolean }).inert = inert;
-}
-
 export const focusableSelector = [
   "a[href]:not([tabindex='-1'])",
   "button:not(:disabled):not([tabindex='-1'])",
@@ -67,14 +63,12 @@ export const focusableSelector = [
 ].join(",");
 
 export function focusableElementsIn(container: HTMLElement): HTMLElement[] {
-  return Array.from(container.querySelectorAll<HTMLElement>(focusableSelector))
-    .filter(
-      (element) =>
-        !element.closest("[aria-hidden='true']") &&
-        element.getAttribute("tabindex") !== "-1" &&
-        element.tabIndex >= 0
-    )
-    .sort(compareDocumentOrder);
+  return Array.from(container.querySelectorAll<HTMLElement>(focusableSelector)).filter(
+    (element) =>
+      !element.closest("[aria-hidden='true']") &&
+      element.getAttribute("tabindex") !== "-1" &&
+      element.tabIndex >= 0
+  );
 }
 
 export function compareDocumentOrder(lhs: HTMLElement, rhs: HTMLElement): number {
