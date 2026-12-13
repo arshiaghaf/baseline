@@ -485,28 +485,6 @@
   padding: 14px 12px;
 }
 
-.settings-key-value-list {
-  display: grid;
-  gap: 10px;
-}
-
-.settings-key-value-list div {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  min-width: 0;
-}
-
-.settings-key-value-list strong {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  color: #1c1c1e;
-  font-size: 12px;
-  font-weight: 500;
-  text-align: right;
-}
-
 .settings-row-value {
   min-width: max-content;
   color: #1c1c1e;

@@ -46,13 +46,12 @@ const initialSnapshot: BaselineSnapshot = {
 export function App() {
   const [snapshot, setSnapshot] = useState<BaselineSnapshot>(initialSnapshot);
   const [route, setRoute] = useState<Route>(currentRoute());
-  const [searchActive, setSearchActive] = useState(false);
-  const [snapshotLoaded, setSnapshotLoaded] = useState(false);
+  const isPermissionGuide = route === "permission-guide";
   const [welcomeOpen, setWelcomeOpen] = useState<boolean>();
   const focusAfterWelcome = useRef(false);
-  const previousSearchTextRef = useRef(initialSnapshot.searchText);
 
   useEffect(() => {
+    if (isPermissionGuide) return;
     let current = initialSnapshot;
     let disposed = false;
     let resyncing = false;
@@ -67,7 +66,6 @@ export function App() {
         return;
       current = next;
       setSnapshot(next);
-      setSnapshotLoaded(true);
       // Keep the surface mounted until the preference write resolves, even when
       // the store publishes its optimistic snapshot before persistence finishes.
       setWelcomeOpen((current) => current ?? next.welcomeDismissed === false);
@@ -105,15 +103,7 @@ export function App() {
       unsubscribeSnapshot();
       unsubscribeProgress();
     };
-  }, []);
-
-  useEffect(() => {
-    const previousSearchText = previousSearchTextRef.current;
-    previousSearchTextRef.current = snapshot.searchText;
-    if (route === "menubar" && !previousSearchText.trim() && snapshot.searchText.trim()) {
-      setSearchActive(true);
-    }
-  }, [route, snapshot.searchText]);
+  }, [isPermissionGuide]);
 
   useEffect(() => {
     const onHashChange = () => setRoute(currentRoute());
@@ -129,13 +119,13 @@ export function App() {
     title?.focus();
   }, [welcomeOpen]);
 
-  if (route === "permission-guide") return <PermissionGuide />;
+  if (isPermissionGuide) return <PermissionGuide />;
 
   if (route === "settings") {
     return <SettingsView snapshot={snapshot} />;
   }
 
-  if (route === "main" && snapshotLoaded && welcomeOpen) {
+  if (route === "main" && welcomeOpen) {
     return (
       <Welcome
         onClose={() => {
@@ -150,10 +140,7 @@ export function App() {
     <Dashboard
       snapshot={snapshot}
       compact={route === "menubar"}
-      searchActive={searchActive}
-      onSearchActiveChange={setSearchActive}
       onOpenSettings={() => {
-        setSearchActive(false);
         void baseline.showSettings();
       }}
     />

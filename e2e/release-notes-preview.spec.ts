@@ -336,6 +336,11 @@ test("verifies release-note hovering, cancellation, keyboard, navigation and lon
     await page.keyboard.press("Tab");
     const notesContent = page.getByLabel("Release notes content", { exact: true });
     await expect(notesContent).toBeFocused();
+    // A hidden window can accept PageDown before Chromium has composited the
+    // entering panel. Wait for its real animation, not a fixed delay or a retry.
+    await expect.poll(() => panel.evaluate((node) => node.getAnimations().length)).toBe(0);
+    await expect(notesContent).toBeFocused();
+    await expect(notesContent).toHaveJSProperty("scrollTop", 0);
     await expect
       .poll(() => notesContent.evaluate((node) => node.scrollHeight > node.clientHeight))
       .toBe(true);

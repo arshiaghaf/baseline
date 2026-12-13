@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { useSearchDraft } from "../src/renderer/hooks/useSearchDraft";
 import { SearchField, ToolbarSearch } from "../src/renderer/components/Search";
 import { RefreshIntervalInput } from "../src/renderer/components/SettingsView";
 import { PermissionGuide } from "../src/renderer/components/PermissionGuide";
@@ -36,6 +37,21 @@ import { HomebrewMaintenanceProgressStage } from "../src/shared/homebrewProgress
 import { homebrewConfigurationValidatedMessage } from "../src/shared/homebrewConfiguration";
 import { trayUpdateTitle } from "../src/main/trayStatus";
 import { version } from "../src/shared/version";
+
+function DraftField({
+  snapshot,
+  compact = false
+}: {
+  snapshot: BaselineSnapshot;
+  compact?: boolean;
+}) {
+  const searchDraft = useSearchDraft(snapshot);
+  return compact ? (
+    <ToolbarSearch open searchDraft={searchDraft} onToggle={() => {}} onClose={() => {}} />
+  ) : (
+    <SearchField searchDraft={searchDraft} />
+  );
+}
 
 const app: AppRecord = {
   id: "app:example",
@@ -992,7 +1008,7 @@ describe("renderer button parity", () => {
     expect(searchField.selectionStart).toBe(searchField.value.length);
     expect(searchField.selectionEnd).toBe(searchField.value.length);
     expect(appSurface).toHaveAttribute("aria-hidden", "true");
-    expect(appSurface.inert).toBe(true);
+    expect(appSurface).toHaveAttribute("inert");
     expect(
       screen.getByRole("heading", { level: 1, name: "Apps", hidden: true })
     ).toBeInTheDocument();
@@ -1004,7 +1020,7 @@ describe("renderer button parity", () => {
     );
     await waitFor(() => expect(refreshButton).toHaveFocus());
     expect(appSurface).not.toHaveAttribute("aria-hidden");
-    expect(appSurface.inert).toBe(false);
+    expect(appSurface).not.toHaveAttribute("inert");
     expect(screen.getByRole("heading", { level: 1, name: "Apps" })).toBeInTheDocument();
   });
 
@@ -4603,6 +4619,24 @@ describe("truthful update success states", () => {
 });
 
 describe("permission introduction", () => {
+  it("opens the permission guide without subscribing to the inventory", async () => {
+    const previous = window.location.hash;
+    window.location.hash = "/permission-guide";
+    vi.mocked(window.baseline.permissionGuide).mockResolvedValue({
+      appPath: "/Applications/Fixture.app"
+    });
+    const view = render(<App />);
+    try {
+      await waitFor(() => expect(window.baseline.permissionGuide).toHaveBeenCalledWith("info"));
+      expect(window.baseline.getSnapshot).not.toHaveBeenCalled();
+      expect(window.baseline.onSnapshotChanged).not.toHaveBeenCalled();
+      expect(window.baseline.onSnapshotProgress).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      window.location.hash = previous;
+    }
+  });
+
   it("waits for saved preferences and keeps interrupted welcomes available", async () => {
     let load!: (value: BaselineSnapshot) => void;
     vi.mocked(window.baseline.getSnapshot).mockImplementationOnce(
@@ -4767,11 +4801,7 @@ describe("renderer state ownership regressions", () => {
     "preserves immediate search edits and rejects old acknowledgements (compact=%s)",
     (compact) => {
       const view = (state: BaselineSnapshot) =>
-        compact ? (
-          <ToolbarSearch open snapshot={state} onToggle={() => {}} onClose={() => {}} />
-        ) : (
-          <SearchField snapshot={state} />
-        );
+        compact ? <DraftField compact snapshot={state} /> : <DraftField snapshot={state} />;
       const { rerender } = render(view(snapshot()));
       const input = screen.getByPlaceholderText("Search") as HTMLInputElement;
       input.focus();
@@ -4798,12 +4828,12 @@ describe("renderer state ownership regressions", () => {
   );
 
   it("keeps an IME draft through external updates and submits only completed composition", () => {
-    const { rerender } = render(<SearchField snapshot={snapshot()} />);
+    const { rerender } = render(<DraftField snapshot={snapshot()} />);
     const input = screen.getByPlaceholderText("Search");
     fireEvent.compositionStart(input);
     fireEvent.change(input, { target: { value: "に" } });
     rerender(
-      <SearchField snapshot={snapshot({ searchText: "other", searchTextRequestID: "external" })} />
+      <DraftField snapshot={snapshot({ searchText: "other", searchTextRequestID: "external" })} />
     );
     expect(input).toHaveValue("に");
     expect(window.baseline.setSearchText).not.toHaveBeenCalled();
@@ -4998,7 +5028,7 @@ it("does not let an older interval failure replace a newer pending commit", asyn
 
 it("owns rejected search requests and allows Enter to retry the same draft", async () => {
   vi.mocked(window.baseline.setSearchText).mockRejectedValueOnce(new Error("IPC failed"));
-  const { rerender } = render(<SearchField snapshot={snapshot()} />);
+  const { rerender } = render(<DraftField snapshot={snapshot()} />);
   const input = screen.getByPlaceholderText("Search");
   fireEvent.change(input, { target: { value: "query" } });
   await act(async () => {});
@@ -5007,7 +5037,7 @@ it("owns rejected search requests and allows Enter to retry the same draft", asy
   fireEvent.keyDown(input, { key: "Enter" });
   expect(window.baseline.setSearchText).toHaveBeenCalledTimes(2);
   rerender(
-    <SearchField
+    <DraftField
       snapshot={snapshot({
         searchText: "query",
         searchTextRequestID: vi.mocked(window.baseline.setSearchText).mock.calls.at(-1)![1]
@@ -5015,7 +5045,7 @@ it("owns rejected search requests and allows Enter to retry the same draft", asy
     />
   );
   rerender(
-    <SearchField
+    <DraftField
       snapshot={snapshot({ searchText: "external", searchTextRequestID: "another-window" })}
     />
   );
@@ -5030,10 +5060,10 @@ it("ignores search failures after an authoritative edit from another renderer", 
         reject = fail;
       })
   );
-  const { rerender } = render(<SearchField snapshot={snapshot()} />);
+  const { rerender } = render(<DraftField snapshot={snapshot()} />);
   fireEvent.change(screen.getByPlaceholderText("Search"), { target: { value: "local" } });
   rerender(
-    <SearchField snapshot={snapshot({ searchText: "external", searchTextRequestID: "other:1" })} />
+    <DraftField snapshot={snapshot({ searchText: "external", searchTextRequestID: "other:1" })} />
   );
   await act(async () => reject(new Error("Old request failed")));
   expect(screen.getByPlaceholderText("Search")).toHaveValue("external");
@@ -5057,11 +5087,7 @@ it.each([false, true])(
   "preserves a newer local query while another renderer's older snapshot is delayed (compact=%s)",
   (compact) => {
     const view = (state: BaselineSnapshot) =>
-      compact ? (
-        <ToolbarSearch open snapshot={state} onToggle={() => {}} onClose={() => {}} />
-      ) : (
-        <SearchField snapshot={state} />
-      );
+      compact ? <DraftField compact snapshot={state} /> : <DraftField snapshot={state} />;
     const { rerender } = render(view(snapshot({ snapshotRevision: 0 })));
     const input = screen.getByPlaceholderText("Search") as HTMLInputElement;
     fireEvent.change(input, { target: { value: "B" } });
@@ -5101,13 +5127,13 @@ it.each([true, false])(
           acknowledge = resolve;
         })
     );
-    const { rerender } = render(<SearchField snapshot={snapshot({ snapshotRevision: 0 })} />);
+    const { rerender } = render(<DraftField snapshot={snapshot({ snapshotRevision: 0 })} />);
     const input = screen.getByPlaceholderText("Search");
     fireEvent.change(input, { target: { value: "local" } });
     const requestID = vi.mocked(window.baseline.setSearchText).mock.calls.at(-1)![1]!;
     if (responseFirst) await act(async () => acknowledge({ requestID, snapshotRevision: 2 }));
     rerender(
-      <SearchField
+      <DraftField
         snapshot={snapshot({
           searchText: "older",
           searchTextRequestID: "other:1",
@@ -5117,7 +5143,7 @@ it.each([true, false])(
     );
     expect(input).toHaveValue("local");
     rerender(
-      <SearchField
+      <DraftField
         snapshot={snapshot({
           searchText: "newer",
           searchTextRequestID: "other:2",
@@ -5168,7 +5194,7 @@ it.each([false, true])(
           reject = fail;
         })
     );
-    const { rerender } = render(<SearchField snapshot={snapshot({ snapshotRevision: 0 })} />);
+    const { rerender } = render(<DraftField snapshot={snapshot({ snapshotRevision: 0 })} />);
     const input = screen.getByPlaceholderText("Search");
     fireEvent.change(input, { target: { value: "draft" } });
     const firstID = vi.mocked(window.baseline.setSearchText).mock.calls.at(-1)![1];
@@ -5176,10 +5202,10 @@ it.each([false, true])(
       ? { searchText: "draft", searchTextRequestID: firstID }
       : { searchText: "" };
     if (echoBeforeFailure)
-      rerender(<SearchField snapshot={snapshot({ ...authoritative, snapshotRevision: 1 })} />);
+      rerender(<DraftField snapshot={snapshot({ ...authoritative, snapshotRevision: 1 })} />);
     await act(async () => reject(new Error("Request failed")));
     rerender(
-      <SearchField
+      <DraftField
         snapshot={snapshot({ ...authoritative, snapshotRevision: 2, isRefreshing: true })}
       />
     );
@@ -5190,7 +5216,7 @@ it.each([false, true])(
     const retryID = vi.mocked(window.baseline.setSearchText).mock.calls.at(-1)![1];
     expect(retryID).not.toBe(firstID);
     rerender(
-      <SearchField
+      <DraftField
         snapshot={snapshot({
           searchText: "draft",
           searchTextRequestID: retryID,

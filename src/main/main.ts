@@ -653,6 +653,7 @@ function focusCurrentAdminPrompt(): boolean {
 function wireStoreEvents(): void {
   store.on("progress", (event) => {
     for (const window of BrowserWindow.getAllWindows()) {
+      if (window === permissionGuideWindow) continue;
       window.webContents.send(ipcChannels.snapshotProgress, event);
     }
   });
@@ -660,13 +661,14 @@ function wireStoreEvents(): void {
     applyAppearancePreference(snapshot.appearancePreference);
     syncAppVisibility(snapshot);
     for (const window of BrowserWindow.getAllWindows()) {
+      if (window === permissionGuideWindow) continue;
       window.webContents.send(ipcChannels.snapshotChanged, snapshot);
     }
   });
 }
 
 function applyAppearancePreference(preference: AppearancePreference): void {
-  nativeTheme.themeSource = preference;
+  if (nativeTheme.themeSource !== preference) nativeTheme.themeSource = preference;
 }
 
 function syncAppVisibility(snapshot: BaselineSnapshot): void {

@@ -24,6 +24,7 @@ type Store = Pick<
   UpdateStore,
   | "getSnapshot"
   | "hasActiveUpdateOperation"
+  | "isWaitingForAdmin"
   | "refreshToolStatus"
   | "refresh"
   | "performHomebrewUpdate"
@@ -93,6 +94,16 @@ export class CLIService {
   }
 
   private dispatch(r: CLIRequest): unknown {
+    if (r.command === "operation") {
+      const entry = this.operations.get(r.operationID!);
+      if (!entry)
+        throw new CLIError(
+          "unknown-operation",
+          "Operation not found in this app session. Its outcome may be unknown; inspect installed state before retrying.",
+          cliExit.unavailable
+        );
+      return { operation: this.operationView(entry.operation) };
+    }
     const snapshot = this.store.getSnapshot();
     if (r.command === "status")
       return {
@@ -128,16 +139,6 @@ export class CLIService {
     if (r.command === "list") return { ...this.health(snapshot), targets: this.targets(snapshot) };
     if (r.command === "inspect")
       return { ...this.health(snapshot), target: this.findTargets(snapshot, r.ids!)[0] };
-    if (r.command === "operation") {
-      const entry = this.operations.get(r.operationID!);
-      if (!entry)
-        throw new CLIError(
-          "unknown-operation",
-          "Operation not found in this app session. Its outcome may be unknown; inspect installed state before retrying.",
-          cliExit.unavailable
-        );
-      return { operation: this.operationView(entry.operation) };
-    }
     if (r.command === "update" && r.dryRun) return this.plan(snapshot, r.ids!);
     const id = r.operationID ?? randomUUID();
     const fingerprint = JSON.stringify({
@@ -388,8 +389,7 @@ export class CLIService {
   }
 
   private operationView(operation: CLIOperation): CLIOperation {
-    const waiting =
-      !operation.finishedAt && this.store.getSnapshot().homebrewOperation?.phase === "waiting";
+    const waiting = !operation.finishedAt && this.store.isWaitingForAdmin();
     return structuredClone({ ...operation, state: waiting ? "waiting-for-user" : operation.state });
   }
 

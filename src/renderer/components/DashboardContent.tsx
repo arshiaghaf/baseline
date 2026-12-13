@@ -3,13 +3,8 @@
 
 import React from "react";
 import type { AppRecord, BaselineSnapshot, HomebrewManagedItem } from "../../shared/domain";
-import { homebrewItemMatchesApp } from "../../shared/homebrewAppLinking";
-import {
-  type DerivedSections,
-  uninstallableHomebrewItemForApp,
-  combinedAvailableCount,
-  compareRecentRows
-} from "../helpers/sections";
+import { homebrewItemHasAppRepresentation } from "../../shared/homebrewAppLinking";
+import { type DerivedSections, compareRecentRows } from "../helpers/sections";
 import { Empty, PanelTitle, UpdateActionButton } from "./CommonControls";
 import {
   IgnoredAppCard,
@@ -45,7 +40,7 @@ export function SelectedTabContent({
     return <SearchResults snapshot={snapshot} derived={derived} />;
   }
   if (!compact && snapshot.selectedTab === "ignored") {
-    return <IgnoredTab snapshot={snapshot} derived={derived} compact={compact} />;
+    return <IgnoredTab snapshot={snapshot} derived={derived} />;
   }
   if (compact) {
     return <AllTab snapshot={snapshot} derived={derived} compact />;
@@ -59,7 +54,7 @@ export function SelectedTabContent({
   if (snapshot.selectedTab === "homebrew") {
     return <HomebrewTab snapshot={snapshot} derived={derived} />;
   }
-  return <InstalledTab snapshot={snapshot} derived={derived} compact={compact} />;
+  return <InstalledTab snapshot={snapshot} derived={derived} />;
 }
 
 export function SearchResults({
@@ -69,14 +64,11 @@ export function SearchResults({
   snapshot: BaselineSnapshot;
   derived: DerivedSections;
 }) {
-  const searchInstalledApps = derived.installedApps.filter(
-    (app) => !uninstallableHomebrewItemForApp(app, snapshot)
-  );
   const hasResults =
     snapshot.homebrewDiscoverItems.length > 0 ||
     derived.availableApps.length > 0 ||
     derived.allHomebrewOutdated.length > 0 ||
-    searchInstalledApps.length > 0 ||
+    derived.installedApps.length > 0 ||
     derived.homebrewInstalled.length > 0 ||
     derived.ignoredApps.length > 0 ||
     derived.homebrewIgnored.length > 0;
@@ -105,11 +97,11 @@ export function SearchResults({
           cardLayout
         />
       )}
-      {searchInstalledApps.length > 0 && (
+      {derived.installedApps.length > 0 && (
         <AppSection
           sectionID="installed"
           title="Installed Apps"
-          apps={searchInstalledApps}
+          apps={derived.installedApps}
           snapshot={snapshot}
           empty="No installed apps found."
           cardLayout
@@ -126,45 +118,37 @@ export function SearchResults({
         />
       )}
       {(derived.ignoredApps.length > 0 || derived.homebrewIgnored.length > 0) && (
-        <SearchIgnoredSection snapshot={snapshot} derived={derived} />
+        <IgnoredSection title="Ignored" snapshot={snapshot} derived={derived} />
       )}
       {!hasResults && <Empty text="No matches found." />}
     </div>
   );
 }
 
-export function SearchIgnoredSection({
+function IgnoredSection({
+  title,
   snapshot,
   derived
 }: {
+  title: string;
   snapshot: BaselineSnapshot;
   derived: DerivedSections;
 }) {
-  const items: IgnoredGridItem[] = [
-    ...derived.ignoredApps.map((app) => ({
-      type: "app" as const,
-      id: app.id,
-      item: app
-    })),
-    ...derived.homebrewIgnored.map((item) => ({
-      type: "homebrew" as const,
-      id: item.id,
-      item
-    }))
-  ];
-
   return (
     <section className="panel">
-      <PanelTitle title="Ignored" />
-      <CardGrid sectionClassName="ignored-grid">
-        {items.map((item) =>
-          item.type === "app" ? (
-            <IgnoredAppCard key={`app:${item.id}`} app={item.item} snapshot={snapshot} />
-          ) : (
-            <IgnoredHomebrewCard key={`homebrew:${item.id}`} item={item.item} snapshot={snapshot} />
-          )
-        )}
-      </CardGrid>
+      <PanelTitle title={title} />
+      {!derived.ignoredApps.length && !derived.homebrewIgnored.length ? (
+        <Empty text="No ignored apps or Homebrew items." />
+      ) : (
+        <CardGrid sectionClassName="ignored-grid">
+          {derived.ignoredApps.map((app) => (
+            <IgnoredAppCard key={`app:${app.id}`} app={app} snapshot={snapshot} />
+          ))}
+          {derived.homebrewIgnored.map((item) => (
+            <IgnoredHomebrewCard key={`homebrew:${item.id}`} item={item} snapshot={snapshot} />
+          ))}
+        </CardGrid>
+      )}
     </section>
   );
 }
@@ -183,14 +167,14 @@ export function AllTab({
       <div className="stack">
         <AppSection
           sectionID="available"
-          title={`App Updates (${derived.availableApps.length})`}
+          title="App Updates"
           apps={derived.availableApps}
           snapshot={snapshot}
           empty={appUpdatesEmptyText(snapshot)}
         />
         <HomebrewSection
           sectionID="outdated"
-          title={`Homebrew Updates (${derived.allHomebrewOutdated.length})`}
+          title="Homebrew Updates"
           items={derived.allHomebrewOutdated}
           snapshot={snapshot}
           empty={homebrewUpdatesEmptyText(snapshot)}
@@ -233,7 +217,7 @@ export function AllUpdatesSection({
   return (
     <section className="panel">
       <PanelTitle
-        title={`Updates (${combinedAvailableCount(derived)})`}
+        title="Updates"
         action={
           derived.allHomebrewOutdated.length > 1 ? (
             <UpdateActionButton
@@ -281,7 +265,7 @@ export function AllRecentlyUpdatedSection({
   );
   const recentlyUpdatedApps = derived.recentlyUpdatedApps;
   const homebrewRecentlyUpdated = derived.homebrewRecentlyUpdated.filter(
-    (item) => !homebrewItemMatchesApp(item, recentlyUpdatedApps)
+    (item) => !homebrewItemHasAppRepresentation(item, recentlyUpdatedApps)
   );
   const rows: RecentGridItem[] = [
     ...recentlyUpdatedApps.map((app) => ({
@@ -329,7 +313,7 @@ export function AppsTab({
     <div className="stack">
       <AppSection
         sectionID="available"
-        title={`Available (${derived.availableApps.length})`}
+        title="Available"
         apps={derived.availableApps}
         snapshot={snapshot}
         empty={appUpdatesEmptyText(snapshot)}
@@ -344,7 +328,7 @@ export function AppsTab({
       />
       <IgnoredAppSection
         sectionID="ignored"
-        title={`Ignored (${derived.ignoredApps.length})`}
+        title="Ignored"
         apps={derived.ignoredApps}
         snapshot={snapshot}
         empty="No ignored apps."
@@ -496,18 +480,6 @@ export type RecentGridItem =
       item: HomebrewManagedItem;
     };
 
-export type IgnoredGridItem =
-  | {
-      type: "app";
-      id: string;
-      item: AppRecord;
-    }
-  | {
-      type: "homebrew";
-      id: string;
-      item: HomebrewManagedItem;
-    };
-
 export function RecentGrid({
   items,
   snapshot,
@@ -556,7 +528,7 @@ export function HomebrewTab({
     <div className="stack">
       <HomebrewSection
         sectionID="outdated"
-        title={`Outdated (${derived.allHomebrewOutdated.length})`}
+        title="Outdated"
         items={derived.allHomebrewOutdated}
         snapshot={snapshot}
         empty={homebrewUpdatesEmptyText(snapshot)}
@@ -572,7 +544,7 @@ export function HomebrewTab({
       />
       <IgnoredHomebrewSection
         sectionID="ignored"
-        title={`Ignored (${derived.homebrewIgnored.length})`}
+        title="Ignored"
         items={derived.homebrewIgnored}
         snapshot={snapshot}
         empty="No ignored Homebrew items."
@@ -583,90 +555,45 @@ export function HomebrewTab({
 
 export function InstalledTab({
   snapshot,
-  derived,
-  compact
+  derived
 }: {
   snapshot: BaselineSnapshot;
   derived: DerivedSections;
-  compact: boolean;
 }) {
   return (
     <div className="stack">
-      {!compact && (
-        <AppSection
-          sectionID="installed"
-          collapsible
-          title="Installed Apps"
-          apps={derived.installedApps}
-          snapshot={snapshot}
-          empty="No installed apps found."
-          cardLayout
-        />
-      )}
-      {!compact && (
-        <HomebrewSection
-          sectionID="installed"
-          collapsible
-          title="Installed Homebrew"
-          items={derived.homebrewInstalled}
-          snapshot={snapshot}
-          empty="No installed Homebrew items found."
-          cardLayout
-        />
-      )}
-      {compact && <Empty text="Open Baseline to view installed items." />}
+      <AppSection
+        sectionID="installed"
+        collapsible
+        title="Installed Apps"
+        apps={derived.installedApps}
+        snapshot={snapshot}
+        empty="No installed apps found."
+        cardLayout
+      />
+      <HomebrewSection
+        sectionID="installed"
+        collapsible
+        title="Installed Homebrew"
+        items={derived.homebrewInstalled}
+        snapshot={snapshot}
+        empty="No installed Homebrew items found."
+        cardLayout
+      />
     </div>
   );
 }
 
-export function IgnoredTab({
+function IgnoredTab({
   snapshot,
-  derived,
-  compact
+  derived
 }: {
   snapshot: BaselineSnapshot;
   derived: DerivedSections;
-  compact: boolean;
 }) {
-  if (compact) {
-    return <Empty text="Open Baseline to view ignored items." />;
-  }
-
-  const items: IgnoredGridItem[] = [
-    ...derived.ignoredApps.map((app) => ({
-      type: "app" as const,
-      id: app.id,
-      item: app
-    })),
-    ...derived.homebrewIgnored.map((item) => ({
-      type: "homebrew" as const,
-      id: item.id,
-      item
-    }))
-  ];
-
   return (
     <div className="stack">
-      <section className="panel">
-        <PanelTitle title={`Ignored Apps and Homebrew (${items.length})`} />
-        {items.length === 0 ? (
-          <Empty text="No ignored apps or Homebrew items." />
-        ) : (
-          <CardGrid sectionClassName="ignored-grid">
-            {items.map((item) =>
-              item.type === "app" ? (
-                <IgnoredAppCard key={`app:${item.id}`} app={item.item} snapshot={snapshot} />
-              ) : (
-                <IgnoredHomebrewCard
-                  key={`homebrew:${item.id}`}
-                  item={item.item}
-                  snapshot={snapshot}
-                />
-              )
-            )}
-          </CardGrid>
-        )}
-      </section>
+      <IgnoredSection title="Ignored Apps and Homebrew" snapshot={snapshot} derived={derived} />
     </div>
   );
 }
@@ -674,16 +601,12 @@ export function IgnoredTab({
 export function DiscoverSection({ snapshot }: { snapshot: BaselineSnapshot }) {
   return (
     <section className="panel">
-      <PanelTitle title={`Discover (${snapshot.homebrewDiscoverItems.length})`} />
-      {snapshot.homebrewDiscoverItems.length === 0 ? (
-        <Empty text="No installable Homebrew matches found." />
-      ) : (
-        <div className="rows">
-          {snapshot.homebrewDiscoverItems.map((item) => (
-            <DiscoverRow key={item.id} item={item} snapshot={snapshot} />
-          ))}
-        </div>
-      )}
+      <PanelTitle title="Discover" />
+      <div className="rows">
+        {snapshot.homebrewDiscoverItems.map((item) => (
+          <DiscoverRow key={item.id} item={item} snapshot={snapshot} />
+        ))}
+      </div>
     </section>
   );
 }

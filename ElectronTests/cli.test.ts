@@ -93,6 +93,7 @@ function fixture() {
   let guiBusy = false;
   const store = {
     getSnapshot: () => structuredClone(snapshot),
+    isWaitingForAdmin: () => snapshot.homebrewOperation?.phase === "waiting",
     hasActiveUpdateOperation: () => guiBusy,
     refreshToolStatus: vi.fn(async () => undefined),
     refresh: vi.fn(async () => {
@@ -685,10 +686,12 @@ describe("shared backend operations", () => {
         error: { code: "operation-conflict" }
       });
       expect(await f.service.handle(req("list"))).toMatchObject({ ok: true });
+      const readInventory = vi.spyOn(f.store, "getSnapshot");
       f.snapshot.homebrewOperation = { id: "fixture", itemIDs: [], appIDs: [], phase: "waiting" };
       expect(
         await f.service.handle(req("operation", { operationID: request.operationID }))
       ).toMatchObject({ data: { operation: { state: "waiting-for-user" } } });
+      expect(readInventory).not.toHaveBeenCalled();
     } finally {
       release();
     }

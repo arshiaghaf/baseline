@@ -39,7 +39,8 @@ async function wireRendererRecipients(store: UpdateStore, deliveries: Delivery[]
   const js = ts.transpileModule(declaration!.getText(ast), {
     compilerOptions: { target: ts.ScriptTarget.ES2022 }
   }).outputText;
-  const windows = [1, 2].map((window) => ({
+  // The third window is the standalone permission guide, not an inventory recipient.
+  const windows = [1, 2, 3].map((window) => ({
     webContents: {
       send: (channel: string, payload: unknown) =>
         deliveries.push({ window, channel, payload: structuredClone(payload) })
@@ -48,6 +49,7 @@ async function wireRendererRecipients(store: UpdateStore, deliveries: Delivery[]
   new Function(
     "store",
     "BrowserWindow",
+    "permissionGuideWindow",
     "ipcChannels",
     "applyAppearancePreference",
     "syncAppVisibility",
@@ -55,6 +57,7 @@ async function wireRendererRecipients(store: UpdateStore, deliveries: Delivery[]
   )(
     store,
     { getAllWindows: () => windows },
+    windows[2],
     ipcChannels,
     () => undefined,
     () => undefined

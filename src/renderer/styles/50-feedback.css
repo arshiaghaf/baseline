@@ -287,13 +287,6 @@
   text-decoration: underline;
 }
 
-.inspector {
-  display: grid;
-  align-content: start;
-  gap: 12px;
-  min-width: 0;
-}
-
 .settings-row-status {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -304,8 +297,4 @@
 
 .good {
   color: #34c759;
-}
-
-.muted-icon {
-  color: rgba(60, 60, 67, 0.42);
 }

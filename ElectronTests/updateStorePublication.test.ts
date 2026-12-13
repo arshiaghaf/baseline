@@ -155,10 +155,20 @@ describe("store snapshot publications", () => {
         }
       }
     });
-    await store.setSearchText("utility");
-    expect(store.getSnapshot().homebrewDiscoverItems).toEqual([item]);
     const snapshot = vi.fn();
     store.on("snapshot", snapshot);
+    const ack = await store.setSearchText("utility", "renderer:1");
+    expect(snapshot).toHaveBeenCalledTimes(1);
+    expect(snapshot.mock.calls[0]![0]).toMatchObject({
+      searchText: "utility",
+      searchTextRequestID: "renderer:1",
+      homebrewDiscoverItems: [item]
+    });
+    expect(ack).toEqual({
+      requestID: "renderer:1",
+      snapshotRevision: snapshot.mock.calls[0]![0].snapshotRevision
+    });
+    snapshot.mockClear();
     const revision = store.getSnapshot().snapshotRevision!;
     await store.setSearchText("utility");
     expect(snapshot).not.toHaveBeenCalled();
@@ -169,10 +179,10 @@ describe("store snapshot publications", () => {
     expect(snapshot).toHaveBeenCalledTimes(1);
     expect(store.getSnapshot().homebrewDiscoverItems[0]!.version).toEqual(version("2"));
     await store.setSearchText("");
-    expect(store.getSnapshot().homebrewDiscoverItems).toEqual([]);
-    expect(snapshot).toHaveBeenCalledTimes(3);
+    expect(snapshot).toHaveBeenCalledTimes(2);
+    expect(snapshot.mock.calls[1]![0]).toMatchObject({ searchText: "", homebrewDiscoverItems: [] });
     await store.setSearchText("");
-    expect(snapshot).toHaveBeenCalledTimes(3);
+    expect(snapshot).toHaveBeenCalledTimes(2);
   });
 
   it("keeps persistence and later preference transitions when a preference patch is unchanged", async () => {

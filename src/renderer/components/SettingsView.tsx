@@ -60,13 +60,11 @@ export function SettingsView({ snapshot }: { snapshot: BaselineSnapshot }) {
       topbar.style.setProperty("--settings-scrollbar-width", `${gutter}px`);
     };
     alignTopbar();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(alignTopbar);
-    observer?.observe(content);
-    window.addEventListener("resize", alignTopbar);
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener("resize", alignTopbar);
-    };
+    // The toolbar must allow tooltips to escape it, so it cannot be a scroll container.
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(alignTopbar);
+    observer.observe(content);
+    return () => observer.disconnect();
   }, [showWelcome]);
 
   useEffect(() => {

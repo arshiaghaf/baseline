@@ -9,10 +9,6 @@ export function useSyntheticProgress(value: number, paused = false): number {
   const [renderedProgress, setRenderedProgress] = useState(initialProgress);
   const renderedProgressRef = useRef(renderedProgress);
 
-  useEffect(() => {
-    renderedProgressRef.current = renderedProgress;
-  }, [renderedProgress]);
-
   const target = syntheticProgressTarget(value);
   useEffect(() => {
     const start = renderedProgressRef.current;
@@ -22,6 +18,7 @@ export function useSyntheticProgress(value: number, paused = false): number {
     const startedAt = Date.now();
     const timer = window.setInterval(() => {
       const nextProgress = easedProgress(start, target, Date.now() - startedAt);
+      renderedProgressRef.current = nextProgress;
       setRenderedProgress(nextProgress);
       if (target.cap - nextProgress < 0.001) {
         window.clearInterval(timer);

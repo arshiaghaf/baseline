@@ -1,32 +1,26 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { useSearchDraft, type SearchDraft } from "../hooks/useSearchDraft";
+import type { SearchDraft } from "../hooks/useSearchDraft";
 import React, { useEffect, useRef } from "react";
 import { Search, X } from "lucide-react";
 import type { BaselineSnapshot } from "../../shared/domain";
 import { toolbarIconStrokeWidth } from "../constants";
-import { type DerivedSections, uninstallableHomebrewItemForApp } from "../helpers/sections";
+import type { DerivedSections } from "../helpers/sections";
 import { hasOpenNestedMenu, trapFocusWithin } from "../helpers/focus";
 import { DiscoverRow, AppRow, HomebrewRow } from "./ItemViews";
 
 export function ToolbarSearch({
   open,
-  snapshot,
   onToggle,
   onClose,
-  toolbarButtonTabIndex,
-  searchDraft: providedDraft
+  searchDraft
 }: {
   open: boolean;
-  snapshot: BaselineSnapshot;
   onToggle: () => void;
   onClose: () => void;
-  toolbarButtonTabIndex?: number;
-  searchDraft?: SearchDraft;
+  searchDraft: SearchDraft;
 }) {
-  const localDraft = useSearchDraft(snapshot);
-  const searchDraft = providedDraft ?? localDraft;
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -99,7 +93,6 @@ export function ToolbarSearch({
         className="toolbar-button"
         onClick={onToggle}
         title={open ? "Close Search" : "Search"}
-        tabIndex={toolbarButtonTabIndex}
       >
         <Search size={16} strokeWidth={toolbarIconStrokeWidth} />
       </button>
@@ -114,25 +107,11 @@ export function SearchPalette({
   searchDraft
 }: {
   snapshot: BaselineSnapshot;
-  searchDraft?: SearchDraft;
+  searchDraft: SearchDraft;
   derived: DerivedSections;
   onClose: () => void;
 }) {
   const dialogRef = useRef<HTMLElement>(null);
-  const handleDialogKeyDown = (event: React.KeyboardEvent) => {
-    if (event.key === "Escape") {
-      if (hasOpenNestedMenu(dialogRef.current)) {
-        return;
-      }
-      event.preventDefault();
-      onClose();
-      return;
-    }
-    if (event.key === "Tab") {
-      trapFocusWithin(event.nativeEvent, dialogRef.current, true);
-    }
-  };
-
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -170,9 +149,8 @@ export function SearchPalette({
           aria-modal="true"
           aria-label="Search"
           tabIndex={-1}
-          onKeyDownCapture={handleDialogKeyDown}
         >
-          <SearchField snapshot={snapshot} searchDraft={searchDraft} autoFocus />
+          <SearchField searchDraft={searchDraft} autoFocus />
           {snapshot.searchText.trim() ? (
             <SearchPaletteResults snapshot={snapshot} derived={derived} />
           ) : (
@@ -185,17 +163,13 @@ export function SearchPalette({
 }
 
 export function SearchField({
-  snapshot,
   autoFocus = false,
-  searchDraft: providedDraft
+  searchDraft
 }: {
-  snapshot: BaselineSnapshot;
   autoFocus?: boolean;
-  searchDraft?: SearchDraft;
+  searchDraft: SearchDraft;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
-  const localDraft = useSearchDraft(snapshot);
-  const searchDraft = providedDraft ?? localDraft;
 
   useEffect(() => {
     if (!autoFocus) {
@@ -255,14 +229,11 @@ export function SearchPaletteResults({
   snapshot: BaselineSnapshot;
   derived: DerivedSections;
 }) {
-  const searchInstalledApps = derived.installedApps.filter(
-    (app) => !uninstallableHomebrewItemForApp(app, snapshot)
-  );
   const hasResults =
     snapshot.homebrewDiscoverItems.length > 0 ||
     derived.availableApps.length > 0 ||
     derived.allHomebrewOutdated.length > 0 ||
-    searchInstalledApps.length > 0 ||
+    derived.installedApps.length > 0 ||
     derived.homebrewInstalled.length > 0 ||
     derived.ignoredApps.length > 0 ||
     derived.homebrewIgnored.length > 0;
@@ -294,9 +265,9 @@ export function SearchPaletteResults({
           ))}
         </SearchPaletteSection>
       )}
-      {searchInstalledApps.length > 0 && (
+      {derived.installedApps.length > 0 && (
         <SearchPaletteSection title="Installed Apps">
-          {searchInstalledApps.map((app) => (
+          {derived.installedApps.map((app) => (
             <AppRow key={app.id} app={app} snapshot={snapshot} recentlyUpdated={false} />
           ))}
         </SearchPaletteSection>

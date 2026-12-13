@@ -630,13 +630,12 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
     this.requireOpen();
     this.patch({
       searchText,
+      homebrewDiscoverItems: this.refreshComputation.discoverItemsFor(searchText),
       searchTextRequestID:
         requestID ??
         (searchText === this.state.searchText ? this.state.searchTextRequestID : randomUUID())
     });
-    const snapshotRevision = this.snapshotRevision;
-    this.refreshComputation.refreshDiscoverItems();
-    if (requestID) return { requestID, snapshotRevision };
+    if (requestID) return { requestID, snapshotRevision: this.snapshotRevision };
   }
 
   async setSelectedTab(selectedTab: MenuTab): Promise<void> {
@@ -703,6 +702,10 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
     } finally {
       if (this.selfUpdateCheckTask === task) this.selfUpdateCheckTask = undefined;
     }
+  }
+
+  isWaitingForAdmin(): boolean {
+    return this.state.homebrewOperation?.phase === "waiting";
   }
 
   hasActiveUpdateOperation(): boolean {
@@ -1648,7 +1651,13 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
           ([id, progress]) => progress >= 1 && this.state[key][id] !== progress
         )
       );
-    this.state = this.excludeSelfUpdates({ ...this.state, ...patch });
+    const next = { ...this.state, ...patch };
+    const inventoryChanged =
+      next.apps !== this.state.apps ||
+      next.updates !== this.state.updates ||
+      next.appUpdateComparisonBaseline !== this.state.appUpdateComparisonBaseline ||
+      next.homebrewItems !== this.state.homebrewItems;
+    this.state = inventoryChanged ? this.excludeSelfUpdates(next) : next;
     const revision = ++this.snapshotRevision;
     if (progressOnly) {
       this.progressPublisher.publish(patch as Partial<SnapshotProgress>, revision, terminal);
