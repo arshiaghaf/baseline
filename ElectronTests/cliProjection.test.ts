@@ -66,6 +66,7 @@ function fixture(count: number) {
   const service = new CLIService(
     {
       getSnapshot: () => structuredClone(snapshot),
+      isWaitingForAdmin: () => snapshot.homebrewOperation?.phase === "waiting",
       hasActiveUpdateOperation: () => false,
       refreshToolStatus: vi.fn(async () => undefined),
       refresh: vi.fn(async () => undefined),

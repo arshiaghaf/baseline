@@ -73,6 +73,7 @@ it.each(["timeout", "SIGINT", "SIGTERM"] as const)(
     const service = new CLIService(
       {
         getSnapshot: () => structuredClone(snapshot),
+        isWaitingForAdmin: () => snapshot.homebrewOperation?.phase === "waiting",
         hasActiveUpdateOperation: () => false,
         refreshToolStatus: async () => undefined,
         refresh: async () => {
@@ -176,6 +177,7 @@ it.each([
     const service = new CLIService(
       {
         getSnapshot: () => structuredClone(snapshot),
+        isWaitingForAdmin: () => snapshot.homebrewOperation?.phase === "waiting",
         hasActiveUpdateOperation: () => false,
         refreshToolStatus: async () => undefined,
         refresh: async () => {
@@ -261,6 +263,7 @@ it("keeps human coverage warnings on stderr and exact Unicode identities in JSON
   const service = new CLIService(
     {
       getSnapshot: () => structuredClone(snapshot),
+      isWaitingForAdmin: () => snapshot.homebrewOperation?.phase === "waiting",
       hasActiveUpdateOperation: () => false,
       refreshToolStatus: async () => undefined,
       refresh: async () => undefined,

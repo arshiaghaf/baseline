@@ -704,6 +704,10 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
     }
   }
 
+  isWaitingForAdmin(): boolean {
+    return this.state.homebrewOperation?.phase === "waiting";
+  }
+
   hasActiveUpdateOperation(): boolean {
     return (
       this.homebrewWorkLock.activeCommandCount > 0 ||

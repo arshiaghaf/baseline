@@ -4603,6 +4603,24 @@ describe("truthful update success states", () => {
 });
 
 describe("permission introduction", () => {
+  it("opens the permission guide without subscribing to the inventory", async () => {
+    const previous = window.location.hash;
+    window.location.hash = "/permission-guide";
+    vi.mocked(window.baseline.permissionGuide).mockResolvedValue({
+      appPath: "/Applications/Fixture.app"
+    });
+    const view = render(<App />);
+    try {
+      await waitFor(() => expect(window.baseline.permissionGuide).toHaveBeenCalledWith("info"));
+      expect(window.baseline.getSnapshot).not.toHaveBeenCalled();
+      expect(window.baseline.onSnapshotChanged).not.toHaveBeenCalled();
+      expect(window.baseline.onSnapshotProgress).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      window.location.hash = previous;
+    }
+  });
+
   it("waits for saved preferences and keeps interrupted welcomes available", async () => {
     let load!: (value: BaselineSnapshot) => void;
     vi.mocked(window.baseline.getSnapshot).mockImplementationOnce(
