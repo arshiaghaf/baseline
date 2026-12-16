@@ -163,6 +163,7 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
   private readonly activeRefreshRequests = new Set<RefreshRecoveryRequest>();
   private quitTask?: Promise<boolean>;
   private readonly pendingProducers = new Set<Promise<unknown>>();
+  private saveQueue = Promise.resolve();
   private mutationGeneration = 0;
   private readonly failureGenerations = new Map<string, number>();
   private readonly resultGenerations = new WeakMap<CommandResult, number>();
@@ -969,33 +970,34 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
   }
 
   async addDirectory(directory: string): Promise<void> {
-    this.requireOpen();
-    const resolved = path.resolve(directory);
-    if (
-      this.state.additionalDirectories.some((candidate) => path.resolve(candidate) === resolved)
-    ) {
-      return;
-    }
-    const directories = [...this.state.additionalDirectories, resolved];
-    this.patch({ additionalDirectories: directories });
-    await this.persist();
-    await this.refresh(false, { forceMetadata: false });
+    await this.changeScanDirectory(directory, true);
   }
 
   async removeDirectory(directory: string): Promise<void> {
+    await this.changeScanDirectory(directory, false);
+  }
+
+  private async changeScanDirectory(directory: string, adding: boolean): Promise<void> {
     this.requireOpen();
     const resolved = path.resolve(directory);
-    const directories = this.state.additionalDirectories.filter(
-      (candidate) => path.resolve(candidate) !== resolved
-    );
-    if (directories.length === this.state.additionalDirectories.length) {
-      return;
-    }
-    this.patch({
-      additionalDirectories: directories
+    const changed = await this.enqueueSave(async () => {
+      const snapshot = snapshotForPersistence(this.state);
+      const withoutDirectory = snapshot.additionalDirectories.filter(
+        (candidate) => path.resolve(candidate) !== resolved
+      );
+      const exists = withoutDirectory.length !== snapshot.additionalDirectories.length;
+      if (exists === adding) return false;
+
+      const additionalDirectories = adding
+        ? [...snapshot.additionalDirectories, resolved]
+        : withoutDirectory;
+      await this.persistence.save({ ...snapshot, additionalDirectories });
+      this.patch({ additionalDirectories });
+      return true;
     });
-    await this.persist();
-    await this.refresh(false, { forceMetadata: false });
+    // Refresh failures already publish their own status. A failed inventory
+    // save does not undo an acknowledged folder change.
+    if (changed) await this.refresh(false, { forceMetadata: false }).catch(() => undefined);
   }
 
   private assertUnambiguousAppID(appID: string): void {
@@ -1637,7 +1639,24 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
   }
 
   private async persist(): Promise<void> {
-    await this.trackProducer(this.persistence.save(snapshotForPersistence(this.state)));
+    const snapshot = snapshotForPersistence(this.state);
+    await this.enqueueSave(() =>
+      // Other state is captured at call time. Folders instead follow any
+      // successful directory change queued ahead of this save.
+      this.persistence.save({
+        ...snapshot,
+        additionalDirectories: this.state.additionalDirectories
+      })
+    );
+  }
+
+  private enqueueSave<T>(write: () => Promise<T>): Promise<T> {
+    const task = this.saveQueue.then(write);
+    this.saveQueue = task.then(
+      () => undefined,
+      () => undefined
+    );
+    return this.trackProducer(task);
   }
 
   private patch(patch: Partial<BaselineSnapshot>): void {
