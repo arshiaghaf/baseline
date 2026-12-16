@@ -3746,6 +3746,36 @@ describe("renderer button parity", () => {
     expect(within(installedHomebrew as HTMLElement).getByText("managed")).toBeInTheDocument();
   });
 
+  it("clears stale diagnostic copy success on failure and announces retry success", async () => {
+    const copy = vi.mocked(window.baseline.copyDiagnostics);
+    copy
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("clipboard failed"))
+      .mockResolvedValueOnce(undefined);
+    render(<SettingsView snapshot={snapshot()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Diagnostics" }));
+    fireEvent.click(screen.getByRole("button", { name: "Copy Report" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Diagnostic report copied.");
+    fireEvent.click(screen.getByRole("button", { name: "Copied" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t copy the report.");
+    expect(screen.queryByRole("button", { name: "Copied" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Copy Report" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Diagnostic report copied.");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("reports and retries a failed version lookup rather than loading forever", async () => {
+    vi.mocked(window.baseline.getAppMetadata).mockRejectedValueOnce(
+      new Error("version read failed")
+    );
+    render(<SettingsView snapshot={snapshot()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Diagnostics" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Version unavailable");
+    fireEvent.click(screen.getByRole("button", { name: "Retry version" }));
+    expect(await screen.findByText("0.1.0")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("collapses persisted secondary sections and toggles them through preferences", () => {
     render(
       <Dashboard

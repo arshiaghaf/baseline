@@ -65,8 +65,6 @@ export function SettingsView({ snapshot }: { snapshot: BaselineSnapshot }) {
   const welcomeButtonRef = useRef<HTMLButtonElement>(null);
   const restoreWelcomeFocus = useRef(false);
   const [selectedSection, setSelectedSection] = useState<SettingsSectionID>("general");
-  const [diagnosticsCopied, setDiagnosticsCopied] = useState(false);
-  const [appMetadata, setAppMetadata] = useState<AppMetadata>();
   const contentRef = useRef<HTMLElement>(null);
   const topbarRef = useRef<HTMLElement>(null);
   const selectedItem = settingsSidebarItems.find((item) => item.id === selectedSection);
@@ -86,10 +84,6 @@ export function SettingsView({ snapshot }: { snapshot: BaselineSnapshot }) {
     observer.observe(content);
     return () => observer.disconnect();
   }, [showWelcome]);
-
-  useEffect(() => {
-    void baseline.getAppMetadata().then(setAppMetadata);
-  }, []);
 
   useLayoutEffect(() => {
     if (!showWelcome && restoreWelcomeFocus.current) {
@@ -139,9 +133,6 @@ export function SettingsView({ snapshot }: { snapshot: BaselineSnapshot }) {
           <section className="stack">
             <SettingsPane
               savePreferences={savePreferences}
-              appMetadata={appMetadata}
-              diagnosticsCopied={diagnosticsCopied}
-              onDiagnosticsCopiedChange={setDiagnosticsCopied}
               section={selectedSection}
               snapshot={snapshot}
             />
@@ -245,16 +236,10 @@ export function SettingsSidebar({
 
 export function SettingsPane({
   savePreferences,
-  appMetadata,
-  diagnosticsCopied,
-  onDiagnosticsCopiedChange,
   section,
   snapshot
 }: {
   savePreferences: SavePreferences;
-  appMetadata?: AppMetadata;
-  diagnosticsCopied: boolean;
-  onDiagnosticsCopiedChange: (copied: boolean) => void;
   section: SettingsSectionID;
   snapshot: BaselineSnapshot;
 }) {
@@ -543,43 +528,98 @@ export function SettingsPane({
         </>
       );
     case "diagnostics":
-      return (
-        <>
-          <section className="panel settings-panel">
-            <PanelTitle title="About" />
-            <div className="settings-panel-box">
-              <div className="settings-row settings-row-action">
-                <span>Current version</span>
-                <strong className="settings-row-value">{appMetadata?.version ?? "Loading"}</strong>
-              </div>
-              <div className="settings-row settings-row-action">
-                <span>Baseline updates</span>
-                <SelfUpdateButton />
-              </div>
-            </div>
-          </section>
-          <section className="panel settings-panel">
-            <PanelTitle title="Diagnostics" />
-            <div className="settings-panel-box">
-              <div className="settings-row settings-row-action">
-                <SettingsRowText
-                  label="Diagnostic report"
-                  description="Copy a local report with counts, tool status, scan paths, and the latest non-sensitive refresh message."
-                />
+      return <DiagnosticsPane />;
+  }
+}
+
+function DiagnosticsPane() {
+  const [appMetadata, setAppMetadata] = useState<AppMetadata>();
+  const [metadataFailed, setMetadataFailed] = useState(false);
+  const [metadataAttempt, setMetadataAttempt] = useState(0);
+  const [copy, setCopy] = useState<"idle" | "pending" | "copied" | "failed">("idle");
+  useEffect(() => {
+    let active = true;
+    void baseline.getAppMetadata().then(
+      (metadata) => {
+        if (active) setAppMetadata(metadata);
+      },
+      () => {
+        if (active) setMetadataFailed(true);
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, [metadataAttempt]);
+
+  return (
+    <>
+      <section className="panel settings-panel">
+        <PanelTitle title="About" />
+        <div className="settings-panel-box">
+          <div className="settings-row settings-row-action">
+            <span>Current version</span>
+            {metadataFailed ? (
+              <div className="settings-row-actions">
+                <span role="alert">Version unavailable</span>
                 <button
-                  className="primary-button wide"
+                  className="ghost-button small-button"
                   onClick={() => {
-                    void baseline.copyDiagnostics().then(() => onDiagnosticsCopiedChange(true));
+                    setMetadataFailed(false);
+                    setMetadataAttempt((attempt) => attempt + 1);
                   }}
                 >
-                  {diagnosticsCopied ? "Copied" : "Copy Report"}
+                  Retry version
                 </button>
               </div>
+            ) : (
+              <strong className="settings-row-value">{appMetadata?.version ?? "Loading"}</strong>
+            )}
+          </div>
+          <div className="settings-row settings-row-action">
+            <span>Baseline updates</span>
+            <SelfUpdateButton />
+          </div>
+        </div>
+      </section>
+      <section className="panel settings-panel">
+        <PanelTitle title="Diagnostics" />
+        <div className="settings-panel-box">
+          <div className="settings-row settings-row-action">
+            <div>
+              <SettingsRowText
+                label="Diagnostic report"
+                description="Copy a local report with counts, tool status, scan paths, and the latest non-sensitive refresh message."
+              />
+              {copy === "failed" && (
+                <p className="settings-row-subtext" role="alert">
+                  Couldn’t copy the report. Try again.
+                </p>
+              )}
+              {copy === "copied" && (
+                <span className="visually-hidden" role="status">
+                  Diagnostic report copied.
+                </span>
+              )}
             </div>
-          </section>
-        </>
-      );
-  }
+            <button
+              className="primary-button wide"
+              disabled={copy === "pending"}
+              onClick={() => {
+                setCopy("pending");
+                void baseline.copyDiagnostics().then(
+                  () => setCopy("copied"),
+                  () => setCopy("failed")
+                );
+              }}
+            >
+              {copy === "copied" ? "Copied" : copy === "pending" ? "Copying…" : "Copy Report"}
+            </button>
+          </div>
+        </div>
+      </section>
+    </>
+  );
 }
 
 export function ProfileSection({ snapshot }: { snapshot: BaselineSnapshot }) {
