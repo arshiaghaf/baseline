@@ -298,3 +298,12 @@
 .good {
   color: #34c759;
 }
+
+.snapshot-loading {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  height: 100vh;
+  gap: 12px;
+  font-size: 14px;
+}
