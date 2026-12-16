@@ -21,6 +21,7 @@ import {
 import path from "node:path";
 import { realpath } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
+import electronEntrypoints from "../../build-support/electron-entrypoints.json";
 import { appMetadata } from "./appMetadata";
 import { openAppBundle } from "./appOpener";
 import { renderDiagnostics } from "../shared/diagnostics";
@@ -83,6 +84,7 @@ const trayRefreshIconDataURL =
   "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAAXNSR0IArs4c6QAAAERlWElmTU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABAAEAAKACAAQAAAABAAAAEKADAAQAAAABAAAAEAAAAAA0VXHyAAABIklEQVQ4EaWSP2pCQRCHTUidAySkCgErb5DSVBZapfIeOY6FjVYWgeANklIFCYiNSPAMFonf99wF9+3zD+QH3467+2acnZla7Z+6Cv6vwQ6CbWBb8Bj2C+wIvsM+M0NO5B7e4Q/W8BH4wf5CH24hk85j2MAcmnAoM+2AgSaQBdF5C1PowjNU6YFDg5hJoi92ph1ZJbfpxkx8Tj09vnznc8ziTZdrF2QXYieKgxOLWVqHJ7+5cUEvcAexjZ6dUq98aTqmFeeifH92b0EsjAU6Jgsbi6z9LH9oa8zCVlXJ1nZhBrbc1idyOCyOQdpQfo7D5ZA5bDo7fJkMYiY+x0BxlNf8Nm3H3HGPo5/9C3eFrIlZFK3CLkFnJ1XFll/atb1X1boDYBs/6p2bHjwAAAAASUVORK5CYII=";
 
 const isDevelopment = !app.isPackaged;
+const preloadPath = path.join(__dirname, path.basename(electronEntrypoints.preload));
 
 if (process.env.BASELINE_USER_DATA_DIR) {
   app.setPath("userData", process.env.BASELINE_USER_DATA_DIR);
@@ -288,7 +290,7 @@ function createMainWindow(route: "main" | "settings"): BrowserWindow {
     backgroundColor: "#00000000",
     show: false,
     webPreferences: {
-      preload: path.join(__dirname, "preload.js"),
+      preload: preloadPath,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false
@@ -341,7 +343,7 @@ function showPermissionGuide(): void {
     maximizable: false,
     fullscreenable: false,
     webPreferences: {
-      preload: path.join(__dirname, "preload.js"),
+      preload: preloadPath,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false
@@ -434,7 +436,7 @@ function createMenuWindow(): BrowserWindow {
     fullscreenable: false,
     skipTaskbar: true,
     webPreferences: {
-      preload: path.join(__dirname, "preload.js"),
+      preload: preloadPath,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false

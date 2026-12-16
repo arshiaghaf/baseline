@@ -10,6 +10,7 @@ import { createContext, runInContext } from "node:vm";
 import { pathToFileURL } from "node:url";
 import { ModuleKind, transpileModule } from "typescript";
 import { describe, expect, it, vi } from "vitest";
+import electronEntrypoints from "../build-support/electron-entrypoints.json";
 import { defaultPersistedSnapshot } from "../src/shared/domain";
 
 describe("main startup activation", () => {
@@ -48,7 +49,7 @@ describe("main startup activation", () => {
       class FakeWindow extends EventEmitter {
         visible = false;
         webContents = new EventEmitter();
-        constructor() {
+        constructor(readonly options: { webPreferences?: { preload?: string } }) {
           super();
           windows.push(this);
         }
@@ -95,6 +96,7 @@ describe("main startup activation", () => {
         "node:path": path,
         "node:fs/promises": {},
         "node:url": { pathToFileURL },
+        "../../build-support/electron-entrypoints.json": electronEntrypoints,
         "./appOpener": {},
         "./cliService": { CLIService: class {} },
         "./releaseNotesService": { ReleaseNotesService: class {} },
@@ -163,6 +165,7 @@ describe("main startup activation", () => {
         powerMonitor.emit("resume");
         expect(schedulerRequest).toHaveBeenLastCalledWith(true);
         const window = windows[0]!;
+        expect(window.options.webPreferences?.preload).toBe("/fixture/main/preload.cjs");
         window.emit("ready-to-show");
         window.close();
         expect(window.visible).toBe(false);
