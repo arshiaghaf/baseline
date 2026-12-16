@@ -1067,6 +1067,29 @@ describe("update store helpers", () => {
     });
   });
 
+  it("retries saving the current preferences without replaying failed edits", async () => {
+    let persistence!: SnapshotPersistence;
+    const store = await makeStore({
+      onPersistence: (value) => {
+        persistence = value;
+      }
+    });
+    const save = vi
+      .spyOn(persistence, "save")
+      .mockRejectedValueOnce(new Error("write failed"))
+      .mockRejectedValueOnce(new Error("write failed"));
+    await expect(store.updatePreferences({ showDockIcon: false })).rejects.toThrow("write failed");
+    await expect(store.updatePreferences({ showMenuBarIcon: false })).rejects.toThrow(
+      "write failed"
+    );
+    save.mockRestore();
+    await store.updatePreferences({});
+    await expect(persistence.load()).resolves.toMatchObject({
+      showDockIcon: true,
+      showMenuBarIcon: false
+    });
+  });
+
   it("persists a reachable app when either entry point is switched off", async () => {
     let userData = "";
     const store = await makeStore({
