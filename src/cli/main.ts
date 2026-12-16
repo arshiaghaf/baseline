@@ -156,6 +156,18 @@ async function main(): Promise<void> {
     const submitsWork =
       request.command === "check" || (request.command === "update" && !request.dryRun);
     let response = await send(submitsWork ? { ...request, expectedSessionID: sessionID } : request);
+    // Older v1 backends reject unknown request fields before dispatch. Do not
+    // silently retry a mutation without its session guard.
+    if (submitsWork && !response.ok && response.error?.code === "invalid-request")
+      return output({
+        ...response,
+        exitCode: cliExit.unavailable,
+        error: {
+          code: "incompatible-backend",
+          message:
+            "The running Baseline app rejected this request. Quit it and reopen the updated app. No new work was accepted."
+        }
+      });
     if (!response.ok && response.error?.code === "session-changed") return output(response);
     if (response.sessionID !== sessionID)
       throw new CLIError(
