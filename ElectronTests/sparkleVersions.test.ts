@@ -50,6 +50,16 @@ describe("Sparkle version representations", () => {
     }
   );
 
+  it("detects consecutive large builds of the same marketing release", () => {
+    const build = "20261216100000000";
+    const nextBuild = "20261216100000001";
+    const xml = feed(release("current", build, "2.0") + release("new", nextBuild, "2.0"));
+    expect(client.parseAppcast(xml, version("2.0"), version(build))?.remoteBuildVersion).toEqual(
+      version(nextBuild)
+    );
+    expect(client.parseAppcast(xml, version("2.0"), version(nextBuild))).toBeUndefined();
+  });
+
   it("keeps annotation text when separate build metadata is absent", () => {
     expect(
       client.parseAppcast(feed(release("app", undefined, "2.0 (200)")), version("2.0"))

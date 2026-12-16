@@ -10,6 +10,7 @@ import { createContext, runInContext } from "node:vm";
 import { pathToFileURL } from "node:url";
 import { ModuleKind, transpileModule } from "typescript";
 import { describe, expect, it, vi } from "vitest";
+import { RefreshLifecycle } from "../src/main/refreshLifecycle";
 import { defaultPersistedSnapshot } from "../src/shared/domain";
 
 describe("main startup activation", () => {
@@ -72,10 +73,14 @@ describe("main startup activation", () => {
         }
       }
       const powerMonitor = new EventEmitter();
+      const automaticCheck = vi.fn();
+      const lifecycle = new RefreshLifecycle(async () => undefined, automaticCheck);
+      const catchUpAutoRefresh = vi.fn(() => lifecycle.catchUpAutoRefresh());
       const schedulerStart = vi.fn();
       const schedulerRequest = vi.fn();
       const snapshot = { ...defaultPersistedSnapshot(), showMenuBarIcon: false };
       class FakeStore extends EventEmitter {
+        catchUpAutoRefresh = catchUpAutoRefresh;
         getSnapshot() {
           return snapshot;
         }
@@ -153,6 +158,8 @@ describe("main startup activation", () => {
           expect(windows).toHaveLength(0);
           expect(schedulerStart).not.toHaveBeenCalled();
           powerMonitor.emit("resume");
+          powerMonitor.emit("unlock-screen");
+          expect(catchUpAutoRefresh).not.toHaveBeenCalled();
           expect(schedulerRequest).not.toHaveBeenCalled();
           electronApp.emit("second-instance", {}, [], "/fixture", { cliBackground: true });
           expect(windows).toHaveLength(0);
@@ -160,7 +167,19 @@ describe("main startup activation", () => {
         }
         await starting;
         expect(schedulerStart).toHaveBeenCalledOnce();
+        vi.useFakeTimers();
+        lifecycle.restartAutoRefreshLoop(true, snapshot.refreshIntervalMinutes);
+        vi.setSystemTime(Date.now() + 3 * 60 * 60 * 1000);
+        // An unlock need not be preceded by a system resume.
+        powerMonitor.emit("unlock-screen");
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(automaticCheck).toHaveBeenCalledExactlyOnceWith("wake");
+        vi.setSystemTime(Date.now() + 8 * 60 * 60 * 1000);
         powerMonitor.emit("resume");
+        expect(catchUpAutoRefresh).toHaveBeenCalledTimes(2);
+        powerMonitor.emit("unlock-screen");
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(automaticCheck).toHaveBeenCalledTimes(2);
         expect(schedulerRequest).toHaveBeenLastCalledWith(true);
         const window = windows[0]!;
         window.emit("ready-to-show");
@@ -185,6 +204,8 @@ describe("main startup activation", () => {
         windows[1]!.emit("ready-to-show");
         expect(windows[1]!.visible).toBe(true);
       } finally {
+        lifecycle.stop();
+        vi.useRealTimers();
         release();
         await startup?.catch(() => undefined);
       }

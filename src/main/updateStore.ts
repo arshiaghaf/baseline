@@ -126,6 +126,7 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
   private readonly persistence: SnapshotPersistence;
   private readonly scanner: Pick<BundleScannerClient, "scanApplications">;
   private regionWrite?: Promise<void>;
+  private regionRevision = 0;
   private readonly sparkle: Pick<SparkleAppcastClient, "lookupOutcome">;
   private readonly homebrew: HomebrewCaskSource;
   private readonly homebrewFormula: HomebrewFormulaSource;
@@ -162,6 +163,7 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
   private readonly activeRefreshRequests = new Set<RefreshRecoveryRequest>();
   private quitTask?: Promise<boolean>;
   private readonly pendingProducers = new Set<Promise<unknown>>();
+  private saveQueue = Promise.resolve();
   private mutationGeneration = 0;
   private readonly failureGenerations = new Map<string, number>();
   private readonly resultGenerations = new WeakMap<CommandResult, number>();
@@ -185,7 +187,9 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
         this.refreshRecoveryRequired = undefined;
       }
     },
-    () => this.runBackgroundRefresh(true)
+    // Wake must bypass stale provider caches, but like the regular timer it
+    // should not run a Homebrew metadata update.
+    (trigger) => this.runBackgroundRefresh(true, { forceMetadata: trigger === "wake" })
   );
 
   constructor(options: {
@@ -547,6 +551,10 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
     this.runBackgroundRefresh(false);
   }
 
+  catchUpAutoRefresh(): void {
+    this.refreshLifecycle.catchUpAutoRefresh();
+  }
+
   private runBackgroundRefresh(lightweight: boolean, options: RefreshOptions = {}): void {
     // Computation publishes the failure before attempting its recovery save.
     // Detached callers own the final rejection when persistence remains unavailable;
@@ -564,6 +572,7 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
   }
 
   async refresh(lightweight = false, options: RefreshOptions = {}): Promise<void> {
+    const replaceOverdue = lightweight && options.forceMetadata === true;
     const request = this.refreshRequestStrength(lightweight, options);
     if (this.refreshRecoveryRequired) {
       request.forceMetadata ||= this.refreshRecoveryRequired.forceMetadata;
@@ -581,7 +590,7 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
     options = { ...options, ...this.carryOutstandingRefreshStrength(request) };
     this.activeRefreshRequests.add(request);
     try {
-      await this.trackProducer(this.refreshLifecycle.refresh(lightweight, options));
+      await this.trackProducer(this.refreshLifecycle.refresh(lightweight, options, replaceOverdue));
     } finally {
       this.activeRefreshRequests.delete(request);
     }
@@ -600,6 +609,9 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
   }
 
   private carryOutstandingRefreshStrength(request: RefreshRecoveryRequest): RefreshRecoveryRequest {
+    // Local mutations and cleanup can start a scan during the wake grace
+    // period. Make that scan satisfy the pending freshness requirement.
+    request.forceMetadata ||= this.refreshLifecycle.needsWakeMetadata;
     for (const outstanding of this.activeRefreshRequests) {
       request.forceMetadata ||= outstanding.forceMetadata;
       request.forceAppDiscovery ||= outstanding.forceAppDiscovery;
@@ -691,10 +703,10 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
     if (region && region !== this.state.appStoreRegion) {
       // Cleanup owns a non-supersedable refresh generation.
       if (this.state.isCleaningUpHomebrew) throw new Error("Homebrew cleanup in progress");
-      this.regionWrite = this.commitRegion(region, changes).finally(() => {
+      this.regionWrite = this.enqueueSave(() => this.commitRegion(region, changes)).finally(() => {
         this.regionWrite = undefined;
       });
-      await this.trackProducer(this.regionWrite);
+      await this.regionWrite;
       if (scheduleChanged) this.restartAutoRefreshLoop();
       if (acknowledge) return { snapshotRevision: this.snapshotRevision };
       return;
@@ -974,33 +986,34 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
   }
 
   async addDirectory(directory: string): Promise<void> {
-    this.requireOpen();
-    const resolved = path.resolve(directory);
-    if (
-      this.state.additionalDirectories.some((candidate) => path.resolve(candidate) === resolved)
-    ) {
-      return;
-    }
-    const directories = [...this.state.additionalDirectories, resolved];
-    this.patch({ additionalDirectories: directories });
-    await this.persist();
-    await this.refresh(false, { forceMetadata: false });
+    await this.changeScanDirectory(directory, true);
   }
 
   async removeDirectory(directory: string): Promise<void> {
+    await this.changeScanDirectory(directory, false);
+  }
+
+  private async changeScanDirectory(directory: string, adding: boolean): Promise<void> {
     this.requireOpen();
     const resolved = path.resolve(directory);
-    const directories = this.state.additionalDirectories.filter(
-      (candidate) => path.resolve(candidate) !== resolved
-    );
-    if (directories.length === this.state.additionalDirectories.length) {
-      return;
-    }
-    this.patch({
-      additionalDirectories: directories
+    const changed = await this.enqueueSave(async () => {
+      const snapshot = snapshotForPersistence(this.state);
+      const withoutDirectory = snapshot.additionalDirectories.filter(
+        (candidate) => path.resolve(candidate) !== resolved
+      );
+      const exists = withoutDirectory.length !== snapshot.additionalDirectories.length;
+      if (exists === adding) return false;
+
+      const additionalDirectories = adding
+        ? [...snapshot.additionalDirectories, resolved]
+        : withoutDirectory;
+      await this.persistence.save({ ...snapshot, additionalDirectories });
+      this.patch({ additionalDirectories });
+      return true;
     });
-    await this.persist();
-    await this.refresh(false, { forceMetadata: false });
+    // Refresh failures already publish their own status. A failed inventory
+    // save does not undo an acknowledged folder change.
+    if (changed) await this.refresh(false, { forceMetadata: false }).catch(() => undefined);
   }
 
   private assertUnambiguousAppID(appID: string): void {
@@ -1556,12 +1569,13 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
   private async refreshHomebrewCleanupInventory(): Promise<boolean> {
     let refreshed = false;
     try {
+      const strength = this.carryOutstandingRefreshStrength(this.refreshRequestStrength(true, {}));
       await this.refreshLifecycle.runCleanupGeneration((sequence, signal) =>
         this.refreshComputation.compute(
           true,
           sequence,
           {
-            ...this.carryOutstandingRefreshStrength(this.refreshRequestStrength(true, {})),
+            ...strength,
             allowHomebrewInventoryDuringActiveCommand: true,
             onHomebrewInventoryReconciled: (inventory) => {
               refreshed = homebrewInventoryIsComplete(inventory);
@@ -1664,15 +1678,36 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
       )
     });
     await this.persistence.save(snapshotForPersistence({ ...this.state, ...next() }));
+    this.regionRevision++;
     this.refreshComputation.setAppStoreClient(new AppStoreLookupClient(region));
     this.patch(next());
     this.runBackgroundRefresh(false, { forceMetadata: false });
   }
 
   private async persist(): Promise<void> {
-    // Never enqueue a save of the old region behind its replacement.
-    while (this.regionWrite) await this.regionWrite.catch(() => undefined);
-    await this.trackProducer(this.persistence.save(snapshotForPersistence(this.state)));
+    const snapshot = snapshotForPersistence(this.state);
+    const regionRevision = this.regionRevision;
+    await this.enqueueSave(() => {
+      // A catalogue transition invalidates captured provider evidence. Read the
+      // whole current snapshot rather than persisting a mix of two generations.
+      if (regionRevision !== this.regionRevision) {
+        return this.persistence.save(snapshotForPersistence(this.state));
+      }
+      // Folders follow any successful directory change queued ahead of this save.
+      return this.persistence.save({
+        ...snapshot,
+        additionalDirectories: this.state.additionalDirectories
+      });
+    });
+  }
+
+  private enqueueSave<T>(write: () => Promise<T>): Promise<T> {
+    const task = this.saveQueue.then(write);
+    this.saveQueue = task.then(
+      () => undefined,
+      () => undefined
+    );
+    return this.trackProducer(task);
   }
 
   private patch(patch: Partial<BaselineSnapshot>): void {

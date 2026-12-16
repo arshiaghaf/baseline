@@ -12,10 +12,10 @@ export function version(raw?: string | null): VersionValue {
 }
 
 type ParsedVersion = {
-  core: number[];
+  core: string[];
   prerelease?: {
     rank: number;
-    components: number[];
+    components: string[];
   };
 };
 
@@ -34,78 +34,41 @@ const prereleaseRanks: ReadonlyMap<string, number> = new Map([
   ["candidate", 4]
 ] as const);
 
-function numericComponents(value: VersionValue | string | null | undefined): number[] {
+function parseVersion(value: VersionValue | string): ParsedVersion {
   const raw = typeof value === "string" ? value : (value?.raw ?? "");
-  const sanitized = raw.trim().replace(/[^0-9]+/g, ".");
-  const parsed = sanitized
-    .split(".")
-    .filter(Boolean)
-    .map((part) => Number.parseInt(part, 10))
-    .filter((part) => Number.isFinite(part));
-
-  return trimTrailingZeroes(parsed);
-}
-
-function parseVersion(value: VersionValue | string | null | undefined): ParsedVersion {
-  const raw = typeof value === "string" ? value : (value?.raw ?? "");
-  const tokens = [
-    ...raw
-      .trim()
-      .toLowerCase()
-      .matchAll(/[a-z]+|\d+/giu)
-  ].map(([token]) => token);
-  const prereleaseIndex = tokens.findIndex((token, index) => {
-    if (!prereleaseRanks.has(token)) {
-      return false;
+  const result: ParsedVersion = { core: [] };
+  for (const [token] of raw.toLowerCase().matchAll(/[a-z]+|\d+/giu)) {
+    if (/^\d/u.test(token)) {
+      // Timestamp-style build IDs can exceed Number.MAX_SAFE_INTEGER. Preserve
+      // all significant digits so consecutive builds stay distinguishable.
+      const components = result.prerelease?.components ?? result.core;
+      components.push(token.replace(/^0+(?=\d)/u, ""));
+    } else if (result.core.length && !result.prerelease) {
+      const rank = prereleaseRanks.get(token);
+      if (rank !== undefined) result.prerelease = { rank, components: [] };
     }
-    return tokens.slice(0, index).some((candidate) => /^\d+$/u.test(candidate));
-  });
-
-  if (prereleaseIndex < 0) {
-    return { core: numericComponents(value) };
   }
-
-  return {
-    core: trimTrailingZeroes(
-      tokens
-        .slice(0, prereleaseIndex)
-        .filter((token) => /^\d+$/u.test(token))
-        .map((token) => Number.parseInt(token, 10))
-        .filter((part) => Number.isFinite(part))
-    ),
-    prerelease: {
-      rank: prereleaseRanks.get(tokens[prereleaseIndex] ?? "") ?? 0,
-      components: trimTrailingZeroes(
-        tokens
-          .slice(prereleaseIndex + 1)
-          .filter((token) => /^\d+$/u.test(token))
-          .map((token) => Number.parseInt(token, 10))
-          .filter((part) => Number.isFinite(part))
-      )
-    }
-  };
+  return result;
 }
 
-function trimTrailingZeroes(components: number[]): number[] {
-  const trimmed = [...components];
-  while (trimmed.at(-1) === 0) {
-    trimmed.pop();
-  }
-  return trimmed;
-}
-
-function compareComponents(lhs: number[], rhs: number[]): number {
+function compareComponents(lhs: string[], rhs: string[]): number {
   const count = Math.max(lhs.length, rhs.length);
-
   for (let index = 0; index < count; index += 1) {
-    const leftValue = lhs[index] ?? 0;
-    const rightValue = rhs[index] ?? 0;
-    if (leftValue !== rightValue) {
-      return leftValue < rightValue ? -1 : 1;
-    }
+    const leftValue = lhs[index] ?? "0";
+    const rightValue = rhs[index] ?? "0";
+    if (leftValue.length !== rightValue.length)
+      return leftValue.length < rightValue.length ? -1 : 1;
+    if (leftValue !== rightValue) return leftValue < rightValue ? -1 : 1;
   }
-
   return 0;
+}
+
+export function isSameCorePrereleasePromotion(remote: VersionValue, local: VersionValue): boolean {
+  const left = parseVersion(remote);
+  const right = parseVersion(local);
+  return (
+    Boolean(left.prerelease || right.prerelease) && compareComponents(left.core, right.core) === 0
+  );
 }
 
 export function compareVersions(lhs: VersionValue | string, rhs: VersionValue | string): number {

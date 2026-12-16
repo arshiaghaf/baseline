@@ -201,3 +201,118 @@ it("keeps saved IDs, ignored state, pins and history through a cold-load incompl
   expect(recovered.ignoredHomebrewItemIDs).toEqual([a.id, b.id]);
   expect(recovered.homebrewRecentlyUpdated).toEqual([history]);
 });
+
+it.each(["add", "remove"] as const)(
+  "keeps a failed folder %s retryable without leaking it into other saves",
+  async (operation) => {
+    const folder = "/fixture/Extra Apps";
+    const initial = operation === "add" ? [] : [folder];
+    const result = operation === "add" ? [folder] : [];
+    const { store, persistence, options } = await fixture({
+      ...defaultPersistedSnapshot(),
+      autoRefreshEnabled: false,
+      additionalDirectories: initial
+    });
+    const scan = vi.spyOn(options.clients!.scanner!, "scanApplications");
+    const change = () =>
+      operation === "add" ? store.addDirectory(folder) : store.removeDirectory(folder);
+    let start!: () => void;
+    const started = new Promise<void>((resolve) => {
+      start = resolve;
+    });
+    let fail!: (error: Error) => void;
+    const pending = new Promise<void>((_, reject) => {
+      fail = reject;
+    });
+    const save = vi.spyOn(persistence, "save").mockImplementationOnce(() => {
+      start();
+      return pending;
+    });
+    const failure = new Error("Fixture disk unavailable");
+    const folderChange = change();
+    const observed = Promise.allSettled([folderChange]);
+    let preference: Promise<void> | undefined;
+    try {
+      await started;
+      preference = store.toggleIgnoredApp("synthetic-app-id");
+      fail(failure);
+      expect(await observed).toEqual([{ status: "rejected", reason: failure }]);
+      await preference;
+      expect(store.getSnapshot().additionalDirectories).toEqual(initial);
+      expect(await persistence.load()).toMatchObject({
+        additionalDirectories: initial,
+        ignoredIDs: ["synthetic-app-id"]
+      });
+      expect(scan).not.toHaveBeenCalled();
+
+      await change();
+      expect(store.getSnapshot().additionalDirectories).toEqual(result);
+      expect((await persistence.load()).additionalDirectories).toEqual(result);
+      expect(scan).toHaveBeenCalledOnce();
+    } finally {
+      fail(failure);
+      await Promise.allSettled([folderChange, preference]);
+      save.mockRestore();
+    }
+  }
+);
+
+it("preserves a committed folder change when a preference save was queued during the write", async () => {
+  const folder = "/fixture/Extra Apps";
+  const { store, persistence } = await fixture({
+    ...defaultPersistedSnapshot(),
+    autoRefreshEnabled: false
+  });
+  let start!: () => void;
+  const started = new Promise<void>((resolve) => {
+    start = resolve;
+  });
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const write = persistence.save.bind(persistence);
+  const save = vi.spyOn(persistence, "save").mockImplementationOnce(async (snapshot) => {
+    start();
+    await pending;
+    await write(snapshot);
+  });
+  const folderChange = store.addDirectory(folder);
+  let preference: Promise<void> | undefined;
+  try {
+    await started;
+    expect(store.getSnapshot().additionalDirectories).toEqual([]);
+    preference = store.toggleIgnoredApp("synthetic-app-id");
+    release();
+    await Promise.all([folderChange, preference]);
+    expect(await persistence.load()).toMatchObject({
+      additionalDirectories: [folder],
+      ignoredIDs: ["synthetic-app-id"]
+    });
+  } finally {
+    release();
+    await Promise.allSettled([folderChange, preference]);
+    save.mockRestore();
+  }
+});
+
+it("does not report a folder write as rejected when only its follow-up scan cannot save", async () => {
+  const folder = "/fixture/Extra Apps";
+  const { store, persistence } = await fixture(defaultPersistedSnapshot());
+  const write = persistence.save.bind(persistence);
+  const save = vi
+    .spyOn(persistence, "save")
+    .mockImplementationOnce(write)
+    .mockRejectedValue(new Error("Fixture inventory cannot be saved"));
+  try {
+    await expect(store.addDirectory(folder)).resolves.toBeUndefined();
+    expect(store.getSnapshot()).toMatchObject({
+      additionalDirectories: [folder],
+      refreshCheckFailed: true,
+      refreshErrorMessage: "Fixture inventory cannot be saved"
+    });
+    expect((await persistence.load()).additionalDirectories).toEqual([folder]);
+  } finally {
+    save.mockRestore();
+  }
+});

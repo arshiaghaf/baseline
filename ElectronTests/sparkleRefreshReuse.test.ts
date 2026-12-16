@@ -4,7 +4,7 @@
 import { XMLParser } from "fast-xml-parser";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { lookupAppUpdates } from "../src/main/appUpdateLookupService";
-import { SparkleAppcastClient } from "../src/main/sparkleAppcastClient";
+import { exactSparkleReleaseNotes, SparkleAppcastClient } from "../src/main/sparkleAppcastClient";
 import type { AppProviderCheck, AppRecord } from "../src/shared/domain";
 import { emptyHomebrewCaskIndex } from "../src/shared/domain";
 import { byteLimits } from "../src/shared/security";
@@ -212,6 +212,35 @@ describe("Sparkle refresh metadata reuse", () => {
       expect(fetchMock).toHaveBeenCalledTimes(2);
     }
   );
+
+  it.each([
+    "<rss><channel><title>Example</title>",
+    `<rss><channel>${release("9.0")}<item>`,
+    "<rss><channel><title>Example</title></rss>"
+  ])("does not publish or cache incomplete XML: %s", async (partial) => {
+    const complete = `<?xml version="1.0" encoding="UTF-8"?>
+      <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+        <channel><item><description><![CDATA[<p>New & improved</p>]]></description>
+        <sparkle:version>201</sparkle:version>
+        <sparkle:shortVersionString>2.0</sparkle:shortVersionString>
+        <enclosure url="https://example.com/update.zip"/></item></channel>
+      </rss>`;
+    const fetchMock = vi
+      .fn(async () => new Response(complete))
+      .mockResolvedValueOnce(new Response(partial));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new SparkleAppcastClient();
+    expect(await paced(client.lookupOutcome(feedURL, version("1")))).toEqual({
+      type: "transientFailure"
+    });
+    expect(client.parseAppcast(Buffer.from(partial), version("1"))).toBeUndefined();
+    expect(exactSparkleReleaseNotes(Buffer.from(partial), "9.0")).toBeUndefined();
+    expect(await paced(client.lookupOutcome(feedURL, version("1")))).toMatchObject({
+      type: "completed",
+      value: { remoteVersion: version("2.0"), releaseNotesContent: "<p>New & improved</p>" }
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 
   it("reuses empty valid responses without claiming a provider, and rechecks them next refresh", async () => {
     const fetchMock = vi.fn(async () => new Response(feed("")));

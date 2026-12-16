@@ -17,6 +17,7 @@ import {
   X,
   XCircle
 } from "lucide-react";
+import type { PreferencePatch } from "../../shared/ipc";
 import type { AppMetadata } from "../../shared/appMetadata";
 import type { AppearancePreference, BaselineSnapshot } from "../../shared/domain";
 import type { SettingsSectionID, TogglePatch } from "../types";
@@ -41,7 +42,25 @@ import {
   profileSourcePercentLabel
 } from "../helpers/profile";
 
+type SavePreferences = (patch: PreferencePatch) => void;
+
 export function SettingsView({ snapshot }: { snapshot: BaselineSnapshot }) {
+  const [saveFailed, setSaveFailed] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const saveSequence = useRef(0);
+  const savePreferences: SavePreferences = (patch) => {
+    const attempt = ++saveSequence.current;
+    setSaving(true);
+    const finish = (failed: boolean) => {
+      if (attempt !== saveSequence.current) return;
+      setSaveFailed(failed);
+      setSaving(false);
+    };
+    void Promise.resolve(baseline.updatePreferences(patch)).then(
+      () => finish(false),
+      () => finish(true)
+    );
+  };
   const [showWelcome, setShowWelcome] = useState(false);
   const welcomeButtonRef = useRef<HTMLButtonElement>(null);
   const restoreWelcomeFocus = useRef(false);
@@ -103,9 +122,23 @@ export function SettingsView({ snapshot }: { snapshot: BaselineSnapshot }) {
           </div>
         </header>
 
+        {saveFailed && (
+          <div className="notice danger" role="alert">
+            <span>Couldn’t save settings. Check your selections, then try again.</span>
+            {/* The store persists its current snapshot. Don’t replay an older switch or theme. */}
+            <button
+              className="ghost-button small-button"
+              disabled={saving}
+              onClick={() => savePreferences({})}
+            >
+              Save current settings
+            </button>
+          </div>
+        )}
         <section className="content settings-content" ref={contentRef}>
           <section className="stack">
             <SettingsPane
+              savePreferences={savePreferences}
               appMetadata={appMetadata}
               diagnosticsCopied={diagnosticsCopied}
               onDiagnosticsCopiedChange={setDiagnosticsCopied}
@@ -211,12 +244,14 @@ export function SettingsSidebar({
 }
 
 export function SettingsPane({
+  savePreferences,
   appMetadata,
   diagnosticsCopied,
   onDiagnosticsCopiedChange,
   section,
   snapshot
 }: {
+  savePreferences: SavePreferences;
   appMetadata?: AppMetadata;
   diagnosticsCopied: boolean;
   onDiagnosticsCopiedChange: (copied: boolean) => void;
@@ -359,6 +394,7 @@ export function SettingsPane({
                 enabled={snapshot.useMasForAppStoreUpdates}
               />
               <Toggle
+                savePreferences={savePreferences}
                 label="Use mas for App Store updates"
                 description="Use the optional mas command-line tool to try App Store updates. It may need App Store sign-in or administrator authorization. When disabled, or if an update fails, Baseline opens the App Store link instead."
                 value={snapshot.useMasForAppStoreUpdates}
@@ -372,6 +408,7 @@ export function SettingsPane({
             <PanelTitle title="Refresh" />
             <div className="settings-panel-box">
               <Toggle
+                savePreferences={savePreferences}
                 label="Auto refresh"
                 description="Check for updates automatically in the background."
                 value={snapshot.autoRefreshEnabled}
@@ -446,7 +483,10 @@ export function SettingsPane({
                   label="App theme"
                   description="Use light, dark, or match your system."
                 />
-                <AppearanceSelector value={snapshot.appearancePreference} />
+                <AppearanceSelector
+                  savePreferences={savePreferences}
+                  value={snapshot.appearancePreference}
+                />
               </div>
             </div>
           </section>
@@ -454,12 +494,14 @@ export function SettingsPane({
             <PanelTitle title="Dock & Menu Bar" />
             <div className="settings-panel-box">
               <Toggle
+                savePreferences={savePreferences}
                 label="Show Dock icon"
                 description="Show Baseline in the Dock and Command-Tab app switcher. Turning this off keeps the menu bar icon on so you can reopen Baseline."
                 value={snapshot.showDockIcon}
                 patch="showDockIcon"
               />
               <Toggle
+                savePreferences={savePreferences}
                 label="Show menu bar icon"
                 description="Click for the compact update popover. Right-click for Refresh, Open Baseline, Settings, Check for Updates (Baseline itself), or Quit. Turning this off shows the Dock icon."
                 value={snapshot.showMenuBarIcon}
@@ -706,7 +748,13 @@ export function ProfileMetric({ label, value }: { label: string; value: string }
   );
 }
 
-export function AppearanceSelector({ value }: { value: AppearancePreference }) {
+export function AppearanceSelector({
+  value,
+  savePreferences
+}: {
+  value: AppearancePreference;
+  savePreferences: SavePreferences;
+}) {
   return (
     <div className="appearance-options" role="group" aria-label="Appearance">
       {appearanceOptions.map((option) => {
@@ -717,7 +765,7 @@ export function AppearanceSelector({ value }: { value: AppearancePreference }) {
             aria-pressed={selected}
             className={selected ? "selected" : ""}
             key={option.value}
-            onClick={() => void baseline.updatePreferences({ appearancePreference: option.value })}
+            onClick={() => savePreferences({ appearancePreference: option.value })}
             type="button"
           >
             <Icon size={15} strokeWidth={toolbarIconStrokeWidth} />
@@ -849,6 +897,7 @@ export function RefreshIntervalInput({
 }
 
 export function Toggle({
+  savePreferences,
   label,
   description,
   value,
@@ -858,6 +907,7 @@ export function Toggle({
   label: string;
   description: string;
   value: boolean;
+  savePreferences: SavePreferences;
   patch: TogglePatch;
   disabled?: boolean;
 }) {
@@ -881,7 +931,7 @@ export function Toggle({
           if (disabled) {
             return;
           }
-          void baseline.updatePreferences({ [patch]: event.currentTarget.checked });
+          savePreferences({ [patch]: event.currentTarget.checked });
         }}
       />
     </label>

@@ -188,6 +188,57 @@ describe("update store helpers", () => {
     }
   });
 
+  it.each(["folder", "region"] as const)(
+    "persists both committed fields when the %s write is already in flight",
+    async (first) => {
+      let persistence!: SnapshotPersistence;
+      const store = await makeStore({
+        onPersistence: (value) => {
+          persistence = value;
+        }
+      });
+      // Do not let inventory's follow-up save hide a broken settings commit.
+      vi.spyOn(store, "refresh").mockResolvedValue(undefined);
+      const folder = "/fixture/Extra Apps";
+      const region = () => store.updatePreferences({ appStoreRegion: "ca" });
+      const directory = () => store.addDirectory(folder);
+      let signalStarted!: () => void;
+      const started = new Promise<void>((resolve) => {
+        signalStarted = resolve;
+      });
+      let release!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const write = persistence.save.bind(persistence);
+      const save = vi.spyOn(persistence, "save").mockImplementationOnce(async (snapshot) => {
+        signalStarted();
+        await pending;
+        await write(snapshot);
+      });
+      const firstChange = first === "folder" ? directory() : region();
+      let otherChange: Promise<unknown> | undefined;
+      try {
+        await started;
+        otherChange = first === "folder" ? region() : directory();
+        const ordinary = store.toggleIgnoredApp("synthetic-app-id");
+        release();
+        await Promise.all([firstChange, otherChange, ordinary]);
+        const expected = {
+          appStoreRegion: "ca",
+          additionalDirectories: [folder],
+          ignoredIDs: ["synthetic-app-id"]
+        };
+        expect(store.getSnapshot()).toMatchObject(expected);
+        expect(await persistence.load()).toMatchObject(expected);
+      } finally {
+        release();
+        await Promise.allSettled([firstChange, otherChange]);
+        save.mockRestore();
+      }
+    }
+  );
+
   it("returns the newer release to an action that joined an older scheduler lookup", async () => {
     let finishOld!: (value: SelfUpdateRecord) => void;
     const old = {
@@ -1156,6 +1207,29 @@ describe("update store helpers", () => {
       profileStats: {
         startedUsingAt
       }
+    });
+  });
+
+  it("retries saving the current preferences without replaying failed edits", async () => {
+    let persistence!: SnapshotPersistence;
+    const store = await makeStore({
+      onPersistence: (value) => {
+        persistence = value;
+      }
+    });
+    const save = vi
+      .spyOn(persistence, "save")
+      .mockRejectedValueOnce(new Error("write failed"))
+      .mockRejectedValueOnce(new Error("write failed"));
+    await expect(store.updatePreferences({ showDockIcon: false })).rejects.toThrow("write failed");
+    await expect(store.updatePreferences({ showMenuBarIcon: false })).rejects.toThrow(
+      "write failed"
+    );
+    save.mockRestore();
+    await store.updatePreferences({});
+    await expect(persistence.load()).resolves.toMatchObject({
+      showDockIcon: true,
+      showMenuBarIcon: false
     });
   });
 

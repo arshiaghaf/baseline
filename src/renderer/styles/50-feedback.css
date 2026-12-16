@@ -298,3 +298,27 @@
 .good {
   color: #34c759;
 }
+
+.snapshot-loading {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  height: 100vh;
+  gap: 12px;
+  font-size: 14px;
+}
+
+/* Keep a fast local read from flashing a loading label before the first paint. */
+.snapshot-loading [role="status"] {
+  animation: reveal-loading-label 150ms step-end;
+}
+
+@keyframes reveal-loading-label {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
