@@ -37,6 +37,9 @@ baseline doctor
 
 Copy exact IDs from `list`; names, guessed package tokens and wildcards are not
 accepted. Quote IDs containing spaces. You can supply up to 50 distinct targets.
+The complete UTF-8 JSON request including its newline must fit in 64 KiB. If
+the CLI returns `request-too-large` (exit 2), it did not submit the batch.
+Split it into smaller groups, each with its own preview and operation ID.
 There is deliberately no implicit “update everything.” Listings include ignored
 and pinned targets, their protection reason, source, available version and check
 status. The app's selected tab and search filter do not affect CLI listings.

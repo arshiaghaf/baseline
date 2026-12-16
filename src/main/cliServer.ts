@@ -3,7 +3,7 @@
 
 import { createServer, type Socket } from "node:net";
 import { chmod, lstat, unlink } from "node:fs/promises";
-import { cliEndpoint, verifyCLIEndpointDirectory } from "../cli/endpoint";
+import { cliEndpoint, cliRequestByteLimit, verifyCLIEndpointDirectory } from "../cli/endpoint";
 import { cliExit, type CLIResponse } from "../shared/cli";
 import type { CLIService } from "./cliService";
 
@@ -41,7 +41,7 @@ export async function startCLIServer(
         return;
       }
       buffer = Buffer.concat([buffer, chunk]);
-      if (buffer.length > 64 * 1024) {
+      if (buffer.length > cliRequestByteLimit) {
         socket.destroy();
         return;
       }

@@ -4,13 +4,20 @@
 import { createConnection } from "node:net";
 import { lstat } from "node:fs/promises";
 import { CLIError, cliExit, type CLIRequest, type CLIResponse } from "../shared/cli";
-import { cliEndpoint, verifyCLIEndpointDirectory } from "./endpoint";
+import { cliEndpoint, cliRequestByteLimit, verifyCLIEndpointDirectory } from "./endpoint";
 
 export async function sendCLIRequest(
   userData: string,
   request: CLIRequest,
   options: { timeoutMS?: number; signal?: AbortSignal } = {}
 ): Promise<CLIResponse> {
+  const frame = JSON.stringify(request) + "\n";
+  if (Buffer.byteLength(frame) > cliRequestByteLimit)
+    throw new CLIError(
+      "request-too-large",
+      "This request exceeds 64 KiB. No work was submitted. Preview and apply smaller batches separately.",
+      cliExit.usage
+    );
   const endpoint = cliEndpoint(userData);
   await verifyCLIEndpointDirectory(endpoint.directory);
   const entry = await lstat(endpoint.socket);
@@ -50,7 +57,7 @@ export async function sendCLIRequest(
       options.timeoutMS ?? 10_000
     );
     options.signal?.addEventListener("abort", aborted, { once: true });
-    socket.once("connect", () => socket.write(`${JSON.stringify(request)}\n`));
+    socket.once("connect", () => socket.write(frame));
     socket.on("error", fail);
     socket.on("data", (chunk: Buffer) => {
       buffer = Buffer.concat([buffer, chunk]);
