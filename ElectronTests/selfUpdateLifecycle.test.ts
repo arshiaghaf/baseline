@@ -21,9 +21,10 @@ import os from "node:os";
 import ts from "typescript";
 import { build } from "vite";
 import { afterEach, describe, expect, it } from "vitest";
+import sparkle from "../native/self-updater/upstream.json";
 import { buildSelfUpdater } from "../selfUpdatePackaging.config";
 
-const upstream = path.resolve("node_modules/.cache/baseline-sparkle/2.10.1/upstream");
+const upstream = path.resolve("node_modules/.cache/baseline-sparkle", sparkle.version, "upstream");
 const baseApp = path.resolve("out/Baseline-darwin-arm64/Baseline.app");
 const enabled =
   process.env.BASELINE_SELF_UPDATE_FIXTURE_TESTS === "1" &&

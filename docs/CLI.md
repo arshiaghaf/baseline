@@ -42,8 +42,9 @@ and pinned targets, their protection reason, source, available version and check
 status. The app's selected tab and search filter do not affect CLI listings.
 
 `status`, `list`, `inspect` and `doctor` read the current backend snapshot. They
-do not scan apps, refresh sources or execute package commands. If necessary the
-CLI launches Baseline without opening its windows or running automatic checks.
+do not scan apps, refresh sources or execute package commands. `status` reports
+active work without waiting for its result. To wait, use `operation <uuid> --wait`.
+If necessary the CLI launches Baseline without opening its windows or running automatic checks.
 Opening Baseline normally then restores its usual GUI and automatic checks.
 `--help` and `--version` work without starting the backend. Use `baseline help
 update` or `baseline update --help` for command-specific usage. Value options
@@ -66,7 +67,8 @@ completed; unreadable folders or app records make the check partial and do not
 establish CLI update freshness. A later complete check restores admission.
 
 `update --dry-run` is read-only. It returns the selected targets, protections,
-effects and a `planID`. For scripts that require the preview to match:
+effects and a `planID`. It cannot be combined with `--yes`, `--expect-plan` or
+`--operation-id`. For scripts that require the preview to match:
 
 ```sh
 baseline update 'brew:formula:example-tool' --dry-run --json
@@ -127,6 +129,10 @@ the Mac while the operation reports `waiting-for-user`.
 
 For a transport retry within the **same app session**, `--operation-id <uuid>`
 deduplicates an identical request. Reusing it for a different request is rejected.
+The bundled CLI binds each new check or applied update to the session it probed
+immediately before submission. If the app restarts between those requests, the
+replacement backend rejects the submission before starting work. Restart an older
+running copy of Baseline after upgrading so it understands this session check.
 No mutation request is automatically resent after an uncertain connection.
 The backend retains the last 128 operation records in memory. A restart or
 eviction can make an ID unknown: that does not establish whether software

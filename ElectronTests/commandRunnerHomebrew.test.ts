@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const control = vi.hoisted(() => ({
@@ -83,6 +85,59 @@ it("retains explicit cancellation when cleanup uncertainty overrides the failure
   expect(result.failure?.kind).toBe("cleanup");
   expect(homebrewCleanupIsUnconfirmed()).toBe(true);
 });
+
+it.each(["delayed", "stalled", "cancelled"])(
+  "bounds %s stream closure after successful process-group teardown",
+  async (mode) => {
+    const { runBrewCommand, homebrewCleanupIsUnconfirmed } =
+      await import("../src/main/commandRunner");
+    const { spawn } = await import("node:child_process");
+    const controller = new AbortController();
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      unref: vi.fn()
+    });
+    vi.mocked(spawn).mockReturnValueOnce(child as unknown as ReturnType<typeof spawn>);
+    vi.useFakeTimers();
+    const task = runBrewCommand(["info"], undefined, {
+      signal: controller.signal,
+      timeoutMs: 500,
+      cleanupTimeoutMs: 100
+    });
+    const settled = vi.fn();
+    void task.then(settled);
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(spawn).toHaveBeenCalledOnce();
+      child.stdout.write("part");
+      child.emit("exit", 0, null);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(settled).not.toHaveBeenCalled();
+      if (mode === "delayed") {
+        child.stdout.end("ial");
+        child.emit("close", 0, null);
+        expect(await task).toMatchObject({ success: true, stdout: "partial" });
+        expect(homebrewCleanupIsUnconfirmed()).toBe(false);
+      } else {
+        if (mode === "cancelled") controller.abort();
+        await vi.advanceTimersByTimeAsync(50);
+        expect(settled).toHaveBeenCalledOnce();
+        const result = await task;
+        expect(result).toMatchObject({ success: false, failure: { kind: "cleanup" }, stdout: "" });
+        expect(Boolean(result.cancelled)).toBe(mode === "cancelled");
+        expect(child.stdout.destroyed).toBe(true);
+        expect(child.stderr.destroyed).toBe(true);
+        expect(homebrewCleanupIsUnconfirmed()).toBe(true);
+      }
+    } finally {
+      child.emit("close", 0, null);
+      await vi.runAllTimersAsync();
+      vi.useRealTimers();
+      await task;
+    }
+  }
+);
 
 it.each(["EPERM", "ETIMEDOUT"])(
   "settles %s cleanup uncertainty with a live child and open pipes",

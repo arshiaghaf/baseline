@@ -8,9 +8,10 @@ import { describe, expect, it, vi } from "vitest";
 import { catalogueCacheDirectory } from "../src/main/catalogueCacheDirectory";
 import { SnapshotPersistence } from "../src/main/persistence";
 import { UpdateStore } from "../src/main/updateStore";
-import { defaultPersistedSnapshot } from "../src/shared/domain";
+import { version } from "../src/shared/version";
+import { defaultPersistedSnapshot, type HomebrewManagedItem } from "../src/shared/domain";
 
-function store(root: string): UpdateStore {
+function store(root: string, items: HomebrewManagedItem[] = []): UpdateStore {
   return new UpdateStore({
     persistence: { save: async () => undefined } as unknown as SnapshotPersistence,
     persisted: { ...defaultPersistedSnapshot(), autoRefreshEnabled: false },
@@ -29,7 +30,7 @@ function store(root: string): UpdateStore {
       sparkle: { lookupOutcome: async () => ({ type: "completed" }) },
       homebrewInventory: {
         fetchInventory: async () => ({
-          items: [],
+          items,
           inventoryReadSucceededByKind: { formula: true, cask: true },
           outdatedDetectionSucceeded: true,
           outdatedDetectionSucceededByKind: { formula: true, cask: true }
@@ -48,6 +49,55 @@ describe("production catalogue composition", () => {
       path.join("/home/test", "Library", "Caches", "com.arshiaghaf.baseline", "catalogues")
     );
   });
+
+  it.each(["homebrew/core", "other/tools"])(
+    "excludes the verified current name of a renamed core formula, not unrelated taps (%s)",
+    async (tap) => {
+      const root = await mkdtemp(path.join(os.tmpdir(), "baseline-formula-alias-"));
+      const core = tap === "homebrew/core";
+      const first = store(root, [
+        {
+          id: "formula:old-tool",
+          name: "old-tool",
+          token: "old-tool",
+          kind: "formula",
+          isOutdated: false,
+          installedVersion: version("1"),
+          formulaIdentityVerified: true,
+          formulaIdentity: {
+            name: "new-tool",
+            fullName: core ? "new-tool" : "other/tools/new-tool",
+            tap,
+            oldNames: ["old-tool"]
+          }
+        }
+      ]);
+      vi.stubGlobal(
+        "fetch",
+        async (url: string | URL | Request) =>
+          new Response(
+            JSON.stringify(
+              String(url).includes("cask")
+                ? [{ token: "new-tool", version: "1" }]
+                : [{ name: "new-tool", versions: { stable: "1" } }]
+            )
+          )
+      );
+      try {
+        await first.refresh(true);
+        await first.setSearchText("new-tool");
+        const snapshot = first.getSnapshot();
+        expect(snapshot.homebrewItems[0]?.token).toBe("old-tool");
+        expect(snapshot.homebrewDiscoverItems.map((item) => item.kind)).toEqual(
+          core ? ["cask"] : ["cask", "formula"]
+        );
+      } finally {
+        await first.prepareToQuit();
+        vi.unstubAllGlobals();
+        await rm(root, { recursive: true, force: true });
+      }
+    }
+  );
 
   it("injects both durable adapters, restores a new store offline, and ranks exact formulae before cask prefixes", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "baseline-catalogue-composition-"));

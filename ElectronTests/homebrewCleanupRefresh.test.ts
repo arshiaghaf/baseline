@@ -332,9 +332,9 @@ describe("Homebrew cleanup inventory barrier", () => {
 
       const finish = async () => {
         try {
-          // Published state alone does not mean the save has completed or that
-          // the full refresh has joined cleanup's barrier.
-          expect(store.getSnapshot().additionalDirectories).toEqual([extraDirectory]);
+          // The folder is not published and the full refresh does not join
+          // cleanup's barrier until the directory write succeeds.
+          expect(store.getSnapshot().additionalDirectories).toEqual([]);
           expect(refreshRequests.spy).not.toHaveBeenCalled();
           expect(scanner.scanApplications).toHaveBeenCalledTimes(1);
           if (exit === "assertion failure") {

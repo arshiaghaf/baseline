@@ -4,7 +4,13 @@
 import type { HomebrewCaskDiscoveryItem } from "../shared/domain";
 
 export function compactCatalogueText(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9]+/gu, "");
+  return (
+    value
+      .toLowerCase()
+      .normalize("NFC")
+      .match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu)
+      ?.join("") ?? ""
+  );
 }
 
 export type CatalogueSearchTerms = { token: string; names: string[]; description?: string };

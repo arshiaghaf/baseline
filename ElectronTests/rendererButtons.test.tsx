@@ -601,6 +601,66 @@ describe("renderer button parity", () => {
     }
   );
 
+  it.each(["main", "settings", "menubar"])(
+    "never exposes default controls before %s has loaded",
+    async (route) => {
+      window.location.hash = "/" + route;
+      vi.mocked(window.baseline.getSnapshot)
+        .mockRejectedValueOnce(new Error("read failed"))
+        .mockResolvedValueOnce(snapshot());
+      render(<App />);
+      expect(screen.getByRole("status")).toHaveTextContent("Loading Baseline");
+      expect(screen.queryByRole("button")).toBeNull();
+      expect(screen.queryByRole("switch")).toBeNull();
+      expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t load Baseline.");
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await screen.findByRole("button", { name: "Refresh" });
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(window.baseline.refresh).not.toHaveBeenCalled();
+    }
+  );
+
+  it("keeps the live snapshot if bootstrap fails after a push", async () => {
+    let reject!: (error: Error) => void;
+    vi.mocked(window.baseline.getSnapshot).mockImplementationOnce(
+      () =>
+        new Promise((_, fail) => {
+          reject = fail;
+        })
+    );
+    render(<App />);
+    await act(async () => {
+      vi.mocked(window.baseline.onSnapshotChanged).mock.calls[0]![0](snapshot());
+      reject(new Error("read failed"));
+    });
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("recovers a failed progress gap read even if no later event arrives", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(window.baseline.getSnapshot)
+        .mockResolvedValueOnce(snapshot({ snapshotRevision: 1 }))
+        .mockRejectedValueOnce(new Error("read failed"))
+        .mockResolvedValueOnce(
+          snapshot({ snapshotRevision: 3, refreshErrorMessage: "Current message" })
+        );
+      const view = render(<App />);
+      await act(async () => {});
+      const progress = vi.mocked(window.baseline.onSnapshotProgress).mock.calls[0]![0];
+      await act(async () => progress({ fromRevision: 2, revision: 3, patch: {} }));
+      expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      expect(screen.getByText("Current message")).toBeInTheDocument();
+      view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("resynchronizes progress missed during bootstrap and ignores an older full snapshot", async () => {
     let respond!: (value: BaselineSnapshot) => void;
     let progress!: Parameters<typeof window.baseline.onSnapshotProgress>[0];
@@ -2443,7 +2503,7 @@ describe("renderer button parity", () => {
       };
       window.location.hash = `/${route}`;
       render(<App />);
-      if (route === "main") await click(screen.getByRole("button", { name: "Search" }));
+      if (route === "main") await click(await screen.findByRole("button", { name: "Search" }));
       await waitFor(() =>
         expect(screen.getByPlaceholderText("Search")).toHaveValue("example-tool")
       );
@@ -3838,6 +3898,40 @@ describe("renderer button parity", () => {
     expect(window.baseline.refresh).not.toHaveBeenCalled();
   });
 
+  it("announces scan folder add errors but not picker cancellation", async () => {
+    vi.mocked(window.baseline.chooseDirectory)
+      .mockRejectedValueOnce(new Error("could not save"))
+      .mockResolvedValueOnce(undefined);
+    render(<SettingsView snapshot={snapshot()} />);
+    const add = screen.getByRole("button", { name: "Add directory" });
+    fireEvent.click(add);
+    fireEvent.click(add);
+    expect(window.baseline.chooseDirectory).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t add the scan folder.");
+    fireEvent.click(add);
+    await waitFor(() => expect(add).toHaveAttribute("aria-disabled", "false"));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("identifies the scan folder being removed and reports and retries a failed write", async () => {
+    const folder = "/synthetic/Applications";
+    vi.mocked(window.baseline.removeDirectory)
+      .mockRejectedValueOnce(new Error("could not save"))
+      .mockResolvedValueOnce(undefined);
+    const view = render(<SettingsView snapshot={snapshot({ additionalDirectories: [folder] })} />);
+    const remove = screen.getByRole("button", { name: `Remove scan folder: ${folder}` });
+    fireEvent.click(remove);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t remove the scan folder.");
+    expect(remove).toBeInTheDocument();
+    fireEvent.click(remove);
+    await waitFor(() => expect(remove).toHaveAttribute("aria-disabled", "false"));
+    view.rerender(<SettingsView snapshot={snapshot()} />);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(remove).not.toBeInTheDocument();
+    expect(window.baseline.removeDirectory).toHaveBeenCalledTimes(2);
+    expect(window.baseline.removeDirectory).toHaveBeenLastCalledWith(folder);
+  });
+
   it("keeps the mas preference checked but disabled until mas is detected", () => {
     const { rerender } = render(
       <SettingsView
@@ -3876,6 +3970,52 @@ describe("renderer button parity", () => {
     expect(window.baseline.updatePreferences).toHaveBeenCalledWith({
       useMasForAppStoreUpdates: false
     });
+  });
+
+  it("reports a failed switch save across sections and retries the current state, not the old switch", async () => {
+    const save = vi.mocked(window.baseline.updatePreferences);
+    save
+      .mockRejectedValueOnce(new Error("write failed"))
+      .mockRejectedValueOnce(new Error("still failing"))
+      .mockResolvedValueOnce(undefined);
+    const { rerender } = render(<SettingsView snapshot={snapshot({ autoRefreshEnabled: true })} />);
+    fireEvent.click(screen.getByRole("switch", { name: "Auto refresh" }));
+    expect(save).toHaveBeenCalledWith({ autoRefreshEnabled: false });
+    rerender(<SettingsView snapshot={snapshot({ autoRefreshEnabled: false })} />);
+    await screen.findByRole("alert");
+    rerender(<SettingsView snapshot={snapshot({ autoRefreshEnabled: true })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+    const retry = screen.getByRole("button", { name: "Save current settings" });
+    fireEvent.click(retry);
+    await waitFor(() => expect(retry).toBeEnabled());
+    expect(save).toHaveBeenLastCalledWith({});
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(save).toHaveBeenCalledTimes(3);
+  });
+
+  it("reports theme failures and ignores a late failed save after a newer success", async () => {
+    let reject!: (error: Error) => void;
+    const save = vi.mocked(window.baseline.updatePreferences);
+    save
+      .mockRejectedValueOnce(new Error("not saved"))
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, fail) => {
+            reject = fail;
+          })
+      )
+      .mockResolvedValueOnce(undefined);
+    render(<SettingsView snapshot={snapshot()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+    fireEvent.click(screen.getByRole("button", { name: "Dark" }));
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name: "Save current settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Light" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    await act(async () => reject(new Error("stale")));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(save).toHaveBeenLastCalledWith({ appearancePreference: "light" });
   });
 
   it("edits refresh interval only when auto refresh is enabled", () => {

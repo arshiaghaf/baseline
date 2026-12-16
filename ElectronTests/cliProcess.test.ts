@@ -51,6 +51,68 @@ it("keeps stdout valid JSON for non-TTY errors and local discovery", async () =>
   expect(result.stderr).toBe("");
 });
 
+it("returns status with active work without waiting for it or losing scan health", async () => {
+  const profile = path.join(directory, "active-status");
+  const snapshot = {
+    ...defaultPersistedSnapshot(),
+    isRefreshing: false,
+    appDiscoveryComplete: true,
+    defaultScanDirectories: []
+  } as unknown as BaselineSnapshot;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const service = new CLIService(
+    {
+      getSnapshot: () => structuredClone(snapshot),
+      isWaitingForAdmin: () => false,
+      hasActiveUpdateOperation: () => false,
+      refreshToolStatus: async () => undefined,
+      refresh: async () => {
+        snapshot.isRefreshing = true;
+        await gate;
+        snapshot.isRefreshing = false;
+        snapshot.lastRefreshDate = new Date().toISOString();
+      },
+      performHomebrewUpdate: async () => undefined,
+      performCLIAppHandoff: async () => undefined
+    },
+    "1.0.0"
+  );
+  const close = await startCLIServer(profile, service);
+  const run = (...args: string[]) =>
+    promisify(execFile)(process.execPath, [cli, ...args], {
+      env: { ...process.env, BASELINE_USER_DATA_DIR: profile },
+      timeout: 4000
+    });
+  try {
+    const accepted = await run("check", "--no-wait", "--json");
+    const { id, state } = JSON.parse(accepted.stdout).data.operation;
+    expect(state).toBe("running");
+    const status = await run("status", "--json");
+    expect(JSON.parse(status.stdout)).toMatchObject({
+      ok: true,
+      exitCode: 0,
+      data: { version: "1.0.0", refreshing: true, operation: { id, kind: "check", state } }
+    });
+    expect(status.stderr).toBe("");
+    const text = await run("status");
+    expect(text.stdout).toContain("Baseline 1.0.0");
+    expect(text.stdout).toContain("Last scan:");
+    expect(text.stdout).toContain(id);
+    expect(text.stdout).toContain("running");
+    expect(text.stderr).toContain("A scan is running");
+    release();
+    const completed = await run("operation", id, "--wait", "--json");
+    expect(JSON.parse(completed.stdout).data.operation.state).toBe("succeeded");
+  } finally {
+    release();
+    await close();
+    await rm(cliEndpoint(profile).directory, { recursive: true, force: true });
+  }
+}, 20000);
+
 it.each(["timeout", "SIGINT", "SIGTERM"] as const)(
   "stops a %s wait without resending or cancelling backend work",
   async (mode) => {
@@ -291,6 +353,83 @@ it("keeps human coverage warnings on stderr and exact Unicode identities in JSON
       expect((data.targets?.[0] ?? data.target).id).toBe(`app:${id}`);
       expect(data.notices).toContain("Unreadable folder\u202e");
     }
+  } finally {
+    await close();
+    await rm(cliEndpoint(profile).directory, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  { mode: "restart", errorCode: "session-changed", args: ["check"] },
+  {
+    mode: "restart",
+    errorCode: "session-changed",
+    args: ["update", "brew:formula:example", "--yes"]
+  },
+  { mode: "unavailable", errorCode: "closing", args: ["check"] },
+  { mode: "legacy", errorCode: "incompatible-backend", args: ["check"] }
+])("does not admit $args after probe $mode", async ({ mode, args, errorCode }) => {
+  const profile = path.join(directory, mode);
+  let reads = 0;
+  const service = new CLIService(
+    {
+      getSnapshot: () => {
+        reads++;
+        return {
+          ...defaultPersistedSnapshot(),
+          isRefreshing: false,
+          defaultScanDirectories: []
+        } as unknown as BaselineSnapshot;
+      },
+      isWaitingForAdmin: () => false,
+      hasActiveUpdateOperation: () => false,
+      refreshToolStatus: async () => undefined,
+      refresh: async () => undefined,
+      performCLIAppHandoff: async () => undefined,
+      performHomebrewUpdate: async () => undefined
+    },
+    "1.0.0"
+  );
+  const handle = service.handle.bind(service);
+  let requests = 0;
+  service.handle = async (input) => {
+    requests++;
+    if (mode === "legacy" && input && typeof input === "object" && "expectedSessionID" in input)
+      return {
+        schemaVersion: 1,
+        sessionID: service.sessionID,
+        ok: false,
+        exitCode: 2,
+        error: { code: "invalid-request", message: "Unsupported command or schema version." }
+      };
+    if (requests !== 1 || mode === "legacy") return handle(input);
+    if (mode === "restart")
+      return { ...(await handle(input)), sessionID: "11111111-1111-1111-1111-111111111111" };
+    return {
+      schemaVersion: 1,
+      sessionID: service.sessionID,
+      ok: false,
+      exitCode: 5,
+      error: { code: "closing", message: "Baseline is quitting." }
+    };
+  };
+  const close = await startCLIServer(profile, service);
+  try {
+    const result = await promisify(execFile)(
+      process.execPath,
+      [cli, ...args, "--no-wait", "--json"],
+      {
+        env: { ...process.env, BASELINE_USER_DATA_DIR: profile }
+      }
+    ).catch((error: { code: number; stdout: string }) => error);
+    expect(reads).toBe(mode === "unavailable" ? 0 : 1);
+    expect(result).toMatchObject({ code: 5 });
+    expect(requests).toBe(mode === "unavailable" ? 1 : 2);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      ok: false,
+      exitCode: 5,
+      error: { code: errorCode }
+    });
   } finally {
     await close();
     await rm(cliEndpoint(profile).directory, { recursive: true, force: true });

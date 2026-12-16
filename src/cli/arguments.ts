@@ -44,7 +44,7 @@ const usages: Record<string, string> = {
   inspect: "inspect <id> [--json]",
   check: "check [--no-wait] [--operation-id <uuid>] [--timeout <seconds>] [--json]",
   update:
-    "update <id>... (--dry-run | --yes) [--interactive] [--expect-plan <id>] [--operation-id <uuid>] [--no-wait] [--timeout <seconds>] [--json]",
+    "update <id>... --dry-run [--timeout <seconds>] [--json]\n       baseline update <id>... --yes [--interactive] [--expect-plan <id>] [--operation-id <uuid>] [--no-wait] [--timeout <seconds>] [--json]",
   operation: "operation <uuid> [--wait] [--timeout <seconds>] [--json]",
   doctor: "doctor [--json]"
 };

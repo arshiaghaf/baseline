@@ -1,14 +1,20 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
+const wakeGraceMS = 5000;
+
 /** Owns refresh generations, cleanup replay and the lightweight refresh timer. */
 export class RefreshLifecycle<Options> {
   private refreshTask?: Promise<void>;
+  private latestRefreshTask?: Promise<void>;
   private cleanupRefreshTask?: Promise<void>;
   private cleanupRefreshRequested = false;
   private sequence = 0;
   private controller?: AbortController;
   private autoRefreshTimer?: NodeJS.Timeout;
+  private intervalMS = 0;
+  private lastRefreshStartedAt = 0;
+  private wakeTimer?: NodeJS.Timeout;
 
   constructor(
     private readonly compute: (
@@ -17,7 +23,7 @@ export class RefreshLifecycle<Options> {
       options: Options,
       signal: AbortSignal
     ) => Promise<void>,
-    private readonly autoRefresh: () => void
+    private readonly autoRefresh: (trigger: "interval" | "wake") => void
   ) {}
 
   isCurrent(sequence: number): boolean {
@@ -28,19 +34,29 @@ export class RefreshLifecycle<Options> {
     return Boolean(this.refreshTask);
   }
 
+  get needsWakeMetadata(): boolean {
+    return Boolean(this.wakeTimer) && this.isOverdue();
+  }
+
   get wasRefreshRequestedDuringCleanup(): boolean {
     return this.cleanupRefreshRequested;
   }
 
-  async refresh(lightweight: boolean, options: Options): Promise<void> {
+  async refresh(lightweight: boolean, options: Options, replaceOverdue = false): Promise<void> {
     if (this.cleanupRefreshTask) {
       this.cleanupRefreshRequested = true;
       await this.cleanupRefreshTask;
-      if (lightweight) return;
+      if (lightweight) {
+        // Only a cleanup scan that began after wake can cover the missed check.
+        if (replaceOverdue && this.autoRefreshTimer && this.isOverdue()) {
+          return this.refresh(true, options, true);
+        }
+        return;
+      }
       // A mutation after cleanup's scan began still needs its own full scan.
       return this.refresh(false, options);
     }
-    if (this.refreshTask && lightweight) {
+    if (this.refreshTask && lightweight && !(replaceOverdue && this.isOverdue())) {
       return this.waitForRefreshCompletion(this.refreshTask);
     }
     const { sequence, controller } = this.nextGeneration();
@@ -51,6 +67,7 @@ export class RefreshLifecycle<Options> {
       }
     });
     this.refreshTask = task;
+    this.latestRefreshTask = task;
     return this.waitForRefreshCompletion(task);
   }
 
@@ -86,18 +103,60 @@ export class RefreshLifecycle<Options> {
   }
 
   restartAutoRefreshLoop(enabled: boolean, intervalMinutes: number): void {
-    if (this.autoRefreshTimer) clearInterval(this.autoRefreshTimer);
+    this.cancelAutoRefresh();
     if (!enabled) return;
-    this.autoRefreshTimer = setInterval(this.autoRefresh, intervalMinutes * 60 * 1000);
+    this.intervalMS = intervalMinutes * 60 * 1000;
+    this.lastRefreshStartedAt = Date.now();
+    this.scheduleInterval();
+  }
+
+  catchUpAutoRefresh(): void {
+    // macOS can pause elapsed timers through sleep. Compare wall time only at
+    // wake/unlock and for delayed ticks, not for provider TTLs.
+    if (!this.autoRefreshTimer || !this.isOverdue()) return;
+    clearInterval(this.autoRefreshTimer);
+    this.autoRefreshTimer = undefined;
+    // Allow connectivity to return. A foreground scan in this gap wins;
+    // otherwise use manual freshness rather than pre-sleep cached metadata.
+    this.wakeTimer = setTimeout(() => {
+      this.wakeTimer = undefined;
+      this.scheduleInterval();
+      if (this.isOverdue()) this.autoRefresh("wake");
+    }, wakeGraceMS);
+  }
+
+  private isOverdue(): boolean {
+    return Date.now() - this.lastRefreshStartedAt >= this.intervalMS;
+  }
+
+  private scheduleInterval(): void {
+    let deadline = Date.now() + this.intervalMS;
+    this.autoRefreshTimer = setInterval(() => {
+      // A suspended timer can run before Electron delivers the power event.
+      // Don't let a cached interval check make that wake look fresh.
+      const now = Date.now();
+      const delayed = now - deadline > wakeGraceMS;
+      deadline = now + this.intervalMS;
+      if (delayed) this.catchUpAutoRefresh();
+      else this.autoRefresh("interval");
+    }, this.intervalMS);
+  }
+
+  private cancelAutoRefresh(): void {
+    clearInterval(this.autoRefreshTimer);
+    clearTimeout(this.wakeTimer);
+    this.autoRefreshTimer = undefined;
+    this.wakeTimer = undefined;
   }
 
   stop(): void {
-    if (this.autoRefreshTimer) clearInterval(this.autoRefreshTimer);
+    this.cancelAutoRefresh();
     ++this.sequence;
     this.controller?.abort();
   }
 
   private nextGeneration(): { sequence: number; controller: AbortController } {
+    this.lastRefreshStartedAt = Date.now();
     const sequence = ++this.sequence;
     this.controller?.abort();
     const controller = new AbortController();
@@ -111,10 +170,11 @@ export class RefreshLifecycle<Options> {
       try {
         await task;
       } catch (error) {
-        if (!this.refreshTask || this.refreshTask === task) throw error;
+        if (this.latestRefreshTask === task) throw error;
       }
       if (this.cleanupRefreshTask) await this.cleanupRefreshTask;
-      const next = this.refreshTask;
+      // The winning task may already have settled while an older scan drained.
+      const next = this.latestRefreshTask;
       if (!next || next === task) return;
       task = next;
     }

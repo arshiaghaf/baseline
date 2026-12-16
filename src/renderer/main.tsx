@@ -7,44 +7,16 @@ import { baseline } from "./ipc";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { BaselineSnapshot } from "../shared/domain";
-import { defaultPersistedSnapshot, applySnapshotProgress } from "../shared/domain";
+import { applySnapshotProgress } from "../shared/domain";
 import "./styles.css";
 import type { Route } from "./types";
 import { SettingsView } from "./components/SettingsView";
 import { Dashboard } from "./components/Dashboard";
 
-const initialSnapshot: BaselineSnapshot = {
-  ...defaultPersistedSnapshot(),
-  isMasInstalled: false,
-  isHomebrewInstalled: false,
-  isChecking: true,
-  isRefreshing: false,
-  searchText: "",
-  isRunningHomebrewMaintenance: false,
-  isHomebrewCommandLocked: false,
-  isHomebrewCleanupLocked: false,
-  isCleaningUpHomebrew: false,
-  appUpdatingIDs: [],
-  appUpdatedPendingRefreshIDs: [],
-  homebrewUpdatingItemIDs: [],
-  homebrewQueuedItemIDs: [],
-  homebrewUninstallingItemIDs: [],
-  homebrewUpdatedPendingRefreshItemIDs: [],
-  homebrewBatchProgressByItemID: {},
-  homebrewBatchFailedItemIDs: [],
-  homebrewFallbackProgressByAppID: {},
-  homebrewFallbackFailedAppIDs: [],
-  homebrewDiscoverItems: [],
-  homebrewDiscoverInstallingItemIDs: [],
-  homebrewDiscoverInstalledPendingRefreshItemIDs: [],
-  homebrewDiscoverFailedItemIDs: [],
-  homebrewDiscoverProgressByItemID: {},
-  laggingHomebrewCaskTokens: [],
-  defaultScanDirectories: []
-};
-
 export function App() {
-  const [snapshot, setSnapshot] = useState<BaselineSnapshot>(initialSnapshot);
+  const [snapshot, setSnapshot] = useState<BaselineSnapshot>();
+  const [loadFailed, setLoadFailed] = useState(false);
+  const retry = useRef<() => void>(() => {});
   const [route, setRoute] = useState<Route>(currentRoute());
   const isPermissionGuide = route === "permission-guide";
   const [welcomeOpen, setWelcomeOpen] = useState<boolean>();
@@ -52,54 +24,75 @@ export function App() {
 
   useEffect(() => {
     if (isPermissionGuide) return;
-    let current = initialSnapshot;
+    let current: BaselineSnapshot | undefined;
+    let retryTimer: number | undefined;
+    let retryDelay = 1000;
     let disposed = false;
     let resyncing = false;
-    let resyncNeeded = false;
+    let missingRevision = 0;
+    const caughtUp = () => current && (current.snapshotRevision ?? 0) >= missingRevision;
     const receiveSnapshot = (next: BaselineSnapshot) => {
       if (
         disposed ||
         (next.snapshotRevision !== undefined &&
-          current.snapshotRevision !== undefined &&
+          current?.snapshotRevision !== undefined &&
           next.snapshotRevision < current.snapshotRevision)
       )
         return;
       current = next;
+      if (caughtUp()) {
+        window.clearTimeout(retryTimer);
+        retryTimer = undefined;
+        retryDelay = 1000;
+      }
+      setLoadFailed(false);
       setSnapshot(next);
       // Keep the surface mounted until the preference write resolves, even when
       // the store publishes its optimistic snapshot before persistence finishes.
       setWelcomeOpen((current) => current ?? next.welcomeDismissed === false);
     };
     const resync = () => {
-      if (resyncing) {
-        resyncNeeded = true;
-        return;
-      }
+      if (resyncing || disposed || retryTimer !== undefined) return;
       resyncing = true;
+      const requestedRevision = missingRevision;
+      setLoadFailed(false);
       void baseline
         .getSnapshot()
         .then(receiveSnapshot)
-        .catch(() => undefined)
+        .catch(() => {
+          if (!disposed && !current) setLoadFailed(true);
+        })
         .finally(() => {
           resyncing = false;
-          if (resyncNeeded && !disposed) {
-            resyncNeeded = false;
+          if (disposed || caughtUp()) return;
+          if (missingRevision > requestedRevision) {
             resync();
+          } else if (current) {
+            // A missed delta may be the last event. Recover without unmounting
+            // the dashboard or interrupting a confirmation dialog.
+            retryTimer = window.setTimeout(() => {
+              retryTimer = undefined;
+              resync();
+            }, retryDelay);
+            retryDelay = Math.min(retryDelay * 2, 30000);
           }
         });
     };
+    retry.current = resync;
     const unsubscribeSnapshot = baseline.onSnapshotChanged(receiveSnapshot);
     const unsubscribeProgress = baseline.onSnapshotProgress((event) => {
-      const result = applySnapshotProgress(current, event);
-      if (result.needsResync) {
+      const result = current && applySnapshotProgress(current, event);
+      if (!result || result.needsResync) {
+        missingRevision = Math.max(missingRevision, event.revision);
         resync();
         return;
       }
-      receiveSnapshot(result.snapshot);
+      if (result.snapshot !== current) receiveSnapshot(result.snapshot);
     });
     resync();
     return () => {
       disposed = true;
+      window.clearTimeout(retryTimer);
       unsubscribeSnapshot();
       unsubscribeProgress();
     };
@@ -120,6 +113,23 @@ export function App() {
   }, [welcomeOpen]);
 
   if (isPermissionGuide) return <PermissionGuide />;
+
+  if (!snapshot) {
+    return (
+      <main className="snapshot-loading">
+        {loadFailed ? (
+          <>
+            <span role="alert">Couldn’t load Baseline.</span>
+            <button className="ghost-button" onClick={() => retry.current()}>
+              Try again
+            </button>
+          </>
+        ) : (
+          <span role="status">Loading Baseline…</span>
+        )}
+      </main>
+    );
+  }
 
   if (route === "settings") {
     return <SettingsView snapshot={snapshot} />;
