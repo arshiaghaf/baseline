@@ -146,6 +146,7 @@ async function main(): Promise<void> {
         "Baseline did not start its CLI backend. Quit any older running copy, then update or restart the app.",
         cliExit.unavailable
       );
+    if (!probe.ok) return output(probe);
     sessionID = probe.sessionID;
     checkInterrupt();
     // The probe already contains the requested snapshot. Its active operation
@@ -153,7 +154,24 @@ async function main(): Promise<void> {
     if (request.command === "status") return output(probe);
     if (operationID && request.command !== "operation")
       write(process.stderr, `Operation: ${operationID}\n`);
-    let response = await send(request);
+    // Each request opens a new socket. Reject a restart before dispatch, not
+    // just after a replacement backend has already accepted the operation.
+    const submitsWork =
+      request.command === "check" || (request.command === "update" && !request.dryRun);
+    let response = await send(submitsWork ? { ...request, expectedSessionID: sessionID } : request);
+    // Older v1 backends reject unknown request fields before dispatch. Do not
+    // silently retry a mutation without its session guard.
+    if (submitsWork && !response.ok && response.error?.code === "invalid-request")
+      return output({
+        ...response,
+        exitCode: cliExit.unavailable,
+        error: {
+          code: "incompatible-backend",
+          message:
+            "The running Baseline app rejected this request. Quit it and reopen the updated app. No new work was accepted."
+        }
+      });
+    if (!response.ok && response.error?.code === "session-changed") return output(response);
     if (response.sessionID !== sessionID)
       throw new CLIError(
         "session-changed",

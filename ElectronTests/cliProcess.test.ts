@@ -358,3 +358,80 @@ it("keeps human coverage warnings on stderr and exact Unicode identities in JSON
     await rm(cliEndpoint(profile).directory, { recursive: true, force: true });
   }
 });
+
+it.each([
+  { mode: "restart", errorCode: "session-changed", args: ["check"] },
+  {
+    mode: "restart",
+    errorCode: "session-changed",
+    args: ["update", "brew:formula:example", "--yes"]
+  },
+  { mode: "unavailable", errorCode: "closing", args: ["check"] },
+  { mode: "legacy", errorCode: "incompatible-backend", args: ["check"] }
+])("does not admit $args after probe $mode", async ({ mode, args, errorCode }) => {
+  const profile = path.join(directory, mode);
+  let reads = 0;
+  const service = new CLIService(
+    {
+      getSnapshot: () => {
+        reads++;
+        return {
+          ...defaultPersistedSnapshot(),
+          isRefreshing: false,
+          defaultScanDirectories: []
+        } as unknown as BaselineSnapshot;
+      },
+      isWaitingForAdmin: () => false,
+      hasActiveUpdateOperation: () => false,
+      refreshToolStatus: async () => undefined,
+      refresh: async () => undefined,
+      performCLIAppHandoff: async () => undefined,
+      performHomebrewUpdate: async () => undefined
+    },
+    "1.0.0"
+  );
+  const handle = service.handle.bind(service);
+  let requests = 0;
+  service.handle = async (input) => {
+    requests++;
+    if (mode === "legacy" && input && typeof input === "object" && "expectedSessionID" in input)
+      return {
+        schemaVersion: 1,
+        sessionID: service.sessionID,
+        ok: false,
+        exitCode: 2,
+        error: { code: "invalid-request", message: "Unsupported command or schema version." }
+      };
+    if (requests !== 1 || mode === "legacy") return handle(input);
+    if (mode === "restart")
+      return { ...(await handle(input)), sessionID: "11111111-1111-1111-1111-111111111111" };
+    return {
+      schemaVersion: 1,
+      sessionID: service.sessionID,
+      ok: false,
+      exitCode: 5,
+      error: { code: "closing", message: "Baseline is quitting." }
+    };
+  };
+  const close = await startCLIServer(profile, service);
+  try {
+    const result = await promisify(execFile)(
+      process.execPath,
+      [cli, ...args, "--no-wait", "--json"],
+      {
+        env: { ...process.env, BASELINE_USER_DATA_DIR: profile }
+      }
+    ).catch((error: { code: number; stdout: string }) => error);
+    expect(reads).toBe(mode === "unavailable" ? 0 : 1);
+    expect(result).toMatchObject({ code: 5 });
+    expect(requests).toBe(mode === "unavailable" ? 1 : 2);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      ok: false,
+      exitCode: 5,
+      error: { code: errorCode }
+    });
+  } finally {
+    await close();
+    await rm(cliEndpoint(profile).directory, { recursive: true, force: true });
+  }
+});

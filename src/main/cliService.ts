@@ -73,6 +73,12 @@ export class CLIService {
           "Baseline is quitting. Retry after it restarts.",
           cliExit.unavailable
         );
+      if (request.expectedSessionID !== undefined && request.expectedSessionID !== this.sessionID)
+        throw new CLIError(
+          "session-changed",
+          "Baseline restarted before submission. No new work was accepted.",
+          cliExit.unavailable
+        );
       const data = this.dispatch(request);
       return { schemaVersion: 1, sessionID: this.sessionID, ok: true, exitCode: 0, data };
     } catch (error) {

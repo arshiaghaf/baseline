@@ -129,6 +129,10 @@ the Mac while the operation reports `waiting-for-user`.
 
 For a transport retry within the **same app session**, `--operation-id <uuid>`
 deduplicates an identical request. Reusing it for a different request is rejected.
+The bundled CLI binds each new check or applied update to the session it probed
+immediately before submission. If the app restarts between those requests, the
+replacement backend rejects the submission before starting work. Restart an older
+running copy of Baseline after upgrading so it understands this session check.
 No mutation request is automatically resent after an uncertain connection.
 The backend retains the last 128 operation records in memory. A restart or
 eviction can make an ID unknown: that does not establish whether software
