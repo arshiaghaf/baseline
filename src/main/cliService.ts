@@ -430,7 +430,10 @@ export class CLIService {
           try {
             const snapshot = this.store.getSnapshot();
             const current = this.targets(snapshot).find((item) => item.id === target.id);
-            if (!current || this.targetEvidence(snapshot, current) !== plan!.targetEvidence[index]) {
+            if (
+              !current ||
+              this.targetEvidence(snapshot, current) !== plan!.targetEvidence[index]
+            ) {
               op.results.push({
                 id: target.id,
                 status: "blocked",
