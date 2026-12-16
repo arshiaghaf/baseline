@@ -84,8 +84,9 @@ For an explicitly authorized release, run
 `scripts/prepare-signed-updates.sh <stable-version>` on the maintainer Mac. It
 checks the Keychain's public identity against the tracked key, builds and verifies
 the app, then uses upstream `generate_appcast` to sign the full ZIP and appcast
-locally. It refuses to overwrite an existing preparation directory and does not
-publish anything. Keychain may ask for ordinary access approval; do not broaden
+locally. It stages artifacts under a temporary directory, then moves the complete set
+into place without replacing an existing preparation. Incomplete staging is
+retained for inspection and does not block a retry. It does not publish anything. Keychain may ask for ordinary access approval; do not broaden
 its access controls to suppress that prompt.
 
 `docs/examples/signed-update-release.yml.example` is an inactive artifact-build
