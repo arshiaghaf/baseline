@@ -13,7 +13,7 @@ import type {
   SelfUpdateRecord
 } from "../shared/domain";
 import { emptyHomebrewCaskIndex, emptyHomebrewFormulaIndex } from "../shared/domain";
-import { caskIndexForInstalledItems } from "../shared/homebrewIdentity";
+import { caskIndexForInstalledItems, homebrewCommandToken } from "../shared/homebrewIdentity";
 import type { BundleScannerClient, ScanRootHealth } from "./bundleScanner";
 import type { AppStoreLookupClient } from "./appStoreLookupClient";
 import type { SparkleAppcastClient } from "./sparkleAppcastClient";
@@ -554,16 +554,25 @@ export class RefreshComputationService {
     const term = searchText.trim();
     if (!term) return [];
     const state = this.ports.readState();
-    const installedCasks = new Set(
-      state.homebrewItems
-        .filter((item) => item.kind === "cask")
-        .map((item) => item.token.toLowerCase())
-    );
-    const installedFormulae = new Set(
-      state.homebrewItems
-        .filter((item) => item.kind === "formula")
-        .map((item) => item.token.toLowerCase())
-    );
+    const installedCasks = new Set<string>();
+    const installedFormulae = new Set<string>();
+    for (const item of state.homebrewItems) {
+      if (item.kind === "cask") {
+        installedCasks.add(item.token.toLowerCase());
+        continue;
+      }
+      installedFormulae.add(item.token.toLowerCase());
+      // A renamed rack retains its old token. Only a verified core identity
+      // can additionally exclude its current name from the public catalogue.
+      const identity = item.formulaIdentity;
+      if (
+        identity?.tap === "homebrew/core" &&
+        identity.name !== item.token &&
+        homebrewCommandToken(item)
+      ) {
+        installedFormulae.add(identity.name.toLowerCase());
+      }
+    }
     const casks = this.clients.homebrew.searchCasks(term, this.latestCaskIndex, installedCasks);
     const formulae = this.clients.homebrewFormula.searchFormulae(
       term,
