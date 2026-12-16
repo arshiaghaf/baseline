@@ -429,13 +429,13 @@ export class CLIService {
         for (const [index, target] of plan!.targets.entries()) {
           try {
             const snapshot = this.store.getSnapshot();
-            const current = this.findTargets(snapshot, [target.id])[0]!;
-            if (this.targetEvidence(snapshot, current) !== plan!.targetEvidence[index]) {
+            const current = this.targets(snapshot).find((item) => item.id === target.id);
+            if (!current || this.targetEvidence(snapshot, current) !== plan!.targetEvidence[index]) {
               op.results.push({
                 id: target.id,
                 status: "blocked",
                 message:
-                  "Target identity, version, route or protection changed. Preview a new plan before retrying."
+                  "Target changed or is no longer listed. Preview a new plan before retrying."
               });
               continue;
             }
