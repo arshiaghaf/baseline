@@ -42,8 +42,9 @@ and pinned targets, their protection reason, source, available version and check
 status. The app's selected tab and search filter do not affect CLI listings.
 
 `status`, `list`, `inspect` and `doctor` read the current backend snapshot. They
-do not scan apps, refresh sources or execute package commands. If necessary the
-CLI launches Baseline without opening its windows or running automatic checks.
+do not scan apps, refresh sources or execute package commands. `status` reports
+active work without waiting for its result. To wait, use `operation <uuid> --wait`.
+If necessary the CLI launches Baseline without opening its windows or running automatic checks.
 Opening Baseline normally then restores its usual GUI and automatic checks.
 `--help` and `--version` work without starting the backend. Use `baseline help
 update` or `baseline update --help` for command-specific usage. Value options
@@ -66,7 +67,8 @@ completed; unreadable folders or app records make the check partial and do not
 establish CLI update freshness. A later complete check restores admission.
 
 `update --dry-run` is read-only. It returns the selected targets, protections,
-effects and a `planID`. For scripts that require the preview to match:
+effects and a `planID`. It cannot be combined with `--yes`, `--expect-plan` or
+`--operation-id`. For scripts that require the preview to match:
 
 ```sh
 baseline update 'brew:formula:example-tool' --dry-run --json

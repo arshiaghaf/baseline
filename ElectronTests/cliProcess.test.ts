@@ -51,6 +51,68 @@ it("keeps stdout valid JSON for non-TTY errors and local discovery", async () =>
   expect(result.stderr).toBe("");
 });
 
+it("returns status with active work without waiting for it or losing scan health", async () => {
+  const profile = path.join(directory, "active-status");
+  const snapshot = {
+    ...defaultPersistedSnapshot(),
+    isRefreshing: false,
+    appDiscoveryComplete: true,
+    defaultScanDirectories: []
+  } as unknown as BaselineSnapshot;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const service = new CLIService(
+    {
+      getSnapshot: () => structuredClone(snapshot),
+      isWaitingForAdmin: () => false,
+      hasActiveUpdateOperation: () => false,
+      refreshToolStatus: async () => undefined,
+      refresh: async () => {
+        snapshot.isRefreshing = true;
+        await gate;
+        snapshot.isRefreshing = false;
+        snapshot.lastRefreshDate = new Date().toISOString();
+      },
+      performHomebrewUpdate: async () => undefined,
+      performCLIAppHandoff: async () => undefined
+    },
+    "1.0.0"
+  );
+  const close = await startCLIServer(profile, service);
+  const run = (...args: string[]) =>
+    promisify(execFile)(process.execPath, [cli, ...args], {
+      env: { ...process.env, BASELINE_USER_DATA_DIR: profile },
+      timeout: 4000
+    });
+  try {
+    const accepted = await run("check", "--no-wait", "--json");
+    const { id, state } = JSON.parse(accepted.stdout).data.operation;
+    expect(state).toBe("running");
+    const status = await run("status", "--json");
+    expect(JSON.parse(status.stdout)).toMatchObject({
+      ok: true,
+      exitCode: 0,
+      data: { version: "1.0.0", refreshing: true, operation: { id, kind: "check", state } }
+    });
+    expect(status.stderr).toBe("");
+    const text = await run("status");
+    expect(text.stdout).toContain("Baseline 1.0.0");
+    expect(text.stdout).toContain("Last scan:");
+    expect(text.stdout).toContain(id);
+    expect(text.stdout).toContain("running");
+    expect(text.stderr).toContain("A scan is running");
+    release();
+    const completed = await run("operation", id, "--wait", "--json");
+    expect(JSON.parse(completed.stdout).data.operation.state).toBe("succeeded");
+  } finally {
+    release();
+    await close();
+    await rm(cliEndpoint(profile).directory, { recursive: true, force: true });
+  }
+}, 20000);
+
 it.each(["timeout", "SIGINT", "SIGTERM"] as const)(
   "stops a %s wait without resending or cancelling backend work",
   async (mode) => {
