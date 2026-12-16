@@ -26,10 +26,8 @@ scripts/prepare-unsigned-release.sh <version>
 Confirm:
 
 - The app executable, Electron Framework, and native admin helper contain only arm64 slices (`lipo -archs`).
-- Release notes state that Apple Silicon and macOS 15 or later are required.
-
 - `dist/Baseline-<version>-unsigned.dmg` exists.
-- `dist/Baseline-<version>-unsigned-release-notes.md` contains the Apple Silicon requirement followed by the `Highlights`, `Added`, and/or `Fixed` subsections from the finalized changelog section.
+- `dist/Baseline-<version>-unsigned-release-notes.md` contains the `Highlights`, `Added`, and/or `Fixed` subsections from the finalized changelog section.
 - The DMG opens and `Baseline.app` can be copied to `/Applications`.
 
 After the GitHub Release is created, verify its published assets and notes:
@@ -37,6 +35,12 @@ After the GitHub Release is created, verify its published assets and notes:
 ```bash
 scripts/check-release-assets.sh v<version>
 ```
+
+The check requires completed, nonempty DMG and checksum uploads. From 0.11.0
+onward it also requires `appcast.xml`, `Baseline-<version>-arm64.zip` and
+`Baseline-<version>-arm64.md`. Upload metadata does not verify downloaded
+bytes, checksums or signatures. See [Self-updates](SELF_UPDATES.md) for the
+separate signed-update validation steps.
 
 ## Installed Preview Helper
 
