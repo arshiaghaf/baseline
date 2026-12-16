@@ -357,8 +357,7 @@ export function exactSparkleReleaseNotes(
   host: SparkleHost = { platform: process.platform, systemVersion: process.getSystemVersion?.() }
 ): { content?: string; format?: ReleaseNotesFormat; url?: string } | undefined {
   if (data.byteLength > byteLimits.sparkleAppcastMaxBytes) return undefined;
-  const parsed = parser.parse(data.toString("utf8"));
-  const raw = parsed?.rss?.channel?.item;
+  const raw = appcastChannel(data)?.item;
   const entries = (Array.isArray(raw) ? raw : raw ? [raw] : []).flatMap(normalizeItem);
   const matches = entries.filter(
     (item) =>
@@ -404,17 +403,27 @@ function stringText(value: unknown): string | undefined {
   return undefined;
 }
 
+function appcastChannel(data: Buffer): { item?: unknown } | undefined {
+  try {
+    // Without validation the parser returns a partial tree for truncated XML.
+    // A partial feed is neither a confirmed miss nor a trustworthy release.
+    const channel = parser.parse(data.toString("utf8"), true)?.rss?.channel;
+    return channel && typeof channel === "object" && !Array.isArray(channel) ? channel : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Decode source metadata once; select a release separately for each installed app. */
 function decodeAppcast(data: Buffer): { validChannel: boolean; candidates: AppcastCandidate[] } {
-  const parsed = parser.parse(data.toString("utf8"));
-  const channel = parsed?.rss?.channel;
+  const channel = appcastChannel(data);
   const raw: unknown[] = Array.isArray(channel?.item)
     ? channel.item
     : channel?.item
       ? [channel.item]
       : [];
   return {
-    validChannel: Boolean(channel && typeof channel === "object"),
+    validChannel: channel !== undefined,
     candidates: raw
       .flatMap(normalizeItem)
       .map(usableCandidate)

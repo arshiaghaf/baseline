@@ -3,6 +3,7 @@
 
 import {
   compareVersions,
+  isSameCorePrereleasePromotion,
   isVersionEmpty,
   isVersionGreater,
   version,
@@ -25,21 +26,6 @@ export function sparkleMarketingVersion(
   // Only remove a display annotation corroborated by the machine version.
   return version(match[1]);
 }
-
-const prereleaseLabels = new Set([
-  "dev",
-  "snapshot",
-  "nightly",
-  "canary",
-  "alpha",
-  "a",
-  "beta",
-  "b",
-  "pre",
-  "preview",
-  "rc",
-  "candidate"
-]);
 
 export function isSparkleVersionNewer(
   item: { parsedVersion: VersionValue; buildVersion: VersionValue; hasMarketingVersion: boolean },
@@ -73,53 +59,4 @@ export function isSparkleVersionNewer(
     return false;
   }
   return isVersionGreater(item.buildVersion, localBuildVersion);
-}
-
-function isSameCorePrereleasePromotion(
-  remoteVersion: VersionValue,
-  localVersion: VersionValue
-): boolean {
-  const remoteTokens = versionTokens(remoteVersion);
-  const localTokens = versionTokens(localVersion);
-
-  return (
-    (prereleaseToken(remoteTokens) !== undefined || prereleaseToken(localTokens) !== undefined) &&
-    compareVersions(
-      releaseCoreVersion(remoteVersion, remoteTokens),
-      releaseCoreVersion(localVersion, localTokens)
-    ) === 0
-  );
-}
-
-type VersionToken = {
-  text: string;
-  index: number;
-  isNumeric: boolean;
-};
-
-function versionTokens(value: VersionValue): VersionToken[] {
-  return [
-    ...value.raw
-      .trim()
-      .toLowerCase()
-      .matchAll(/[a-z]+|\d+/giu)
-  ].map((match) => ({
-    text: match[0],
-    index: match.index ?? 0,
-    isNumeric: /^\d+$/u.test(match[0])
-  }));
-}
-
-function prereleaseToken(tokens: VersionToken[]): VersionToken | undefined {
-  return tokens.find((token, index) => {
-    if (token.isNumeric || !prereleaseLabels.has(token.text)) {
-      return false;
-    }
-    return tokens.slice(0, index).some((candidate) => candidate.isNumeric);
-  });
-}
-
-function releaseCoreVersion(value: VersionValue, tokens: VersionToken[]): VersionValue {
-  const marker = prereleaseToken(tokens);
-  return marker ? version(value.raw.slice(0, marker.index)) : value;
 }

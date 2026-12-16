@@ -186,7 +186,9 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
         this.refreshRecoveryRequired = undefined;
       }
     },
-    () => this.runBackgroundRefresh(true)
+    // Wake must bypass stale provider caches, but like the regular timer it
+    // should not run a Homebrew metadata update.
+    (trigger) => this.runBackgroundRefresh(true, { forceMetadata: trigger === "wake" })
   );
 
   constructor(options: {
@@ -549,6 +551,10 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
     this.runBackgroundRefresh(false);
   }
 
+  catchUpAutoRefresh(): void {
+    this.refreshLifecycle.catchUpAutoRefresh();
+  }
+
   private runBackgroundRefresh(lightweight: boolean, options: RefreshOptions = {}): void {
     // Computation publishes the failure before attempting its recovery save.
     // Detached callers own the final rejection when persistence remains unavailable;
@@ -566,6 +572,7 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
   }
 
   async refresh(lightweight = false, options: RefreshOptions = {}): Promise<void> {
+    const replaceOverdue = lightweight && options.forceMetadata === true;
     const request = this.refreshRequestStrength(lightweight, options);
     if (this.refreshRecoveryRequired) {
       request.forceMetadata ||= this.refreshRecoveryRequired.forceMetadata;
@@ -583,7 +590,7 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
     options = { ...options, ...this.carryOutstandingRefreshStrength(request) };
     this.activeRefreshRequests.add(request);
     try {
-      await this.trackProducer(this.refreshLifecycle.refresh(lightweight, options));
+      await this.trackProducer(this.refreshLifecycle.refresh(lightweight, options, replaceOverdue));
     } finally {
       this.activeRefreshRequests.delete(request);
     }
@@ -602,6 +609,9 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
   }
 
   private carryOutstandingRefreshStrength(request: RefreshRecoveryRequest): RefreshRecoveryRequest {
+    // Local mutations and cleanup can start a scan during the wake grace
+    // period. Make that scan satisfy the pending freshness requirement.
+    request.forceMetadata ||= this.refreshLifecycle.needsWakeMetadata;
     for (const outstanding of this.activeRefreshRequests) {
       request.forceMetadata ||= outstanding.forceMetadata;
       request.forceAppDiscovery ||= outstanding.forceAppDiscovery;
@@ -1540,12 +1550,13 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
   private async refreshHomebrewCleanupInventory(): Promise<boolean> {
     let refreshed = false;
     try {
+      const strength = this.carryOutstandingRefreshStrength(this.refreshRequestStrength(true, {}));
       await this.refreshLifecycle.runCleanupGeneration((sequence, signal) =>
         this.refreshComputation.compute(
           true,
           sequence,
           {
-            ...this.carryOutstandingRefreshStrength(this.refreshRequestStrength(true, {})),
+            ...strength,
             allowHomebrewInventoryDuringActiveCommand: true,
             onHomebrewInventoryReconciled: (inventory) => {
               refreshed = homebrewInventoryIsComplete(inventory);
