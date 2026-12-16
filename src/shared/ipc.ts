@@ -63,6 +63,7 @@ export type PreferencePatch = Partial<{
   autoRefreshEnabled: boolean;
   refreshIntervalMinutes: number;
   appearancePreference: AppearancePreference;
+  appStoreRegion: string;
   useMasForAppStoreUpdates: boolean;
   showMenuBarIcon: boolean;
   showDockIcon: boolean;

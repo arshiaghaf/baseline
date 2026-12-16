@@ -107,7 +107,7 @@
   }
 
   .search-box,
-  .settings-number-input {
+  :is(.settings-number-input, .settings-region-input) {
     border-color: rgba(235, 235, 245, 0.18);
     background: rgba(255, 255, 255, 0.08);
     color: rgba(235, 235, 245, 0.58);
@@ -168,11 +168,11 @@
 
   .search-box input,
   .toolbar-search input,
-  .settings-number-input {
+  :is(.settings-number-input, .settings-region-input) {
     color: #fcfcfc;
   }
 
-  .settings-number-input:focus-visible {
+  :is(.settings-number-input, .settings-region-input):focus-visible {
     border-color: rgba(255, 255, 255, 0.78);
     box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.2);
   }

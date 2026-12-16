@@ -134,6 +134,10 @@ export class RefreshComputationService {
     private readonly ports: RefreshPorts
   ) {}
 
+  setAppStoreClient(client: RefreshClients["appStore"]): void {
+    this.clients.appStore = client;
+  }
+
   get caskIndex(): HomebrewCaskIndex {
     return this.latestCaskIndex;
   }

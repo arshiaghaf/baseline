@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { AppStoreRegion } from "./AppStoreRegion";
 import { Welcome } from "./Welcome";
 import { PermissionHelp } from "./PermissionHelp";
 import { SelfUpdateButton } from "./SelfUpdateButton";
@@ -404,6 +405,10 @@ export function SettingsPane({
                   {cleaningUp ? "Cleaning up…" : "Clean up Homebrew"}
                 </button>
               </div>
+              <AppStoreRegion
+                value={snapshot.appStoreRegion}
+                disabled={snapshot.isCleaningUpHomebrew || cleaningUp}
+              />
               <ToolStatus
                 label="mas"
                 description="Use the App Store helper when it is available."

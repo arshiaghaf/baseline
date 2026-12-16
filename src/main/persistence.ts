@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { isAppStoreRegion } from "../shared/appStoreRegions";
 import { profileStatsCountsAreSafe } from "../shared/profileStats";
 import { macOSManagedPath } from "./macOSManagedApps";
 import { randomUUID } from "node:crypto";
@@ -156,6 +157,9 @@ function normalizeSnapshot(input: SavedRecord): PersistedSnapshot {
     welcomeDismissed: boolean(input.welcomeDismissed) ?? true,
     updateIntroductionDismissed: boolean(input.updateIntroductionDismissed) ?? false,
     autoRefreshEnabled: boolean(input.autoRefreshEnabled) ?? defaults.autoRefreshEnabled,
+    appStoreRegion: isAppStoreRegion(input.appStoreRegion)
+      ? input.appStoreRegion
+      : defaults.appStoreRegion,
     useMasForAppStoreUpdates:
       boolean(input.useMasForAppStoreUpdates) ?? defaults.useMasForAppStoreUpdates,
     profileStats: normalizeProfileStats(input.profileStats, input.startedUsingAt),

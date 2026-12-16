@@ -1,20 +1,29 @@
-.settings-number-input {
-  width: 68px;
+:is(.settings-number-input, .settings-region-input) {
   height: 26px;
   padding: 0 8px;
   border: 1px solid rgba(60, 60, 67, 0.18);
   border-radius: 6px;
   background: rgba(255, 255, 255, 0.86);
   outline: 0;
+}
+
+.settings-number-input {
+  width: 68px;
   text-align: right;
 }
 
-.settings-number-input:focus-visible {
+.settings-region-input {
+  width: min(32vw, 194px);
+  font: inherit;
+  text-overflow: ellipsis;
+}
+
+:is(.settings-number-input, .settings-region-input):focus-visible {
   border-color: rgba(0, 0, 0, 0.72);
   box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.18);
 }
 
-.settings-number-input:disabled {
+:is(.settings-number-input, .settings-region-input):disabled {
   cursor: not-allowed;
 }
 

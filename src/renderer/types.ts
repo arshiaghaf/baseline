@@ -36,5 +36,5 @@ export type SettingsSectionID = "general" | "profile" | "appearance" | "diagnost
 
 export type TogglePatch = Exclude<
   keyof Parameters<typeof window.baseline.updatePreferences>[0],
-  "selectedTab" | "refreshIntervalMinutes" | "appearancePreference"
+  "selectedTab" | "refreshIntervalMinutes" | "appearancePreference" | "appStoreRegion"
 >;

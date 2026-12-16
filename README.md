@@ -73,6 +73,7 @@ commands, exit codes and retry behavior.
 
 - Update detection is best-effort and depends on public update sources exposed by installed apps, Apple lookup endpoints, and Homebrew metadata.
 - Homebrew actions require Homebrew to be installed. Without it, Baseline opens external Homebrew or app pages instead.
+- **Settings → General → App Store region** selects the catalogue for update checks (United States by default). Changing it starts a fresh check. It does not change your Apple Account or the store used for purchases and installation.
 - App Store update actions use optional local `mas` support when available. Without `mas`, Baseline opens the App Store page externally.
 
 ## Privacy and Security
