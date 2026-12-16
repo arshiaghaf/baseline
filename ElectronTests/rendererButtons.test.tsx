@@ -3838,6 +3838,19 @@ describe("renderer button parity", () => {
     expect(window.baseline.refresh).not.toHaveBeenCalled();
   });
 
+  it("selects a region without mas and restores the saved choice on failure", async () => {
+    render(<SettingsView snapshot={snapshot({ isMasInstalled: false, appStoreRegion: "ca" })} />);
+    const selector = screen.getByRole("combobox", { name: "App Store region" });
+    expect(selector).toHaveValue("ca");
+    expect(within(selector).getAllByRole("option")).toHaveLength(175);
+    vi.mocked(window.baseline.updatePreferences).mockRejectedValueOnce(new Error("write failed"));
+    fireEvent.change(selector, { target: { value: "gb" } });
+    expect(window.baseline.updatePreferences).toHaveBeenCalledWith({ appStoreRegion: "gb" });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t save the region");
+    expect(selector).toHaveValue("ca");
+    expect(selector).toBeEnabled();
+  });
+
   it("keeps the mas preference checked but disabled until mas is detected", () => {
     const { rerender } = render(
       <SettingsView

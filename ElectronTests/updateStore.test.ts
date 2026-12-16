@@ -96,6 +96,98 @@ function caskIndexForSelfUpdatingApp(latestVersion: ReturnType<typeof version>):
 }
 
 describe("update store helpers", () => {
+  it("saves the region before switching, supersedes stale Apple lookups and reopens in the saved catalogue", async () => {
+    let persistence!: SnapshotPersistence;
+    const app = appRecord({
+      displayName: "Example",
+      bundlePath: "/Applications/Example.app",
+      bundleIdentifier: "com.example.test",
+      localVersion: version("1.0"),
+      sourceHint: "appStore"
+    });
+    const scanner = { scanApplications: async () => [app] };
+    const store = await makeStore({
+      clients: { scanner, appStore: undefined },
+      onPersistence: (value) => {
+        persistence = value;
+      }
+    });
+    const response = (id: number) =>
+      new Response(
+        JSON.stringify({
+          resultCount: 1,
+          results: [
+            {
+              bundleId: app.bundleIdentifier,
+              kind: "mac-software",
+              version: "2.0",
+              trackId: id,
+              trackViewUrl: "https://apps.apple.com/app/id" + id
+            }
+          ]
+        })
+      );
+    let finish!: (r: Response) => void;
+    const delayed = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const requests: URL[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: URL | string) => {
+        const request = new URL(url);
+        requests.push(request);
+        return request.searchParams.get("country") === "us" ? delayed : response(222);
+      })
+    );
+    try {
+      await expect(store.updatePreferences({ appStoreRegion: "zz" })).rejects.toThrow(
+        "Invalid preference"
+      );
+      const old = store.refresh();
+      await vi.waitFor(() => expect(requests[0]?.searchParams.get("country")).toBe("us"));
+      const previousChecks = store.getSnapshot().appProviderChecks;
+      vi.spyOn(persistence, "save").mockRejectedValueOnce(new Error("disk full"));
+      await expect(store.updatePreferences({ appStoreRegion: "ca" })).rejects.toThrow("disk full");
+      expect(store.getSnapshot()).toMatchObject({
+        appStoreRegion: "us",
+        appProviderChecks: previousChecks
+      });
+      expect(requests).toHaveLength(1);
+      await Promise.all([
+        store.updatePreferences({ appStoreRegion: "ca" }),
+        store.updatePreferences({ appearancePreference: "dark" })
+      ]);
+      await vi.waitFor(() => expect(store.getSnapshot().updates[0]?.appStoreItemID).toBe(222));
+      finish(response(111));
+      await old;
+      await store.refresh(true);
+      const saved = await persistence.load();
+      expect(saved).toMatchObject({
+        appStoreRegion: "ca",
+        appearancePreference: "dark",
+        updates: [{ appStoreItemID: 222 }]
+      });
+      expect(saved.appProviderChecks?.[app.id]?.appStoreIdentity).toMatchObject({
+        storefront: "ca",
+        productID: 222
+      });
+      const reopened = await makeStore({
+        persisted: saved,
+        clients: { scanner, appStore: undefined }
+      });
+      await reopened.refresh();
+      expect(requests.at(-1)?.searchParams.get("country")).toBe("ca");
+      expect(requests.at(-1)?.searchParams.get("id")).toBe("222");
+      await persistence.save({ ...saved, appStoreRegion: "zz" });
+      const repaired = await makeStore({ persisted: await persistence.load() });
+      expect(repaired.getSnapshot()).toMatchObject({ appStoreRegion: "us", updates: [] });
+    } finally {
+      finish(response(111));
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("returns the newer release to an action that joined an older scheduler lookup", async () => {
     let finishOld!: (value: SelfUpdateRecord) => void;
     const old = {

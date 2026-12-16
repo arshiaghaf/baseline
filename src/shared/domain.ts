@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { defaultAppStoreRegion } from "./appStoreRegions";
 import type { VersionValue } from "./version";
 
 export type UpdateSource = "appStore" | "sparkle" | "homebrew" | "web" | "unknown";
@@ -290,6 +291,7 @@ export type PersistedSnapshot = {
   autoRefreshEnabled: boolean;
   refreshIntervalMinutes: number;
   appearancePreference: AppearancePreference;
+  appStoreRegion: string;
   useMasForAppStoreUpdates: boolean;
   showMenuBarIcon: boolean;
   showDockIcon: boolean;
@@ -451,6 +453,7 @@ export function defaultPersistedSnapshot(now = new Date().toISOString()): Persis
     autoRefreshEnabled: true,
     refreshIntervalMinutes: 60,
     appearancePreference: "system",
+    appStoreRegion: defaultAppStoreRegion,
     useMasForAppStoreUpdates: true,
     showMenuBarIcon: true,
     showDockIcon: true,

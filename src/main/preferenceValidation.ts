@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { isAppStoreRegion } from "../shared/appStoreRegions";
 import type { PreferencePatch } from "../shared/ipc";
 
 export type ValueValidator = (value: unknown) => boolean;
@@ -25,6 +26,7 @@ const preferenceValidators: Record<keyof PreferencePatch, ValueValidator> = {
   autoRefreshEnabled: isBoolean,
   refreshIntervalMinutes: (value) => typeof value === "number" && Number.isFinite(value),
   appearancePreference: (value) => value === "system" || value === "light" || value === "dark",
+  appStoreRegion: isAppStoreRegion,
   useMasForAppStoreUpdates: isBoolean,
   showMenuBarIcon: isBoolean,
   showDockIcon: isBoolean

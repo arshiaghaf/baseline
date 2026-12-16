@@ -125,8 +125,7 @@ const successfulUpdateHoldMs = 2000;
 export class UpdateStore extends EventEmitter<StoreEvents> {
   private readonly persistence: SnapshotPersistence;
   private readonly scanner: Pick<BundleScannerClient, "scanApplications">;
-  private readonly appStore: Pick<AppStoreLookupClient, "lookupOutcome"> &
-    Partial<Pick<AppStoreLookupClient, "lookupOutcomes" | "storefront">>;
+  private regionWrite?: Promise<void>;
   private readonly sparkle: Pick<SparkleAppcastClient, "lookupOutcome">;
   private readonly homebrew: HomebrewCaskSource;
   private readonly homebrewFormula: HomebrewFormulaSource;
@@ -216,7 +215,6 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
     super();
     this.persistence = options.persistence;
     this.scanner = options.clients?.scanner ?? new BundleScannerClient();
-    this.appStore = options.clients?.appStore ?? new AppStoreLookupClient();
     this.sparkle = options.clients?.sparkle ?? new SparkleAppcastClient();
     this.homebrew =
       options.clients?.homebrew ??
@@ -420,7 +418,7 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
     this.refreshComputation = new RefreshComputationService(
       {
         scanner: this.scanner,
-        appStore: this.appStore,
+        appStore: options.clients?.appStore ?? new AppStoreLookupClient(this.state.appStoreRegion),
         sparkle: this.sparkle,
         homebrew: this.homebrew,
         homebrewFormula: this.homebrewFormula
@@ -668,6 +666,10 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
   ): Promise<{ snapshotRevision: number } | void> {
     this.requireOpen();
     patch = validatedPreferencePatch(patch);
+    while (this.regionWrite) {
+      await this.regionWrite.catch(() => undefined);
+      this.requireOpen();
+    }
     const refreshIntervalMinutes =
       patch.refreshIntervalMinutes === undefined
         ? this.state.refreshIntervalMinutes
@@ -684,7 +686,20 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
       (patch.autoRefreshEnabled ?? this.state.autoRefreshEnabled) !==
         this.state.autoRefreshEnabled ||
       refreshIntervalMinutes !== this.state.refreshIntervalMinutes;
-    this.patch({ ...patch, ...visibility, appearancePreference, refreshIntervalMinutes });
+    const changes = { ...patch, ...visibility, appearancePreference, refreshIntervalMinutes };
+    const region = changes.appStoreRegion;
+    if (region && region !== this.state.appStoreRegion) {
+      // Cleanup owns a non-supersedable refresh generation.
+      if (this.state.isCleaningUpHomebrew) throw new Error("Homebrew cleanup in progress");
+      this.regionWrite = this.commitRegion(region, changes).finally(() => {
+        this.regionWrite = undefined;
+      });
+      await this.trackProducer(this.regionWrite);
+      if (scheduleChanged) this.restartAutoRefreshLoop();
+      if (acknowledge) return { snapshotRevision: this.snapshotRevision };
+      return;
+    }
+    this.patch(changes);
     const snapshotRevision = this.snapshotRevision;
     if (scheduleChanged) this.restartAutoRefreshLoop();
     await this.persist();
@@ -1473,6 +1488,7 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
   async cleanUpHomebrew(confirm: () => Promise<boolean>): Promise<string> {
     this.requireOpen();
     const inventoryRequired = "Refresh installed packages before cleaning up Homebrew.";
+    if (this.regionWrite) return "Wait for the App Store region to finish saving.";
     if (this.homebrewCleanupRequiresInventory) return inventoryRequired;
     this.beginUserMutation();
     if (!this.state.isHomebrewInstalled) return "Homebrew is not available.";
@@ -1625,7 +1641,37 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
     );
   }
 
+  private async commitRegion(region: string, changes: PreferencePatch): Promise<void> {
+    // A failed save must not switch catalogues or discard the current results.
+    // Filter again after the write: a scan can publish while it is in flight.
+    const next = () => ({
+      ...changes,
+      updates: this.state.updates.filter((update) => update.source !== "appStore"),
+      // Preserve non-Apple provider evidence, but force bundle discovery even
+      // for apps with a previously confirmed no-match in the old catalogue.
+      appProviderChecks: Object.fromEntries(
+        Object.entries(this.state.appProviderChecks ?? {})
+          .filter(([, check]) => check.source === "sparkle" || check.source === "homebrew")
+          .map(([id, check]) => [
+            id,
+            {
+              ...check,
+              storefront: region,
+              appStoreIdentity: undefined,
+              discoveryCheckedAt: undefined
+            }
+          ])
+      )
+    });
+    await this.persistence.save(snapshotForPersistence({ ...this.state, ...next() }));
+    this.refreshComputation.setAppStoreClient(new AppStoreLookupClient(region));
+    this.patch(next());
+    this.runBackgroundRefresh(false, { forceMetadata: false });
+  }
+
   private async persist(): Promise<void> {
+    // Never enqueue a save of the old region behind its replacement.
+    while (this.regionWrite) await this.regionWrite.catch(() => undefined);
     await this.trackProducer(this.persistence.save(snapshotForPersistence(this.state)));
   }
 
@@ -1701,6 +1747,7 @@ function snapshotForPersistence(snapshot: BaselineSnapshot): PersistedSnapshot {
     autoRefreshEnabled: snapshot.autoRefreshEnabled,
     refreshIntervalMinutes: snapshot.refreshIntervalMinutes,
     appearancePreference: snapshot.appearancePreference,
+    appStoreRegion: snapshot.appStoreRegion,
     useMasForAppStoreUpdates: snapshot.useMasForAppStoreUpdates,
     showMenuBarIcon: snapshot.showMenuBarIcon,
     showDockIcon: snapshot.showDockIcon,
@@ -1760,7 +1807,11 @@ function sanitizePersistedSnapshotForRuntime(snapshot: PersistedSnapshot): Persi
       ),
     updates: snapshot.updates.filter(
       (update) =>
-        !managedIDs.has(update.appID) && persistedUpdateHasValidRuntimeRoute(update, migrated)
+        !managedIDs.has(update.appID) &&
+        (update.source !== "appStore" ||
+          (snapshot.appProviderChecks?.[update.appID]?.storefront ?? "us") ===
+            snapshot.appStoreRegion) &&
+        persistedUpdateHasValidRuntimeRoute(update, migrated)
     )
   };
 }
