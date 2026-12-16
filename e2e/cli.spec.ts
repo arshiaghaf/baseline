@@ -11,6 +11,7 @@ import { promisify } from "node:util";
 import { sendCLIRequest } from "../src/cli/client";
 import { cliEndpoint } from "../src/cli/endpoint";
 import { cleanupApplications } from "./applicationCleanup";
+import { requestElectronQuit } from "./electronLifecycleDiagnostics";
 
 async function stopOwnedCLIBackend(executable: string): Promise<void> {
   const expected = await realpath(executable);
@@ -143,13 +144,7 @@ test("packaged CLI works with no user Node, no windows, concurrent GUI-backend r
     expect(JSON.parse(bad.stdout)).toMatchObject({ ok: false, error: { code: "unknown-target" } });
     expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(0);
     expect(await app.evaluate(({ app }) => app.getPath("userData"))).toBe(profile);
-    await cleanupApplications([app], async (owned) => {
-      await owned
-        .evaluate(({ app }) => {
-          app.quit();
-        })
-        .catch(() => undefined);
-    });
+    await cleanupApplications([app], { requestQuit: requestElectronQuit });
     app = undefined;
     // Exercise cold start, including a leftover stale socket. The unique
     // relocated executable identifies every detached test process for cleanup.
@@ -164,14 +159,7 @@ test("packaged CLI works with no user Node, no windows, concurrent GUI-backend r
       data: { targets: [] }
     });
   } finally {
-    if (app)
-      await cleanupApplications([app], async (owned) => {
-        await owned
-          .evaluate(({ app }) => {
-            app.quit();
-          })
-          .catch(() => undefined);
-      });
+    if (app) await cleanupApplications([app], { requestQuit: requestElectronQuit });
     await stopOwnedCLIBackend(movedExe);
     await rm(cliEndpoint(profile).directory, { recursive: true, force: true });
     await rm(directory, { recursive: true, force: true });
