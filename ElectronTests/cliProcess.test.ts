@@ -296,3 +296,66 @@ it("keeps human coverage warnings on stderr and exact Unicode identities in JSON
     await rm(cliEndpoint(profile).directory, { recursive: true, force: true });
   }
 });
+
+it.each([
+  { mode: "restart", args: ["check"] },
+  { mode: "restart", args: ["update", "brew:formula:example", "--yes"] },
+  { mode: "unavailable", args: ["check"] }
+])("does not admit $args after probe $mode", async ({ mode, args }) => {
+  const profile = path.join(directory, mode);
+  let reads = 0;
+  const service = new CLIService(
+    {
+      getSnapshot: () => {
+        reads++;
+        return {
+          ...defaultPersistedSnapshot(),
+          isRefreshing: false,
+          defaultScanDirectories: []
+        } as unknown as BaselineSnapshot;
+      },
+      isWaitingForAdmin: () => false,
+      hasActiveUpdateOperation: () => false,
+      refreshToolStatus: async () => undefined,
+      refresh: async () => undefined,
+      performCLIAppHandoff: async () => undefined,
+      performHomebrewUpdate: async () => undefined
+    },
+    "1.0.0"
+  );
+  const handle = service.handle.bind(service);
+  let requests = 0;
+  service.handle = async (input) => {
+    if (++requests !== 1) return handle(input);
+    if (mode === "restart")
+      return { ...(await handle(input)), sessionID: "11111111-1111-1111-1111-111111111111" };
+    return {
+      schemaVersion: 1,
+      sessionID: service.sessionID,
+      ok: false,
+      exitCode: 5,
+      error: { code: "closing", message: "Baseline is quitting." }
+    };
+  };
+  const close = await startCLIServer(profile, service);
+  try {
+    const result = await promisify(execFile)(
+      process.execPath,
+      [cli, ...args, "--no-wait", "--json"],
+      {
+        env: { ...process.env, BASELINE_USER_DATA_DIR: profile }
+      }
+    ).catch((error: { code: number; stdout: string }) => error);
+    expect(reads).toBe(mode === "restart" ? 1 : 0);
+    expect(result).toMatchObject({ code: 5 });
+    expect(requests).toBe(mode === "restart" ? 2 : 1);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      ok: false,
+      exitCode: 5,
+      error: { code: mode === "restart" ? "session-changed" : "closing" }
+    });
+  } finally {
+    await close();
+    await rm(cliEndpoint(profile).directory, { recursive: true, force: true });
+  }
+});

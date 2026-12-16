@@ -25,6 +25,7 @@ export type CLIRequest = {
   yes?: boolean;
   interactive?: boolean;
   expectPlan?: string;
+  expectedSessionID?: string;
 };
 export type CLIResponse = {
   schemaVersion: 1;
@@ -116,7 +117,8 @@ export function validateCLIRequest(value: unknown): CLIRequest {
     "dryRun",
     "yes",
     "interactive",
-    "expectPlan"
+    "expectPlan",
+    "expectedSessionID"
   ];
   if (
     Object.keys(r).some((key) => !allowed.includes(key)) ||
@@ -151,6 +153,8 @@ export function validateCLIRequest(value: unknown): CLIRequest {
     (typeof r.expectPlan !== "string" || !/^[a-f0-9]{64}$/u.test(r.expectPlan))
   )
     throw new CLIError("invalid-plan", "Expected the plan ID from a dry run.", cliExit.usage);
+  if (r.expectedSessionID !== undefined && !validCLIIdentity(r.expectedSessionID))
+    throw new CLIError("invalid-session", "Expected a backend session ID.", cliExit.usage);
   const command = r.command;
   if (
     (command !== "update" && command !== "inspect" && r.ids !== undefined) ||

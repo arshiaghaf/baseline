@@ -146,11 +146,17 @@ async function main(): Promise<void> {
         "Baseline did not start its CLI backend. Quit any older running copy, then update or restart the app.",
         cliExit.unavailable
       );
+    if (!probe.ok) return output(probe);
     sessionID = probe.sessionID;
     checkInterrupt();
     if (operationID && request.command !== "operation")
       write(process.stderr, `Operation: ${operationID}\n`);
-    let response = await send(request);
+    // Each request opens a new socket. Reject a restart before dispatch, not
+    // just after a replacement backend has already accepted the operation.
+    const submitsWork =
+      request.command === "check" || (request.command === "update" && !request.dryRun);
+    let response = await send(submitsWork ? { ...request, expectedSessionID: sessionID } : request);
+    if (!response.ok && response.error?.code === "session-changed") return output(response);
     if (response.sessionID !== sessionID)
       throw new CLIError(
         "session-changed",
