@@ -544,9 +544,16 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
 
   async start(): Promise<void> {
     this.requireOpen();
-    await this.refreshToolStatus();
-    this.restartAutoRefreshLoop();
-    this.runBackgroundRefresh(false);
+    try {
+      await this.refreshToolStatus();
+    } finally {
+      // Tool probes provide Homebrew and mas status, not permission to scan apps.
+      // An inconclusive startup probe must not disable unrelated update checks.
+      if (!this.closing) {
+        this.restartAutoRefreshLoop();
+        this.runBackgroundRefresh(false);
+      }
+    }
   }
 
   private runBackgroundRefresh(lightweight: boolean, options: RefreshOptions = {}): void {

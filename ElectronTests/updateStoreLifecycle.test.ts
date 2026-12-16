@@ -107,6 +107,65 @@ async function makeStore(
 }
 
 describe("update store lifecycle boundaries", () => {
+  it.each(["Homebrew", "mas"] as const)(
+    "continues checking apps and schedules automatic refresh after a rejected %s startup probe",
+    async (tool) => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      const scanApplications = vi.fn(async () => [app("1")]);
+      const failure = new Error("Synthetic probe failure");
+      const fail = async () => {
+        throw failure;
+      };
+      const store = await makeStore(
+        { scanner: { scanApplications } },
+        tool === "Homebrew" ? { runBrewCommand: fail } : { runMasCommand: fail },
+        { persisted: { ...defaultPersistedSnapshot(), refreshIntervalMinutes: 5 } }
+      );
+      try {
+        await expect(store.start()).rejects.toBe(failure);
+        await vi.waitFor(() => {
+          expect(store.getSnapshot().apps).toEqual([app("1")]);
+          expect(store.getSnapshot().isRefreshing).toBe(false);
+        });
+        expect(scanApplications).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+        await vi.waitFor(() => {
+          expect(scanApplications).toHaveBeenCalledTimes(2);
+          expect(store.getSnapshot().isRefreshing).toBe(false);
+        });
+      } finally {
+        await store.prepareToQuit();
+      }
+    }
+  );
+
+  it("does not schedule startup scans when quitting during a pending mas probe", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const probe = deferred<{ success: boolean; status: number; output: string }>();
+    const scanApplications = vi.fn(async () => []);
+    const runMasCommand = vi.fn(() => probe.promise);
+    const store = await makeStore({ scanner: { scanApplications } }, { runMasCommand });
+    const starting = store.start();
+    let quitting: Promise<boolean> | undefined;
+    const result = { success: true, status: 0, output: "" };
+    try {
+      await vi.waitFor(() => {
+        expect(runMasCommand).toHaveBeenCalledOnce();
+        expect(store.getSnapshot().isHomebrewCommandLocked).toBe(false);
+      });
+      quitting = store.prepareToQuit();
+      probe.resolve(result);
+      await starting;
+      await expect(quitting).resolves.toBe(true);
+      await vi.advanceTimersByTimeAsync(2 * 60 * 60 * 1000);
+      expect(scanApplications).not.toHaveBeenCalled();
+    } finally {
+      probe.resolve(result);
+      await Promise.allSettled([starting, quitting]);
+      await store.prepareToQuit();
+    }
+  });
+
   it.each(["startup", "timer"])(
     "owns persistent %s refresh failures while preserving foreground and quit rejection, then recovers",
     async (entry) => {
