@@ -36,7 +36,9 @@ describe("macOS package signing policy", () => {
       preEmbedProvisioningProfile: false
     });
     expect(config.hooks?.postPackage).toBe(verifyPackagedMacSignatures);
-    const options = localAdHocSigningOptions().optionsForFile?.("Fixture Helper (Renderer).app");
+    const options = localAdHocSigningOptions().optionsForFile?.("Fixture Helper (Renderer).app", {
+      platform: "darwin"
+    });
     expect(options).toEqual({
       hardenedRuntime: false,
       timestamp: "none",
@@ -48,7 +50,7 @@ describe("macOS package signing policy", () => {
     const identity = "Developer ID Application: Fixture (ABCDEFGHIJ)";
     const options = macSigningOptions(identity);
     expect(options).toMatchObject({ identity, identityValidation: true, continueOnError: false });
-    expect(options.optionsForFile?.("Fixture.app")).toEqual({
+    expect(options.optionsForFile?.("Fixture.app", { platform: "darwin" })).toEqual({
       hardenedRuntime: true,
       entitlements: ["com.apple.security.cs.allow-jit"]
     });
