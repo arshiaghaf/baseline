@@ -202,7 +202,7 @@ if (hasSingleInstanceLock) {
       backgroundChecksStarted = true;
       selfUpdateScheduler.start();
       await store.start().catch((error: unknown) => {
-        console.error("Could not start update checks:", error);
+        console.error("Could not check update tools:", error);
       });
     }
   });
@@ -214,7 +214,7 @@ function startChecksAfterCLILaunch(): void {
   void verifyProfileStatsIntegrityAfterLaunch();
   selfUpdateScheduler?.start();
   void store.start().catch((error: unknown) => {
-    console.error("Could not start update checks:", error);
+    console.error("Could not check update tools:", error);
   });
 }
 
