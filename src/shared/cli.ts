@@ -174,5 +174,11 @@ export function validateCLIRequest(value: unknown): CLIRequest {
       "These options do not apply to this command.",
       cliExit.usage
     );
+  if (r.dryRun && (r.yes || r.operationID !== undefined || r.expectPlan !== undefined))
+    throw new CLIError(
+      "invalid-options",
+      "--dry-run cannot be combined with --yes, --operation-id or --expect-plan.",
+      cliExit.usage
+    );
   return r as CLIRequest;
 }

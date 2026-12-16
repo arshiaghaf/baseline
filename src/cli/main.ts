@@ -148,6 +148,9 @@ async function main(): Promise<void> {
       );
     sessionID = probe.sessionID;
     checkInterrupt();
+    // The probe already contains the requested snapshot. Its active operation
+    // belongs to another invocation, not work this command should wait for.
+    if (request.command === "status") return output(probe);
     if (operationID && request.command !== "operation")
       write(process.stderr, `Operation: ${operationID}\n`);
     let response = await send(request);
