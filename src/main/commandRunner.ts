@@ -233,6 +233,11 @@ async function executeCommand(
         output: invalidCapture ? "" : output.text()
       });
     };
+    // Exit does not imply close: another process can still hold a pipe open.
+    // Drain buffered output under the same cleanup budget as group teardown.
+    const streamsClosed = new Promise<void>((done) => {
+      child.once("close", () => done());
+    });
     const clean = () => {
       cleanup ??= (async () => {
         const budget = options.cleanupTimeoutMs ?? 3_000;
@@ -262,6 +267,7 @@ async function executeCommand(
             Math.max(1, deadline - performance.now())
           )
         );
+        await cleanupBudget.wait(streamsClosed);
         if (helperCleanupFailed)
           throw new Error("Administrator helper cleanup could not be confirmed.");
       })().catch((error: NodeJS.ErrnoException) => {
@@ -270,7 +276,7 @@ async function executeCommand(
           kind: "cleanup",
           code: error.code,
           message:
-            "Could not confirm command process-group cleanup. Check for and stop any remaining processes before retrying."
+            "Could not confirm command cleanup. Check for and stop any remaining processes before retrying."
         };
         // Cleanup uncertainty must settle even while an unkillable child owns
         // open pipes. Release only our handles, never claim the process exited.
