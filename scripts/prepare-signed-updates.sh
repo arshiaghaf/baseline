@@ -17,7 +17,7 @@ if [[ -n "${BASELINE_SELF_UPDATE_PUBLIC_KEY+x}" || -n "${BASELINE_BUILD_NUMBER+x
   exit 1
 fi
 destination="dist/signed-updates-${version}"
-if [[ -e "$destination" ]]; then
+if [[ -e "$destination" || -L "$destination" ]]; then
   echo "Refusing to overwrite existing signed update preparation: $destination" >&2
   exit 1
 fi
@@ -39,12 +39,15 @@ if [[ "$embedded_key" != "$expected_key" ]]; then
   echo "The packaged app does not embed the approved publisher key." >&2
   exit 1
 fi
-mkdir "$destination"
 /usr/bin/codesign --verify --deep --strict "$app"
-/usr/bin/ditto -c -k --sequesterRsrc --keepParent "$app" "$destination/Baseline-${version}-arm64.zip"
-cp "dist/Baseline-${version}-unsigned-release-notes.md" "$destination/Baseline-${version}-arm64.md"
+stage="$(mktemp -d "dist/.signed-updates-${version}.XXXXXX")"
+# Leave failed or interrupted artifacts for diagnosis, never under the completed name.
+trap 'if [[ -d "$stage" ]]; then printf "Incomplete signed update staging was retained at %s.\n" "$stage" >&2; fi' EXIT
+/usr/bin/ditto -c -k --sequesterRsrc --keepParent "$app" "$stage/Baseline-${version}-arm64.zip"
+cp "dist/Baseline-${version}-unsigned-release-notes.md" "$stage/Baseline-${version}-arm64.md"
 "$sparkle_bin/generate_appcast" \
   --account "$account" \
   --download-url-prefix "https://github.com/arshiaghaf/baseline/releases/download/v${version}/" \
-  "$destination"
+  "$stage"
+node scripts/finalize-signed-update.mjs "$version" "$stage" "$destination"
 echo "Signed update artifacts prepared for review at $destination. Nothing was published."
