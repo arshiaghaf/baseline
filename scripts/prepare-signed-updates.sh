@@ -22,9 +22,11 @@ if [[ -e "$destination" ]]; then
   exit 1
 fi
 npm run prepare:sparkle
+sparkle_version="$(node -p 'require("./native/self-updater/upstream.json").version')"
+sparkle_bin="node_modules/.cache/baseline-sparkle/${sparkle_version}/upstream/bin"
 account="$(node -p 'require("./native/self-updater/publisher.json").keychainAccount')"
 # Public-key-only lookup ensures this Mac's key matches the key embedded in builds.
-public_key="$(node_modules/.cache/baseline-sparkle/2.10.1/upstream/bin/generate_keys --account "$account" -p)"
+public_key="$("$sparkle_bin/generate_keys" --account "$account" -p)"
 expected_key="$(node -p 'require("./native/self-updater/publisher.json").publicKey')"
 if [[ "$public_key" != "$expected_key" ]]; then
   echo "This Mac's Keychain signing key does not match the approved publisher." >&2
@@ -41,7 +43,7 @@ mkdir "$destination"
 /usr/bin/codesign --verify --deep --strict "$app"
 /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$app" "$destination/Baseline-${version}-arm64.zip"
 cp "dist/Baseline-${version}-unsigned-release-notes.md" "$destination/Baseline-${version}-arm64.md"
-node_modules/.cache/baseline-sparkle/2.10.1/upstream/bin/generate_appcast \
+"$sparkle_bin/generate_appcast" \
   --account "$account" \
   --download-url-prefix "https://github.com/arshiaghaf/baseline/releases/download/v${version}/" \
   "$destination"
