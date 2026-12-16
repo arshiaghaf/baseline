@@ -62,6 +62,12 @@ export function human(response: CLIResponse): string {
   const data = response.data as HumanData | undefined;
   if (response.error)
     return `${clean(response.error.message)}\n${data?.operationID ? `Operation: ${clean(data.operationID)}\n` : ""}${data?.outcome ? `Outcome: ${clean(data.outcome)}\n` : ""}${data?.next ? `Next: ${clean(data.next)}\n` : ""}`;
+  if (data?.version) {
+    const active = data.operation
+      ? `Active ${clean(data.operation.kind)}: ${clean(data.operation.id)}  ${clean(data.operation.state)}\n`
+      : "";
+    return `Baseline ${clean(data.version)}\nLast explicit check: ${clean(data.lastExplicitCheckAt ?? "Never")}\n${health(data)}${active}`;
+  }
   if (data?.operation) {
     const op = data.operation;
     return `${clean(op.id)}  ${clean(op.state)}${op.message ? `\n${clean(op.message)}` : ""}\n${op.results.map((r) => `${clean(r.id)}  ${clean(r.status)}${r.message ? ` — ${clean(r.message)}` : ""}\n`).join("")}`;
@@ -93,7 +99,5 @@ export function human(response: CLIResponse): string {
       .join("");
     return `${data.diagnostics.split("\n").map(clean).join("\n")}\n${health(data)}Capabilities:\n${capabilities}Exit codes: ${exits}\n${failures ? `Recorded failures (may predate this request):\n${failures}` : ""}`;
   }
-  if (data?.version)
-    return `Baseline ${clean(data.version)}\nLast explicit check: ${clean(data.lastExplicitCheckAt ?? "Never")}\n${health(data)}`;
   return `${JSON.stringify(response.data, null, 2)}\n`;
 }
