@@ -258,6 +258,29 @@ export function SettingsPane({
   section: SettingsSectionID;
   snapshot: BaselineSnapshot;
 }) {
+  const folderActionRef = useRef(false);
+  const [folderPending, setFolderPending] = useState(false);
+  const [folderError, setFolderError] = useState("");
+  const changeFolder = async (directory?: string) => {
+    if (folderActionRef.current) return;
+    folderActionRef.current = true;
+    setFolderPending(true);
+    setFolderError("");
+    try {
+      if (directory === undefined) await baseline.chooseDirectory();
+      else await baseline.removeDirectory(directory);
+    } catch {
+      setFolderError(
+        directory === undefined
+          ? "Couldn’t add the scan folder. Try again."
+          : "Couldn’t remove the scan folder. Try again."
+      );
+    } finally {
+      folderActionRef.current = false;
+      setFolderPending(false);
+    }
+  };
+
   const [cleanupRequestPending, setCleaningUp] = useState(false);
   const [refreshRequestPending, setRefreshRequestPending] = useState(false);
   const cleaningUp = cleanupRequestPending || snapshot.isCleaningUpHomebrew;
@@ -427,7 +450,8 @@ export function SettingsPane({
               action={
                 <button
                   className="toolbar-button"
-                  onClick={() => void baseline.chooseDirectory()}
+                  aria-disabled={folderPending}
+                  onClick={() => void changeFolder()}
                   title="Add directory"
                 >
                   <FolderPlus size={15} />
@@ -436,6 +460,11 @@ export function SettingsPane({
             />
             <div className="settings-panel-box">
               <div className="settings-row-list">
+                {folderError && (
+                  <p className="notice danger" role="alert">
+                    {folderError}
+                  </p>
+                )}
                 {snapshot.additionalDirectories.length === 0 ? (
                   <div className="settings-row settings-empty-row">
                     <SettingsRowText
@@ -458,7 +487,9 @@ export function SettingsPane({
                     <SettingsRowText label="Custom folder" description={directory} />
                     <button
                       className="toolbar-button"
-                      onClick={() => void baseline.removeDirectory(directory)}
+                      aria-disabled={folderPending}
+                      aria-label={`Remove scan folder: ${directory}`}
+                      onClick={() => void changeFolder(directory)}
                       title="Remove"
                     >
                       <XCircle size={15} />
