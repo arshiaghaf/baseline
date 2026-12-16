@@ -22,13 +22,10 @@ command -v gh >/dev/null 2>&1 || {
 }
 
 VERSION="${TAG#v}"
-DMG_ASSET="Baseline-${VERSION}-unsigned.dmg"
-CHECKSUM_ASSET="${DMG_ASSET}.sha256"
 RELEASE_JSON="$(gh release view "$TAG" --repo "$REPOSITORY" --json assets,body,name,tagName)"
 
 release_tag="$(printf "%s" "$RELEASE_JSON" | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).tagName")"
 release_name="$(printf "%s" "$RELEASE_JSON" | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).name")"
-assets="$(printf "%s" "$RELEASE_JSON" | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).assets.map((asset) => asset.name).join('\n')")"
 body="$(printf "%s" "$RELEASE_JSON" | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).body")"
 
 if [[ "$release_tag" != "$TAG" ]]; then
@@ -41,15 +38,28 @@ if [[ "$release_name" != "Baseline ${VERSION}" ]]; then
   exit 1
 fi
 
+# Keep names as structured data: a partially uploaded asset is not a download.
+printf "%s" "$RELEASE_JSON" | node -e '
+const version = process.argv[1];
+const [major, minor] = version.split(".").map(Number);
+const { assets } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const dmg = `Baseline-${version}-unsigned.dmg`;
+const required = [dmg, `${dmg}.sha256`];
+// Native self-updates first shipped in 0.11.0.
+if (major > 0 || minor >= 11) {
+  required.push("appcast.xml", `Baseline-${version}-arm64.zip`, `Baseline-${version}-arm64.md`);
+}
+for (const name of required) {
+  const asset = assets.find((item) => item.name === name);
+  if (!asset || asset.state !== "uploaded" || !Number.isSafeInteger(asset.size) || asset.size <= 0) {
+    console.log(`Release v${version} has ${asset ? "incomplete" : "missing"} asset: ${name}`);
+    process.exitCode = 1;
+  }
+}
+' "$VERSION"
+
 # Avoid early-exit pipeline consumers under pipefail: SIGPIPE from printf can
 # turn a found match into a failure, including a forbidden-section false negative.
-for asset in "$DMG_ASSET" "$CHECKSUM_ASSET"; do
-  if ! grep -Fx -- "$asset" <<< "$assets" >/dev/null; then
-    echo "Release $TAG is missing asset: $asset"
-    exit 1
-  fi
-done
-
 if ! grep -E '^### (Highlights|Added|Fixed)$' <<< "$body" >/dev/null; then
   echo "Release notes must contain a Highlights, Added, or Fixed section."
   exit 1
