@@ -601,6 +601,66 @@ describe("renderer button parity", () => {
     }
   );
 
+  it.each(["main", "settings", "menubar"])(
+    "never exposes default controls before %s has loaded",
+    async (route) => {
+      window.location.hash = "/" + route;
+      vi.mocked(window.baseline.getSnapshot)
+        .mockRejectedValueOnce(new Error("read failed"))
+        .mockResolvedValueOnce(snapshot());
+      render(<App />);
+      expect(screen.getByRole("status")).toHaveTextContent("Loading Baseline");
+      expect(screen.queryByRole("button")).toBeNull();
+      expect(screen.queryByRole("switch")).toBeNull();
+      expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t load Baseline.");
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await screen.findByRole("button", { name: "Refresh" });
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(window.baseline.refresh).not.toHaveBeenCalled();
+    }
+  );
+
+  it("keeps the live snapshot if bootstrap fails after a push", async () => {
+    let reject!: (error: Error) => void;
+    vi.mocked(window.baseline.getSnapshot).mockImplementationOnce(
+      () =>
+        new Promise((_, fail) => {
+          reject = fail;
+        })
+    );
+    render(<App />);
+    await act(async () => {
+      vi.mocked(window.baseline.onSnapshotChanged).mock.calls[0]![0](snapshot());
+      reject(new Error("read failed"));
+    });
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("recovers a failed progress gap read even if no later event arrives", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(window.baseline.getSnapshot)
+        .mockResolvedValueOnce(snapshot({ snapshotRevision: 1 }))
+        .mockRejectedValueOnce(new Error("read failed"))
+        .mockResolvedValueOnce(
+          snapshot({ snapshotRevision: 3, refreshErrorMessage: "Current message" })
+        );
+      const view = render(<App />);
+      await act(async () => {});
+      const progress = vi.mocked(window.baseline.onSnapshotProgress).mock.calls[0]![0];
+      await act(async () => progress({ fromRevision: 2, revision: 3, patch: {} }));
+      expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      expect(screen.getByText("Current message")).toBeInTheDocument();
+      view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("resynchronizes progress missed during bootstrap and ignores an older full snapshot", async () => {
     let respond!: (value: BaselineSnapshot) => void;
     let progress!: Parameters<typeof window.baseline.onSnapshotProgress>[0];
@@ -2443,7 +2503,7 @@ describe("renderer button parity", () => {
       };
       window.location.hash = `/${route}`;
       render(<App />);
-      if (route === "main") await click(screen.getByRole("button", { name: "Search" }));
+      if (route === "main") await click(await screen.findByRole("button", { name: "Search" }));
       await waitFor(() =>
         expect(screen.getByPlaceholderText("Search")).toHaveValue("example-tool")
       );
