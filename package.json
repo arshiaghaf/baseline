@@ -37,14 +37,7 @@
   },
   "overrides": {
     "@tootallnate/once": "^3.0.1",
-    "extract-zip": "npm:@electron-internal/extract-zip@1.0.5",
     "tmp": "^0.2.6",
-    "global-agent": {
-      "roarr": {
-        ".": "6.0.0",
-        "fast-json-stringify": "5.16.1"
-      }
-    },
     "appdmg": {
       "image-size": "$image-size"
     },
@@ -80,6 +73,7 @@
     "tsrs": "7.1.0-beta.tsrs9",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.75.0",
+    "undici": "^7.30.5",
     "vite": "^8.4.2",
     "vitest": "^5.0.0"
   }
