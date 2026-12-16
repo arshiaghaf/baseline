@@ -351,30 +351,38 @@ describe("shared backend operations", () => {
     });
     expect(f.store.performCLIAppHandoff).toHaveBeenCalledOnce();
   });
-  it("rejects a target that changes while an earlier update is in flight", async () => {
-    const f = fixture();
-    await check(f);
-    f.snapshot.homebrewItems.push({
-      ...f.snapshot.homebrewItems[0]!,
-      id: "formula:second",
-      token: "second",
-      formulaIdentity: { name: "second", fullName: "second", tap: "homebrew/core", oldNames: [] }
-    });
-    f.store.performHomebrewUpdate.mockImplementation(async () => {
-      f.snapshot.homebrewItems[0]!.installedVersion = version("2");
-      f.snapshot.homebrewItems[0]!.isOutdated = false;
-      f.snapshot.homebrewItems[1]!.pinned = true;
-    });
-    expect(
-      await finished(
-        f.service,
-        await f.service.handle(
-          req("update", { ids: ["brew:formula:example-tool", "brew:formula:second"], yes: true })
+  it.each(["pinned", "removed"])(
+    "blocks a target %s while an earlier update is in flight",
+    async (change) => {
+      const f = fixture();
+      await check(f);
+      f.snapshot.homebrewItems.push({
+        ...f.snapshot.homebrewItems[0]!,
+        id: "formula:second",
+        token: "second",
+        formulaIdentity: { name: "second", fullName: "second", tap: "homebrew/core", oldNames: [] }
+      });
+      f.store.performHomebrewUpdate.mockImplementation(async () => {
+        f.snapshot.homebrewItems[0]!.installedVersion = version("2");
+        f.snapshot.homebrewItems[0]!.isOutdated = false;
+        if (change === "pinned") f.snapshot.homebrewItems[1]!.pinned = true;
+        else f.snapshot.homebrewItems.pop();
+      });
+      expect(
+        await finished(
+          f.service,
+          await f.service.handle(
+            req("update", { ids: ["brew:formula:example-tool", "brew:formula:second"], yes: true })
+          )
         )
-      )
-    ).toMatchObject({ state: "partial", results: [{ status: "updated" }, { status: "blocked" }] });
-    expect(f.store.performHomebrewUpdate).toHaveBeenCalledOnce();
-  });
+      ).toMatchObject({
+        state: "partial",
+        exitCode: 1,
+        results: [{ status: "updated" }, { id: "brew:formula:second", status: "blocked" }]
+      });
+      expect(f.store.performHomebrewUpdate).toHaveBeenCalledOnce();
+    }
+  );
   it("checks with forced metadata, reports partial sources, and preserves actual provider timestamps", async () => {
     const f = fixture();
     f.snapshot.appProviderChecks = {
