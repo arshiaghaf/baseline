@@ -75,7 +75,9 @@ test("reports a hung shutdown after draining its tree and other owned apps witho
   });
   try {
     await expect(
-      cleanupApplications([stalledApplication, gracefulApplication(healthy)], undefined, 100)
+      cleanupApplications([stalledApplication, gracefulApplication(healthy)], {
+        timeoutMilliseconds: 100
+      })
     ).rejects.toMatchObject({ message: expect.stringContaining("graceful close exceeded") });
     expect(phases).toEqual(
       expect.arrayContaining([
@@ -192,7 +194,10 @@ test.each([
         throw quitError;
       }
     };
-    const cleanup = cleanupApplications([application], requestElectronQuit, 100);
+    const cleanup = cleanupApplications([application], {
+      requestQuit: requestElectronQuit,
+      timeoutMilliseconds: 100
+    });
     if (expectedDisconnect) {
       // A disconnection alone must not turn a still-running child into success.
       await expect(cleanup).rejects.toMatchObject({
@@ -204,3 +209,18 @@ test.each([
     expect(child.signalCode).toBe("SIGKILL");
   }
 );
+
+test("waits for explicit graceful quit without issuing a second Playwright close", async () => {
+  const { child } = await startChild();
+  const close = vi.fn(async () => {
+    throw new Error("Playwright tried to quit an already-quitting app.");
+  });
+  await cleanupApplications([{ process: () => child, close }], {
+    requestQuit: async () => {
+      child.send("quit");
+    }
+  });
+  expect(close).not.toHaveBeenCalled();
+  expect(child.exitCode).toBe(0);
+  expect(child.signalCode).toBeNull();
+});

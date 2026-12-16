@@ -77,8 +77,15 @@ async function settledWithin(promise: Promise<unknown>, milliseconds: number) {
 // Always attempt every application, even when one close rejects or stalls.
 export async function cleanupApplications<Application extends OwnedApplication>(
   applications: Iterable<Application>,
-  release?: (application: Application) => Promise<void>,
-  timeoutMilliseconds = 5000
+  {
+    prepare,
+    requestQuit,
+    timeoutMilliseconds = 5000
+  }: {
+    prepare?: (application: Application) => Promise<void>;
+    requestQuit?: (application: Application) => Promise<void>;
+    timeoutMilliseconds?: number;
+  } = {}
 ): Promise<void> {
   const results = await Promise.allSettled(
     [...applications].map(async (application) => {
@@ -111,11 +118,19 @@ export async function cleanupApplications<Application extends OwnedApplication>(
         observe("cleanup-start");
         const closing = (async () => {
           observe("release-start");
-          await release?.(application);
+          await prepare?.(application);
           observe("release-complete");
-          observe("playwright-close-start");
-          await application.close();
-          observe("playwright-close-complete");
+          if (requestQuit) {
+            // Playwright close itself invokes app.quit through CDP. Do not
+            // submit a second quit during explicit shutdown; instead observe
+            // the actual owned child's close under the existing deadline.
+            await requestQuit(application);
+            await exited;
+          } else {
+            observe("playwright-close-start");
+            await application.close();
+            observe("playwright-close-complete");
+          }
         })();
         const result = await settledWithin(closing, timeoutMilliseconds);
         observe(`close-${result.status}`);

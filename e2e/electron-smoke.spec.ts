@@ -39,20 +39,25 @@ test.afterEach(async () => {
   // Finish the foreign full-screen Space before quitting Baseline. Still drain
   // both groups and retain each error if either graceful close fails.
   const failures: unknown[] = [];
-  for (const applications of [[...nativeFixtures], [...launchedApps]]) {
+  const cleanupGroups = [
+    () => cleanupApplications(nativeFixtures),
+    () =>
+      cleanupApplications(launchedApps, {
+        prepare: async (app) => {
+          await app
+            .evaluate(() =>
+              (
+                globalThis as typeof globalThis & { nativeTrayProbe?: NativeTrayProbe }
+              ).nativeTrayProbe?.command.finish?.()
+            )
+            .catch(() => undefined);
+        },
+        requestQuit: requestElectronQuit
+      })
+  ];
+  for (const cleanup of cleanupGroups) {
     try {
-      await cleanupApplications(applications, async (app) => {
-        const electronApp = [...launchedApps].find((candidate) => candidate === app);
-        if (!electronApp) return;
-        await electronApp
-          .evaluate(() =>
-            (
-              globalThis as typeof globalThis & { nativeTrayProbe?: NativeTrayProbe }
-            ).nativeTrayProbe?.command.finish?.()
-          )
-          .catch(() => undefined);
-        await requestElectronQuit(electronApp);
-      });
+      await cleanup();
     } catch (error) {
       failures.push(error);
     }

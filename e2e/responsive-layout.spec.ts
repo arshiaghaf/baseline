@@ -535,7 +535,7 @@ async function checkResponsiveLayout(scrollbarMode: "WhenScrolling" | "Always") 
     );
   };
   await runWithCleanup(body, async () => {
-    if (application) await cleanupApplications([application], requestElectronQuit);
+    if (application) await cleanupApplications([application], { requestQuit: requestElectronQuit });
     await rm(userData, { recursive: true, force: true });
   });
 }
@@ -670,7 +670,7 @@ test("narrow operation notice wraps and compact confirmation keeps keyboard focu
     await expect(search).toBeFocused();
   };
   await runWithCleanup(body, async () => {
-    if (application) await cleanupApplications([application], requestElectronQuit);
+    if (application) await cleanupApplications([application], { requestQuit: requestElectronQuit });
     await rm(userData, { recursive: true, force: true });
   });
 });
