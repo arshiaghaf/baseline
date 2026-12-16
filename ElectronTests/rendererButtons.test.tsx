@@ -3898,6 +3898,40 @@ describe("renderer button parity", () => {
     expect(window.baseline.refresh).not.toHaveBeenCalled();
   });
 
+  it("announces scan folder add errors but not picker cancellation", async () => {
+    vi.mocked(window.baseline.chooseDirectory)
+      .mockRejectedValueOnce(new Error("could not save"))
+      .mockResolvedValueOnce(undefined);
+    render(<SettingsView snapshot={snapshot()} />);
+    const add = screen.getByRole("button", { name: "Add directory" });
+    fireEvent.click(add);
+    fireEvent.click(add);
+    expect(window.baseline.chooseDirectory).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t add the scan folder.");
+    fireEvent.click(add);
+    await waitFor(() => expect(add).toHaveAttribute("aria-disabled", "false"));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("identifies the scan folder being removed and reports and retries a failed write", async () => {
+    const folder = "/synthetic/Applications";
+    vi.mocked(window.baseline.removeDirectory)
+      .mockRejectedValueOnce(new Error("could not save"))
+      .mockResolvedValueOnce(undefined);
+    const view = render(<SettingsView snapshot={snapshot({ additionalDirectories: [folder] })} />);
+    const remove = screen.getByRole("button", { name: `Remove scan folder: ${folder}` });
+    fireEvent.click(remove);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t remove the scan folder.");
+    expect(remove).toBeInTheDocument();
+    fireEvent.click(remove);
+    await waitFor(() => expect(remove).toHaveAttribute("aria-disabled", "false"));
+    view.rerender(<SettingsView snapshot={snapshot()} />);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(remove).not.toBeInTheDocument();
+    expect(window.baseline.removeDirectory).toHaveBeenCalledTimes(2);
+    expect(window.baseline.removeDirectory).toHaveBeenLastCalledWith(folder);
+  });
+
   it("keeps the mas preference checked but disabled until mas is detected", () => {
     const { rerender } = render(
       <SettingsView
