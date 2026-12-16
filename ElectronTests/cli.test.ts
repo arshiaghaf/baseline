@@ -736,6 +736,30 @@ describe("private local IPC", () => {
     cleanups.push(close);
     return { ...f, profile, endpoint, close };
   }
+  it("admits a 64 KiB frame but rejects one extra byte before dispatch", async () => {
+    const f = await setup();
+    const ids = Array.from({ length: 42 }, (_, i) => "app:/" + i + "/é".repeat(510));
+    const request = req("update", { ids, yes: true, operationID: randomUUID() });
+    const bytes = () => Buffer.byteLength(JSON.stringify(request) + "\n");
+    ids.push("app:/");
+    ids[42] += "x".repeat(65536 - bytes());
+    expect(bytes()).toBe(65536);
+    validateCLIRequest(request);
+    const handle = vi.spyOn(f.service, "handle");
+    await expect(sendCLIRequest(f.profile, request)).resolves.toMatchObject({
+      error: { code: "unknown-target" }
+    });
+    ids[42] += "x";
+    expect(bytes()).toBe(65537);
+    validateCLIRequest(request);
+    await expect(sendCLIRequest(f.profile, request)).rejects.toMatchObject({
+      code: "request-too-large",
+      exitCode: cliExit.usage
+    });
+    expect(handle).toHaveBeenCalledOnce();
+    expect(f.store.performHomebrewUpdate).not.toHaveBeenCalled();
+    expect(f.store.performCLIAppHandoff).not.toHaveBeenCalled();
+  });
   it("uses private sockets and survives repeated clients, fragmented JSON and invalid frames", async () => {
     const f = await setup();
     expect((await lstat(f.endpoint.directory)).mode & 0o777).toBe(0o700);

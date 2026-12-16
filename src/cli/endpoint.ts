@@ -6,6 +6,8 @@ import { lstat, mkdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
+export const cliRequestByteLimit = 64 * 1024;
+
 export function cliUserData(): string {
   return (
     process.env.BASELINE_USER_DATA_DIR ??

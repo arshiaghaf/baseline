@@ -219,7 +219,7 @@ async function main(): Promise<void> {
       ok: false,
       exitCode: e.exitCode,
       error: { code: e.code, message: e.message },
-      ...(operationID
+      ...(operationID && e.exitCode !== cliExit.usage
         ? {
             data: {
               operationID,

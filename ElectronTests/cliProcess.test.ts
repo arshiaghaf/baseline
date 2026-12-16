@@ -298,6 +298,47 @@ it.each([
   }
 );
 
+it("reports oversized applied batches as usage errors, not uncertain operations", async () => {
+  const profile = path.join(directory, "batch-limit");
+  const snapshot = {
+    ...defaultPersistedSnapshot(),
+    isRefreshing: false,
+    defaultScanDirectories: []
+  } as unknown as BaselineSnapshot;
+  const service = new CLIService(
+    {
+      getSnapshot: () => structuredClone(snapshot),
+      isWaitingForAdmin: () => false,
+      hasActiveUpdateOperation: () => false,
+      refreshToolStatus: async () => undefined,
+      refresh: async () => undefined,
+      performHomebrewUpdate: async () => undefined,
+      performCLIAppHandoff: async () => undefined
+    },
+    "1.0.0"
+  );
+  const close = await startCLIServer(profile, service);
+  try {
+    const ids = Array.from({ length: 50 }, (_, i) => "app:/" + i + "/é".repeat(500));
+    const result = await promisify(execFile)(
+      process.execPath,
+      [cli, "update", ...ids, "--yes", "--json"],
+      { env: { ...process.env, BASELINE_USER_DATA_DIR: profile } }
+    ).catch((error: { code: number; stdout: string }) => error);
+    expect(result).toMatchObject({ code: 2 });
+    const response = JSON.parse(result.stdout);
+    expect(response).toMatchObject({
+      ok: false,
+      exitCode: 2,
+      error: { code: "request-too-large" }
+    });
+    expect(response.data).toBeUndefined();
+  } finally {
+    await close();
+    await rm(cliEndpoint(profile).directory, { recursive: true, force: true });
+  }
+});
+
 it("keeps human coverage warnings on stderr and exact Unicode identities in JSON", async () => {
   const profile = path.join(directory, "presentation");
   const id = "/Applications/Example\u202e\u200b.app";
