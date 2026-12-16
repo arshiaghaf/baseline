@@ -3878,6 +3878,52 @@ describe("renderer button parity", () => {
     });
   });
 
+  it("reports a failed switch save across sections and retries the current state, not the old switch", async () => {
+    const save = vi.mocked(window.baseline.updatePreferences);
+    save
+      .mockRejectedValueOnce(new Error("write failed"))
+      .mockRejectedValueOnce(new Error("still failing"))
+      .mockResolvedValueOnce(undefined);
+    const { rerender } = render(<SettingsView snapshot={snapshot({ autoRefreshEnabled: true })} />);
+    fireEvent.click(screen.getByRole("switch", { name: "Auto refresh" }));
+    expect(save).toHaveBeenCalledWith({ autoRefreshEnabled: false });
+    rerender(<SettingsView snapshot={snapshot({ autoRefreshEnabled: false })} />);
+    await screen.findByRole("alert");
+    rerender(<SettingsView snapshot={snapshot({ autoRefreshEnabled: true })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+    const retry = screen.getByRole("button", { name: "Save current settings" });
+    fireEvent.click(retry);
+    await waitFor(() => expect(retry).toBeEnabled());
+    expect(save).toHaveBeenLastCalledWith({});
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(save).toHaveBeenCalledTimes(3);
+  });
+
+  it("reports theme failures and ignores a late failed save after a newer success", async () => {
+    let reject!: (error: Error) => void;
+    const save = vi.mocked(window.baseline.updatePreferences);
+    save
+      .mockRejectedValueOnce(new Error("not saved"))
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, fail) => {
+            reject = fail;
+          })
+      )
+      .mockResolvedValueOnce(undefined);
+    render(<SettingsView snapshot={snapshot()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+    fireEvent.click(screen.getByRole("button", { name: "Dark" }));
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name: "Save current settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Light" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    await act(async () => reject(new Error("stale")));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(save).toHaveBeenLastCalledWith({ appearancePreference: "light" });
+  });
+
   it("edits refresh interval only when auto refresh is enabled", () => {
     const { rerender } = render(
       <SettingsView snapshot={snapshot({ autoRefreshEnabled: false })} />
