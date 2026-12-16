@@ -113,6 +113,30 @@ describe("bounded catalogue decoding diagnostics", () => {
 });
 
 describe("catalogue relevance across kinds", () => {
+  it("keeps localized names and descriptions searchable without broadening mixed queries", () => {
+    const casks = new HomebrewCaskClient();
+    const formulae = new HomebrewFormulaClient();
+    const caskIndex = casks.parseIndex(
+      data([
+        { token: "camera", artifacts: [{ app: ["写真 Pro.app"] }] },
+        { token: "editor", artifacts: [{ app: ["Editor Pro.app"] }] },
+        { token: "reader", artifacts: [{ app: ["Cafe\u0301.app"] }] }
+      ])
+    );
+    const formulaIndex = formulae.parseIndex(data([{ name: "tools", desc: "写真" }]));
+    const search = (term: string) =>
+      mergeCatalogueSearchResults(
+        term,
+        casks.searchCasks(term, caskIndex, new Set()),
+        formulae.searchFormulae(term, formulaIndex, new Set())
+      ).map(({ token }) => token);
+
+    expect(search("写真")).toEqual(["camera", "tools"]);
+    expect(search("写真 pro")).toEqual(["camera"]);
+    expect(search("Café")).toEqual(["reader"]);
+    expect(search("!!!")).toEqual([]);
+  });
+
   it("places exact formulae ahead of twelve cask prefix matches", () => {
     const casks = new HomebrewCaskClient();
     const formulae = new HomebrewFormulaClient();
