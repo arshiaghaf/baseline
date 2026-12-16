@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SnapshotPersistence } from "../src/main/persistence";
 import { defaultPersistedSnapshot } from "../src/shared/domain";
 
-const faults = vi.hoisted(() => ({ failPrimaryRename: false }));
+const faults = vi.hoisted(() => ({ failPrimaryRename: false, readPath: "", failures: 0 }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const original = await importOriginal<typeof import("node:fs/promises")>();
   const rename = async (...args: Parameters<typeof original.rename>) => {
@@ -17,12 +17,21 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     }
     return original.rename(...args);
   };
-  return { ...original, default: { ...original, rename }, rename };
+  const readFile = async (...args: Parameters<typeof original.readFile>) => {
+    if (args[0] === faults.readPath && faults.failures > 0) {
+      faults.failures--;
+      throw Object.assign(new Error("Synthetic read failure"), { code: "EIO" });
+    }
+    return original.readFile(...args);
+  };
+  return { ...original, default: { ...original, rename, readFile }, rename, readFile };
 });
 
 const directories: string[] = [];
 afterEach(async () => {
   faults.failPrimaryRename = false;
+  faults.readPath = "";
+  faults.failures = 0;
   await Promise.all(directories.splice(0).map((p) => rm(p, { force: true, recursive: true })));
 });
 async function fixture() {
@@ -54,6 +63,33 @@ describe("snapshot write safety", () => {
     await save;
     expect((await persistence.load()).ignoredIDs).toEqual(["original"]);
   });
+
+  it("retries a transient read before rolling back to an older backup", async () => {
+    const { persistence, primary } = await fixture();
+    await persistence.save({ ...defaultPersistedSnapshot(), ignoredIDs: ["older"] });
+    await persistence.save({ ...defaultPersistedSnapshot(), ignoredIDs: ["latest"] });
+    faults.readPath = primary;
+    faults.failures = 1;
+    expect((await persistence.load()).ignoredIDs).toEqual(["latest"]);
+  });
+
+  it.each(["primary", "backup"] as const)(
+    "rejects startup rather than replacing an unreadable %s",
+    async (target) => {
+      const files = await fixture();
+      const { persistence, primary, backup } = files;
+      await persistence.save({ ...defaultPersistedSnapshot(), ignoredIDs: ["older"] });
+      await persistence.save({ ...defaultPersistedSnapshot(), ignoredIDs: ["latest"] });
+      if (target === "backup") await writeFile(primary, "{incomplete");
+      const before = await Promise.all([readFile(primary), readFile(backup)]);
+      faults.readPath = files[target];
+      faults.failures = 3;
+      await expect(persistence.load()).rejects.toMatchObject({ code: "EIO" });
+      expect(faults.failures).toBe(1);
+      faults.readPath = "";
+      expect(await Promise.all([readFile(primary), readFile(backup)])).toEqual(before);
+    }
+  );
 
   it("recovers a corrupt primary from its valid previous snapshot", async () => {
     const { persistence, primary } = await fixture();

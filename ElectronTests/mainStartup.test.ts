@@ -17,9 +17,11 @@ describe("main startup activation", () => {
   it.each([
     { outcome: "resolve", cli: false },
     { outcome: "reject", cli: false },
-    { outcome: "resolve", cli: true }
+    { outcome: "resolve", cli: true },
+    { outcome: "unreadable", cli: false },
+    { outcome: "unreadable", cli: true }
   ])(
-    "reopens while startup probes $outcome, with CLI background $cli",
+    "handles $outcome during startup with CLI background mode set to $cli",
     async ({ outcome, cli }) => {
       let release!: () => void;
       let reject!: (error: Error) => void;
@@ -34,6 +36,7 @@ describe("main startup activation", () => {
       let startup: Promise<void> | undefined;
       const electronApp = Object.assign(new EventEmitter(), {
         isPackaged: false,
+        quit: vi.fn(),
         requestSingleInstanceLock: () => true,
         getPath: () => "/fixture/profile",
         setAboutPanelOptions: () => undefined,
@@ -90,9 +93,11 @@ describe("main startup activation", () => {
           return probe;
         }
       }
+      const showErrorBox = vi.fn();
       const modules: Record<string, unknown> = {
         electron: {
           app: electronApp,
+          dialog: { showErrorBox },
           BrowserWindow: FakeWindow,
           nativeTheme: {},
           powerMonitor
@@ -123,6 +128,7 @@ describe("main startup activation", () => {
         "./persistence": {
           SnapshotPersistence: class {
             async load() {
+              if (outcome === "unreadable") throw new Error("EIO /fixture/profile");
               return snapshot;
             }
           }
@@ -153,6 +159,18 @@ describe("main startup activation", () => {
           transpileModule(source, { compilerOptions: { module: ModuleKind.CommonJS } }).outputText,
           context
         );
+        if (outcome === "unreadable") {
+          await startup;
+          expect(electronApp.quit).toHaveBeenCalledOnce();
+          expect(windows).toHaveLength(0);
+          expect(schedulerStart).not.toHaveBeenCalled();
+          expect(showErrorBox).toHaveBeenCalledTimes(cli ? 0 : 1);
+          expect(errors).toHaveBeenCalledTimes(cli ? 1 : 0);
+          expect((cli ? errors : showErrorBox).mock.calls.flat().join(" ")).not.toContain(
+            "/fixture/profile"
+          );
+          return;
+        }
         if (cli) {
           await startup;
           expect(windows).toHaveLength(0);

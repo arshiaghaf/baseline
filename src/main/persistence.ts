@@ -45,7 +45,13 @@ export class SnapshotPersistence {
   async load(): Promise<PersistedSnapshot> {
     await this.saveQueue;
     for (const candidate of [this.snapshotPath, this.backupPath]) {
-      const saved = await readSnapshot(candidate);
+      // A read failure is not evidence of a missing profile. Starting with an
+      // older backup or defaults would overwrite the latest data on the next save.
+      const saved = await readSnapshot(candidate).catch((error: NodeJS.ErrnoException) => {
+        if (error.code && ["EIO", "EAGAIN", "EINTR", "EMFILE", "ENFILE"].includes(error.code))
+          return readSnapshot(candidate);
+        throw error;
+      });
       if (saved) {
         return saved.snapshot;
       }
@@ -58,8 +64,8 @@ export class SnapshotPersistence {
     const contents = `${JSON.stringify(snapshot, null, 2)}\n`;
     const save = this.saveQueue.then(async () => {
       await mkdir(path.dirname(this.snapshotPath), { recursive: true });
-      const previous = await readSnapshot(this.snapshotPath, true);
-      const backup = previous ?? (await readSnapshot(this.backupPath, true));
+      const previous = await readSnapshot(this.snapshotPath);
+      const backup = previous ?? (await readSnapshot(this.backupPath));
       // Never replace a valid backup with a corrupt primary during recovery.
       await replaceSnapshot(this.backupPath, backup?.contents ?? contents);
       await replaceSnapshot(this.snapshotPath, contents);
@@ -70,14 +76,13 @@ export class SnapshotPersistence {
 }
 
 async function readSnapshot(
-  snapshotPath: string,
-  rejectReadErrors = false
+  snapshotPath: string
 ): Promise<{ contents: string; snapshot: PersistedSnapshot } | undefined> {
   let contents: string;
   try {
     contents = await readFile(snapshotPath, "utf8");
   } catch (error) {
-    if (rejectReadErrors && (error as NodeJS.ErrnoException).code !== "ENOENT") {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
       throw error;
     }
     return undefined;
