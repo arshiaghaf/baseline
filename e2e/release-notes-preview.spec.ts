@@ -238,9 +238,17 @@ test("verifies release-note hovering, cancellation, keyboard, navigation and lon
     const launchEnv = Object.fromEntries(
       Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === "string")
     );
-    application = await electron.launch({ args: [entry], env: launchEnv });
+    // Keep native keyboard scrolling in a hidden window, without requiring
+    // Chromium's smooth-scroll animation to advance on its compositor.
+    application = await electron.launch({
+      args: ["--disable-smooth-scrolling", entry],
+      env: launchEnv
+    });
     ownedProcess = application.process();
     console.log(`Owned hidden preview PID ${ownedProcess.pid}: ${entry}`);
+    expect(
+      await application.evaluate(({ app }) => app.commandLine.hasSwitch("disable-smooth-scrolling"))
+    ).toBe(true);
     const page = await application.firstWindow();
     // A hidden native window has no OS focus. Emulate Chromium page focus so
     // keyboard default actions run without showing or activating the fixture.
