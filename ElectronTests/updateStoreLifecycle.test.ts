@@ -470,6 +470,32 @@ describe("update store lifecycle boundaries", () => {
     }
   });
 
+  it("reports a winning save failure even when an obsolete scan drains later", async () => {
+    const oldScan = deferred<AppRecord[]>();
+    const failure = new Error("Synthetic save failure");
+    const directory = await mkdtemp(path.join(os.tmpdir(), "baseline-winning-save-"));
+    directories.push(directory);
+    const persistence = new SnapshotPersistence(directory);
+    const save = vi.spyOn(persistence, "save").mockRejectedValue(failure);
+    const scanApplications = vi.fn(async () => [app("2")]).mockReturnValueOnce(oldScan.promise);
+    const store = await makeStore({ scanner: { scanApplications } }, {}, { persistence });
+    const older = store.refresh(false);
+    const olderResult = Promise.allSettled([older]);
+    const newer = store.refresh(false);
+    try {
+      await expect(newer).rejects.toBe(failure);
+      oldScan.resolve([app("1")]);
+      expect(await olderResult).toEqual([{ status: "rejected", reason: failure }]);
+      save.mockRestore();
+      await expect(store.refresh(false)).resolves.toBeUndefined();
+    } finally {
+      oldScan.resolve([]);
+      await Promise.allSettled([older, newer]);
+      save.mockRestore();
+      await store.prepareToQuit();
+    }
+  });
+
   it("keeps the superseded caller pending until the winning refresh commits", async () => {
     const scans = [deferred<AppRecord[]>(), deferred<AppRecord[]>()];
     const scanApplications = vi.fn(() => scans[scanApplications.mock.calls.length - 1]!.promise);

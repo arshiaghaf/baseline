@@ -6,6 +6,7 @@ const wakeGraceMS = 5000;
 /** Owns refresh generations, cleanup replay and the lightweight refresh timer. */
 export class RefreshLifecycle<Options> {
   private refreshTask?: Promise<void>;
+  private latestRefreshTask?: Promise<void>;
   private cleanupRefreshTask?: Promise<void>;
   private cleanupRefreshRequested = false;
   private sequence = 0;
@@ -66,6 +67,7 @@ export class RefreshLifecycle<Options> {
       }
     });
     this.refreshTask = task;
+    this.latestRefreshTask = task;
     return this.waitForRefreshCompletion(task);
   }
 
@@ -168,10 +170,11 @@ export class RefreshLifecycle<Options> {
       try {
         await task;
       } catch (error) {
-        if (!this.refreshTask || this.refreshTask === task) throw error;
+        if (this.latestRefreshTask === task) throw error;
       }
       if (this.cleanupRefreshTask) await this.cleanupRefreshTask;
-      const next = this.refreshTask;
+      // The winning task may already have settled while an older scan drained.
+      const next = this.latestRefreshTask;
       if (!next || next === task) return;
       task = next;
     }
