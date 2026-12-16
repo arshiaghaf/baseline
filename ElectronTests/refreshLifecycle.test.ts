@@ -108,6 +108,42 @@ describe("RefreshLifecycle", () => {
     }
   });
 
+  it("replays a missed check after a cleanup scan started before sleep", async () => {
+    vi.useFakeTimers();
+    const compute = vi.fn(async () => undefined);
+    const lifecycle = new RefreshLifecycle(compute, () => undefined);
+    const reservation = lifecycle.beginCleanup();
+    try {
+      lifecycle.restartAutoRefreshLoop(true, 5);
+      await lifecycle.runCleanupGeneration(async () => undefined);
+      vi.setSystemTime(Date.now() + 8 * 60 * 60 * 1000);
+      const catchUp = lifecycle.refresh(true, {}, true);
+      expect(compute).not.toHaveBeenCalled();
+      reservation.finish();
+      await catchUp;
+      expect(compute).toHaveBeenCalledOnce();
+    } finally {
+      lifecycle.stop();
+    }
+  });
+
+  it("preserves wake freshness if a delayed interval fires before the power event", async () => {
+    vi.useFakeTimers();
+    const autoRefresh = vi.fn();
+    const lifecycle = new RefreshLifecycle(async () => undefined, autoRefresh);
+    try {
+      lifecycle.restartAutoRefreshLoop(true, 5);
+      await vi.advanceTimersByTimeAsync(299_000);
+      vi.setSystemTime(Date.now() + 8 * 60 * 60 * 1000);
+      await vi.advanceTimersByTimeAsync(1000);
+      lifecycle.catchUpAutoRefresh();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(autoRefresh).toHaveBeenCalledExactlyOnceWith("wake");
+    } finally {
+      lifecycle.stop();
+    }
+  });
+
   it("uses a lightweight timer and replaces it when preferences change", async () => {
     vi.useFakeTimers();
     const autoRefresh = vi.fn();

@@ -306,6 +306,129 @@ describe("update store lifecycle boundaries", () => {
     }
   );
 
+  it("publishes updates after sleep without waiting for a paused interval or reusing old metadata", async () => {
+    vi.useFakeTimers();
+    const record = { ...app("1"), sparkleFeedURL: "https://example.test/appcast.xml" };
+    const scanApplications = vi.fn(async () => [record]);
+    const lookupOutcome = vi.fn(async () => ({
+      type: "completed" as const,
+      value: scanApplications.mock.calls.length > 1 ? { remoteVersion: version("2") } : undefined
+    }));
+    const fetchInventory = vi.fn(async () => ({
+      items: [],
+      outdatedDetectionSucceeded: true,
+      outdatedDetectionSucceededByKind: { formula: true, cask: true }
+    }));
+    const store = await makeStore({
+      scanner: { scanApplications },
+      sparkle: { lookupOutcome },
+      homebrewInventory: { fetchInventory }
+    });
+    try {
+      await store.updatePreferences({ refreshIntervalMinutes: 5 });
+      await store.refresh();
+      expect(store.getSnapshot().updates).toEqual([]);
+      await vi.advanceTimersByTimeAsync(299_000);
+      store.catchUpAutoRefresh();
+      const refresh = vi.spyOn(store, "refresh");
+      // Only the wall clock advances during sleep. Resume and unlock may both fire.
+      vi.setSystemTime(Date.now() + 8 * 60 * 60 * 1000);
+      store.catchUpAutoRefresh();
+      store.catchUpAutoRefresh();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(scanApplications).toHaveBeenCalledTimes(2);
+      expect(refresh).toHaveBeenCalledOnce();
+      await refresh.mock.results[0]!.value;
+      expect(fetchInventory).toHaveBeenLastCalledWith({ updateMetadata: false });
+      expect(lookupOutcome).toHaveBeenLastCalledWith(
+        record.sparkleFeedURL,
+        record.localVersion,
+        undefined,
+        expect.objectContaining({ force: true })
+      );
+      expect(store.getSnapshot().updates).toMatchObject([
+        { appID: record.id, remoteVersion: version("2") }
+      ]);
+      store.catchUpAutoRefresh();
+      await vi.advanceTimersByTimeAsync(299_999);
+      expect(scanApplications).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(scanApplications).toHaveBeenCalledTimes(3);
+    } finally {
+      await store.prepareToQuit();
+    }
+  });
+
+  it("supersedes an overdue in-flight scan but does not interrupt a recent one", async () => {
+    vi.useFakeTimers();
+    const oldScan = deferred<AppRecord[]>();
+    const scanApplications = vi
+      .fn<() => Promise<AppRecord[]>>()
+      .mockImplementationOnce(() => oldScan.promise)
+      .mockResolvedValue([app("2")]);
+    const store = await makeStore({ scanner: { scanApplications } });
+    await store.updatePreferences({ refreshIntervalMinutes: 5 });
+    const pending = store.refresh();
+    try {
+      store.catchUpAutoRefresh();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(scanApplications).toHaveBeenCalledOnce();
+      vi.setSystemTime(Date.now() + 3_600_000);
+      store.catchUpAutoRefresh();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(scanApplications).toHaveBeenCalledTimes(2);
+      oldScan.resolve([app("1")]);
+      await pending;
+      expect(store.getSnapshot().apps).toEqual([app("2")]);
+    } finally {
+      oldScan.resolve([]);
+      await pending;
+      await store.prepareToQuit();
+    }
+  });
+
+  it("carries wake freshness into a folder rescan during network recovery", async () => {
+    vi.useFakeTimers();
+    const fetchIndex = vi.fn(async () => emptyHomebrewFormulaIndex);
+    const store = await makeStore({ homebrewFormula: { fetchIndex, searchFormulae: () => [] } });
+    try {
+      await store.updatePreferences({ refreshIntervalMinutes: 5 });
+      vi.setSystemTime(Date.now() + 3_600_000);
+      store.catchUpAutoRefresh();
+      await store.addDirectory("/fixture/Other");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(fetchIndex).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ force: true }));
+    } finally {
+      await store.prepareToQuit();
+    }
+  });
+
+  it("lets a fresh manual check, disabled auto refresh or quit cancel a pending wake check", async () => {
+    vi.useFakeTimers();
+    const scanApplications = vi.fn(async () => []);
+    const store = await makeStore({ scanner: { scanApplications } });
+    try {
+      await store.updatePreferences({ refreshIntervalMinutes: 5 });
+      vi.setSystemTime(Date.now() + 3_600_000);
+      store.catchUpAutoRefresh();
+      await store.refresh();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(scanApplications).toHaveBeenCalledOnce();
+      vi.setSystemTime(Date.now() + 3_600_000);
+      store.catchUpAutoRefresh();
+      await store.updatePreferences({ autoRefreshEnabled: false });
+      store.catchUpAutoRefresh();
+      await vi.advanceTimersByTimeAsync(5000);
+      await store.updatePreferences({ autoRefreshEnabled: true });
+      vi.setSystemTime(Date.now() + 3_600_000);
+      store.catchUpAutoRefresh();
+    } finally {
+      await store.prepareToQuit();
+    }
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(scanApplications).toHaveBeenCalledOnce();
+  });
+
   it("keeps automatic-refresh deadlines through unrelated and unchanged preference saves", async () => {
     vi.useFakeTimers();
     let scan = deferred<AppRecord[]>();

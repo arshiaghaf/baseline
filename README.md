@@ -53,6 +53,7 @@ commands, exit codes and retry behavior.
 ## Features
 
 - Detects updates from App Store lookup, Sparkle and DevMate appcasts, and Homebrew metadata
+- Catches up on overdue checks when your Mac wakes or unlocks if Auto refresh is on
 - Provides unified update views for Mac apps, Homebrew casks, and Homebrew formulae
 - Shows recently updated items so you can see what was updated and when
 - Lets you ignore specific apps or Homebrew items so they stay out of the main update list
