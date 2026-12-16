@@ -39,10 +39,14 @@ interface ReleaseFixture {
   tagName: string;
   name: string;
   body: string;
-  assets: { name: string }[];
+  assets: { name: string; size?: number; state?: string }[];
 }
 
 const requiredAssets = ["Baseline-0.8.0-unsigned.dmg", "Baseline-0.8.0-unsigned.dmg.sha256"];
+
+function uploaded(name: string) {
+  return { name, size: 1024, state: "uploaded" };
+}
 
 function checkRelease(overrides: Partial<ReleaseFixture> = {}, tag = "v0.8.0") {
   const root = mkdtempSync(path.join(tmpdir(), "baseline-release-assets-"));
@@ -59,7 +63,7 @@ function checkRelease(overrides: Partial<ReleaseFixture> = {}, tag = "v0.8.0") {
         tagName: "v0.8.0",
         name: "Baseline 0.8.0",
         body: "### Fixed\n\n- Release entry.\n",
-        assets: requiredAssets.map((name) => ({ name })),
+        assets: requiredAssets.map(uploaded),
         ...overrides
       })
     );
@@ -74,6 +78,48 @@ function checkRelease(overrides: Partial<ReleaseFixture> = {}, tag = "v0.8.0") {
 }
 
 describe("release asset and note contract", () => {
+  function release(version: string) {
+    return {
+      tagName: `v${version}`,
+      name: `Baseline ${version}`,
+      assets: [
+        `Baseline-${version}-unsigned.dmg`,
+        `Baseline-${version}-unsigned.dmg.sha256`,
+        "appcast.xml",
+        `Baseline-${version}-arm64.zip`,
+        `Baseline-${version}-arm64.md`
+      ].map(uploaded)
+    };
+  }
+
+  it("allows the last manual-only release without updater files", () => {
+    const fixture = release("0.10.0");
+    fixture.assets = fixture.assets.slice(0, 2);
+    expect(checkRelease(fixture, fixture.tagName).status).toBe(0);
+  });
+
+  it.each(["0.11.0", "1.0.0"])("requires complete updater assets for %s", (version) => {
+    const fixture = release(version);
+    expect(checkRelease(fixture, fixture.tagName).status).toBe(0);
+    for (const missing of fixture.assets.slice(2)) {
+      const assets = fixture.assets.filter((asset) => asset !== missing);
+      assets.push(uploaded(missing.name + ".extra"));
+      const result = checkRelease({ ...fixture, assets }, fixture.tagName);
+      expect(result.status).toBe(1);
+      expect(result.stdout).toContain(`missing asset: ${missing.name}`);
+    }
+  });
+
+  it.each([{ state: "starter" }, { size: 0 }])("rejects incomplete uploads: %j", (partial) => {
+    const fixture = release("0.12.0");
+    const assets = fixture.assets.map((asset) =>
+      asset.name === "appcast.xml" ? { ...asset, ...partial } : asset
+    );
+    const result = checkRelease({ ...fixture, assets }, fixture.tagName);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("incomplete asset: appcast.xml");
+  });
+
   it.each(["Highlights", "Added", "Fixed"])("accepts generated %s-only notes", (heading) => {
     const notes = prepareNotes(`## 0.8.0 — 2026-10-18\n\n### ${heading}\n\n- Release entry.\n`);
     expect(checkRelease({ body: notes }).status).toBe(0);
@@ -92,7 +138,7 @@ describe("release asset and note contract", () => {
     const padding = Array.from({ length: 12000 }, (_, index) => ({
       name: `unrelated-artifact-${index}.zip`
     }));
-    const required = requiredAssets.map((name) => ({ name }));
+    const required = requiredAssets.map(uploaded);
     const assets = position === "early" ? [...required, ...padding] : [...padding, ...required];
     expect(checkRelease({ assets }).status).toBe(0);
   });
@@ -132,7 +178,7 @@ describe("release asset and note contract", () => {
     const assets = requiredAssets
       .filter((name) => name !== missing)
       .concat(`${missing}.extra`)
-      .map((name) => ({ name }));
+      .map(uploaded);
     const result = checkRelease({ assets });
     expect(result.status).toBe(1);
     expect(result.stdout).toContain(`missing asset: ${missing}`);
