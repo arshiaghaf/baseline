@@ -9,6 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
 import console from "node:console";
+import electronEntrypoints from "../build-support/electron-entrypoints.json" with { type: "json" };
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
@@ -25,7 +26,7 @@ for (let i = 0; i < args.length; i++) {
   else throw new Error(`Unknown or incomplete preview option: ${key}`);
 }
 const renderer = path.join(root, ".vite", "renderer", "main_window", "index.html");
-const preload = path.join(root, ".vite", "build", "preload.js");
+const preload = path.join(root, electronEntrypoints.preload);
 await Promise.all([access(renderer), access(preload)]).catch(() => {
   throw new Error(
     "Build the prototype first with npm run build. The preview never launches the production application."

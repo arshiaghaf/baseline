@@ -11,6 +11,8 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { build, loadConfigFromFile, mergeConfig } from "vite";
+import electronEntrypoints from "../build-support/electron-entrypoints.json";
+import packageJSON from "../package.json";
 import { assertIsolatedIntegrityBundle, assertProductionIntegrityBundle } from "./bundleIsolation";
 import { localAdHocSigningOptions, verifyMacBundle } from "../macSigning.config";
 import { isAffectedFullScreenImage, nativeFullScreenSkipReason } from "./fullScreenCapability";
@@ -21,9 +23,18 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   const root = process.cwd();
   const productionApp = path.join(root, "out", `Baseline-darwin-${process.arch}`, "Baseline.app");
   const archivePath = (app: string) => path.join(app, "Contents", "Resources", "app.asar");
-  const mainPath = ".vite/build/main.js";
+  const mainPath = packageJSON.main;
   // Verify the untouched production package before instrumenting the test copy.
   verifyMacBundle(productionApp);
+  const packagedManifest = JSON.parse(
+    extractFile(archivePath(productionApp), "package.json").toString("utf8")
+  ) as { main?: string };
+  if (packagedManifest.main !== mainPath) {
+    throw new Error(`Packaged Electron main entry does not match ${mainPath}.`);
+  }
+  if (extractFile(archivePath(productionApp), electronEntrypoints.preload).length === 0) {
+    throw new Error(`Packaged Electron preload is empty: ${electronEntrypoints.preload}.`);
+  }
   assertProductionIntegrityBundle(
     extractFile(archivePath(productionApp), mainPath).toString("utf8")
   );
@@ -103,10 +114,9 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
           alias: [
             { find: "./profileStatsIntegrity", replacement: fixtureProvider },
             { find: "./commandRunner", replacement: fixtureCommands }
-          ],
-          conditions: ["node"],
-          mainFields: ["module", "jsnext:main", "jsnext"]
+          ]
         },
+        ssr: { noExternal: true },
         define: {
           MAIN_WINDOW_VITE_DEV_SERVER_URL: "undefined",
           MAIN_WINDOW_VITE_NAME: JSON.stringify("main_window")
@@ -127,16 +137,19 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
           }
         ],
         build: {
-          outDir: path.join(appDirectory, ".vite/build"),
+          outDir: path.join(appDirectory, path.dirname(mainPath)),
           emptyOutDir: false,
           copyPublicDir: false,
+          ssr: true,
+          ssrEmitAssets: true,
+          modulePreload: false,
           minify: true,
           lib: {
             entry: path.join(root, "src/main/main.ts"),
-            formats: ["cjs"],
-            fileName: () => "main.js"
+            formats: ["cjs"]
           },
-          rollupOptions: {
+          rolldownOptions: {
+            output: { entryFileNames: path.basename(mainPath) },
             external: [
               "electron",
               "electron/main",

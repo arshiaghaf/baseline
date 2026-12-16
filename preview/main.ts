@@ -5,6 +5,7 @@ import { app, BrowserWindow, ipcMain, nativeTheme, shell } from "electron";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import electronEntrypoints from "../build-support/electron-entrypoints.json";
 import type { BaselineAPI } from "../src/shared/ipc";
 import { ipcChannels } from "../src/shared/ipc";
 import type { ReleaseNotesResult } from "../src/shared/releaseNotes";
@@ -93,7 +94,7 @@ async function start(): Promise<void> {
     show: false,
     title: "Baseline Release Notes Preview — read only",
     webPreferences: {
-      preload: path.join(root, ".vite", "build", "preload.js"),
+      preload: path.join(root, electronEntrypoints.preload),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
