@@ -118,7 +118,14 @@ if (hasSingleInstanceLock) {
     }
 
     const persistence = new SnapshotPersistence(app.getPath("userData"));
-    const persisted = await persistence.load();
+    const persisted = await persistence.load().catch(() => {
+      const message = "Baseline couldn’t read your saved data.";
+      const detail = "Check your storage and file permissions, then reopen Baseline.";
+      if (cliBackground) console.error(message, detail);
+      else dialog.showErrorBox(message, detail);
+      app.quit();
+    });
+    if (!persisted) return;
     applyAppearancePreference(persisted.appearancePreference);
     store = new UpdateStore({
       persistence,
