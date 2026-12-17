@@ -18,7 +18,7 @@ import type {
   MenuTab,
   PersistedSnapshot,
   SelfUpdateRecord,
-  SnapshotProgress,
+  SnapshotDelta,
   SnapshotProgressEvent,
   UpdateRecord
 } from "../shared/domain";
@@ -1758,8 +1758,14 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
       next.homebrewItems !== this.state.homebrewItems;
     this.state = inventoryChanged ? this.excludeSelfUpdates(next) : next;
     const revision = ++this.snapshotRevision;
-    if (progressOnly) {
-      this.progressPublisher.publish(patch as Partial<SnapshotProgress>, revision, terminal);
+    // An edit must reach every window immediately, along with any queued
+    // progress, without cloning and broadcasting the installed inventory.
+    const searchOnly = keys.every(
+      (key) =>
+        key === "searchText" || key === "searchTextRequestID" || key === "homebrewDiscoverItems"
+    );
+    if (progressOnly || searchOnly) {
+      this.progressPublisher.publish(patch as SnapshotDelta, revision, terminal || searchOnly);
       return;
     }
     this.progressPublisher.reset(revision);

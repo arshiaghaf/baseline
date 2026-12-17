@@ -700,6 +700,53 @@ describe("renderer button parity", () => {
     expect(view.container.querySelector(".workspace")).toHaveTextContent("New app");
   });
 
+  it("resyncs early search echoes and never resurrects a cleared query", async () => {
+    let respond!: (value: BaselineSnapshot) => void;
+    const base = snapshot({ snapshotRevision: 0 });
+    const first = {
+      searchText: "Example",
+      searchTextRequestID: "other:1",
+      homebrewDiscoverItems: []
+    };
+    vi.mocked(window.baseline.getSnapshot)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            respond = resolve;
+          })
+      )
+      .mockResolvedValueOnce({ ...base, ...first, snapshotRevision: 1 });
+    const unsubscribe = vi.fn();
+    vi.mocked(window.baseline.onSnapshotProgress).mockReturnValue(unsubscribe);
+    const view = render(<App />);
+    const delta = vi.mocked(window.baseline.onSnapshotProgress).mock.calls[0]![0];
+    await act(async () => {
+      delta({ fromRevision: 0, revision: 1, patch: first });
+      respond(base);
+    });
+    expect(window.baseline.getSnapshot).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    const field = screen.getByRole("textbox");
+    expect(field).toHaveValue("Example");
+    act(() => {
+      delta({
+        fromRevision: 1,
+        revision: 2,
+        patch: { ...first, searchText: "Examples", searchTextRequestID: "other:2" }
+      });
+      delta({
+        fromRevision: 2,
+        revision: 3,
+        patch: { ...first, searchText: "", searchTextRequestID: "other:3" }
+      });
+      delta({ fromRevision: 0, revision: 1, patch: first });
+    });
+    expect(field).toHaveValue("");
+    expect(window.baseline.getSnapshot).toHaveBeenCalledTimes(2);
+    view.unmount();
+    expect(unsubscribe).toHaveBeenCalledOnce();
+  });
+
   it("resynchronizes progress missed during bootstrap and ignores an older full snapshot", async () => {
     let respond!: (value: BaselineSnapshot) => void;
     let progress!: Parameters<typeof window.baseline.onSnapshotProgress>[0];

@@ -1,20 +1,20 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
-import type { SnapshotProgress, SnapshotProgressEvent } from "../shared/domain";
+import type { SnapshotDelta, SnapshotProgressEvent } from "../shared/domain";
 
 export class ProgressPublisher {
-  private pending?: { revision: number; patch: Partial<SnapshotProgress> };
+  private pending?: { revision: number; patch: SnapshotDelta };
   private timer?: NodeJS.Timeout;
   private lastRevision = 0;
   private disposed = false;
 
   constructor(private readonly emit: (event: SnapshotProgressEvent) => void) {}
 
-  publish(patch: Partial<SnapshotProgress>, revision: number, terminal: boolean): void {
+  publish(patch: SnapshotDelta, revision: number, immediate: boolean): void {
     if (this.disposed) return;
     this.pending = { revision, patch: { ...this.pending?.patch, ...patch } };
-    if (terminal) {
+    if (immediate) {
       this.flush();
       return;
     }
