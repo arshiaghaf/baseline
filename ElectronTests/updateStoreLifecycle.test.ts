@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { appProviderFingerprint } from "../src/main/appUpdateLookupService";
+import type { AppStoreLookupClient } from "../src/main/appStoreLookupClient";
 import { SnapshotPersistence } from "../src/main/persistence";
 import { UpdateStore } from "../src/main/updateStore";
 import {
@@ -107,6 +108,104 @@ async function makeStore(
 }
 
 describe("update store lifecycle boundaries", () => {
+  it.each(["known", "discovery"] as const)(
+    "overlaps %s App Store checks with Homebrew but waits for both before completing Refresh",
+    async (mode) => {
+      const application = { ...app("1"), bundleIdentifier: "org.example.utility" };
+      const identity = { productID: 123, platform: "mac" as const, storefront: "us" };
+      const brew = deferred<ReturnType<typeof emptyInventory>>();
+      const apple = deferred<void>();
+      const checkedAt = new Date().toISOString();
+      const outcome = {
+        type: "completed" as const,
+        providerFound: true,
+        identity,
+        checkedAt,
+        value: { remoteVersion: version("2"), appStoreItemID: 123 }
+      };
+      const lookupOutcomes = vi.fn<AppStoreLookupClient["lookupOutcomes"]>(async (_, options) => {
+        options?.onOutcome?.(0, outcome);
+        // Streaming the answer does not yet mean the entire batch has drained.
+        await apple.promise;
+        return [outcome];
+      });
+      const fallback = vi.fn<AppStoreLookupClient["lookupOutcome"]>(async () => ({
+        type: "completed"
+      }));
+      function emptyInventory() {
+        return {
+          items: [],
+          outdatedDetectionSucceeded: true,
+          outdatedDetectionSucceededByKind: { formula: true, cask: true }
+        };
+      }
+      const directory = await mkdtemp(path.join(os.tmpdir(), "baseline-overlap-save-"));
+      directories.push(directory);
+      const persistence = new SnapshotPersistence(directory);
+      const save = vi.spyOn(persistence, "save");
+      const store = await makeStore(
+        {
+          scanner: { scanApplications: async () => [application] },
+          appStore: { lookupOutcome: fallback, lookupOutcomes },
+          homebrewInventory: { fetchInventory: () => brew.promise }
+        },
+        {},
+        {
+          persistence,
+          persisted: {
+            ...defaultPersistedSnapshot(),
+            apps: [application],
+            appProviderChecks:
+              mode === "known"
+                ? {
+                    [application.id]: {
+                      storefront: "us",
+                      fingerprint: appProviderFingerprint(application),
+                      appStoreIdentity: identity,
+                      source: "appStore",
+                      status: "checked",
+                      discoveryCheckedAt: checkedAt
+                    }
+                  }
+                : {}
+          }
+        }
+      );
+      const refresh = store.refresh(false);
+      try {
+        await vi.waitFor(() => expect(lookupOutcomes).toHaveBeenCalledOnce());
+        expect(lookupOutcomes.mock.calls[0]?.[0]).toEqual([
+          {
+            bundleIdentifier: application.bundleIdentifier,
+            identity: mode === "known" ? identity : undefined,
+            localVersion: version("1"),
+            platform: "mac"
+          }
+        ]);
+        expect(lookupOutcomes.mock.calls[0]?.[1]?.force).toBe(true);
+        expect(store.getSnapshot().updates).toEqual([]);
+        expect(store.getSnapshot().isRefreshing).toBe(true);
+        expect(save).not.toHaveBeenCalled();
+        brew.resolve(emptyInventory());
+        await vi.waitFor(() => expect(store.getSnapshot().updates).toHaveLength(1));
+        expect(store.getSnapshot().isRefreshing).toBe(true);
+        expect(save).not.toHaveBeenCalled();
+        apple.resolve();
+        await refresh;
+        expect(store.getSnapshot().isRefreshing).toBe(false);
+        expect(save).toHaveBeenCalledOnce();
+        expect(save.mock.calls[0]?.[0].updates).toEqual(store.getSnapshot().updates);
+        expect(lookupOutcomes).toHaveBeenCalledOnce();
+        expect(fallback).not.toHaveBeenCalled();
+      } finally {
+        brew.resolve(emptyInventory());
+        apple.resolve();
+        await refresh;
+        await store.prepareToQuit();
+      }
+    }
+  );
+
   it.each(["Homebrew", "mas"] as const)(
     "continues checking apps and schedules automatic refresh after a rejected %s startup probe",
     async (tool) => {
