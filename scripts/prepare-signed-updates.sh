@@ -4,8 +4,9 @@
 set -euo pipefail
 
 # Explicit local signing preparation only. Never exports a key or publishes a release.
-if [[ $# -ne 1 || ! "$1" =~ ^(0|[1-9][0-9]*)[.](0|[1-9][0-9]?)[.](0|[1-9][0-9]?)$ ]]; then
-  echo "Usage: scripts/prepare-signed-updates.sh <stable-version>" >&2
+if ! [[ $# -eq 1 || ( $# -eq 3 && "$2" == --ci-run && "$3" =~ ^[1-9][0-9]*$ ) ]] ||
+   ! [[ "$1" =~ ^(0|[1-9][0-9]*)[.](0|[1-9][0-9]?)[.](0|[1-9][0-9]?)$ ]]; then
+  echo "Usage: scripts/prepare-signed-updates.sh <stable-version> [--ci-run <release-run-id>]" >&2
   exit 1
 fi
 version="$1"
@@ -32,22 +33,56 @@ if [[ "$public_key" != "$expected_key" ]]; then
   echo "This Mac's Keychain signing key does not match the approved publisher." >&2
   exit 1
 fi
-BASELINE_ENABLE_SIGNED_UPDATES=1 scripts/prepare-unsigned-release.sh "$version"
-app="out/Baseline-darwin-arm64/Baseline.app"
-embedded_key="$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$app/Contents/Info.plist")"
-if [[ "$embedded_key" != "$expected_key" ]]; then
-  echo "The packaged app does not embed the approved publisher key." >&2
-  exit 1
+mkdir -p dist
+work="$(mktemp -d "dist/.update-source-${version}.XXXXXX")"
+mount="$PWD/$work/mount"
+mounted=false
+stage=""
+cleanup() {
+  if [[ -n "$stage" && -d "$stage" ]]; then
+    printf 'Incomplete signed update staging was retained at %s.\n' "$stage" >&2
+  fi
+  if [[ "$mounted" == true ]]; then
+    /usr/bin/hdiutil detach "$mount" || { echo "Detach $mount before removing $work." >&2; return 1; }
+  fi
+  if [[ -d "$mount" ]]; then rmdir "$mount" || return 1; fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+if [[ $# -eq 3 ]]; then
+  # Only the successful release workflow for this exact checkout may replace a
+  # second build. Never fall back to signing a stale local app on any failure.
+  node scripts/fetch-release-artifact.mjs "$version" "$3" "$work"
+  dmg="$work/Baseline-${version}-unsigned.dmg"
+  notes="$work/Baseline-${version}-unsigned-release-notes.md"
+  mkdir "$mount"
+  /usr/bin/hdiutil attach -readonly -nobrowse -verify -mountpoint "$mount" "$dmg"
+  mounted=true
+  [[ "$(readlink "$mount/Applications")" == /Applications ]]
+  [[ -s "$mount/.DS_Store" && -s "$mount/.background/background.tiff" && -s "$mount/.VolumeIcon.icns" ]]
+  app="$mount/Baseline.app"
+else
+  BASELINE_ENABLE_SIGNED_UPDATES=1 scripts/prepare-unsigned-release.sh "$version"
+  app="out/Baseline-darwin-arm64/Baseline.app"
+  notes="dist/Baseline-${version}-unsigned-release-notes.md"
 fi
-/usr/bin/codesign --verify --deep --strict "$app"
+
 stage="$(mktemp -d "dist/.signed-updates-${version}.XXXXXX")"
-# Leave failed or interrupted artifacts for diagnosis, never under the completed name.
-trap 'if [[ -d "$stage" ]]; then printf "Incomplete signed update staging was retained at %s.\n" "$stage" >&2; fi' EXIT
-/usr/bin/ditto -c -k --sequesterRsrc --keepParent "$app" "$stage/Baseline-${version}-arm64.zip"
-cp "dist/Baseline-${version}-unsigned-release-notes.md" "$stage/Baseline-${version}-arm64.md"
+node scripts/archive-update.mjs "$version" "$app" "$stage/Baseline-${version}-arm64.zip" "$work/extracted"
+if [[ "$mounted" == true ]]; then
+  /usr/bin/hdiutil detach "$mount"
+  mounted=false
+fi
+cp "$notes" "$stage/Baseline-${version}-arm64.md"
+prefix="https://github.com/arshiaghaf/baseline/releases/download/v${version}/"
 "$sparkle_bin/generate_appcast" \
   --account "$account" \
-  --download-url-prefix "https://github.com/arshiaghaf/baseline/releases/download/v${version}/" \
+  --disable-signing-warning \
+  --maximum-deltas 0 \
+  --download-url-prefix "$prefix" \
+  --release-notes-url-prefix "$prefix" \
   "$stage"
+cmp "$notes" "$stage/Baseline-${version}-arm64.md"
 node scripts/finalize-signed-update.mjs "$version" "$stage" "$destination"
 echo "Signed update artifacts prepared for review at $destination. Nothing was published."

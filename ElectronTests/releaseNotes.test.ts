@@ -37,6 +37,8 @@ function prepareNotes(changelog: string): string {
 
 interface ReleaseFixture {
   tagName: string;
+  isDraft: boolean;
+  isPrerelease: boolean;
   name: string;
   body: string;
   assets: { name: string; size?: number; state?: string }[];
@@ -61,6 +63,8 @@ function checkRelease(overrides: Partial<ReleaseFixture> = {}, tag = "v0.8.0") {
       releasePath,
       JSON.stringify({
         tagName: "v0.8.0",
+        isDraft: false,
+        isPrerelease: false,
         name: "Baseline 0.8.0",
         body: "### Fixed\n\n- Release entry.\n",
         assets: requiredAssets.map(uploaded),
@@ -91,6 +95,16 @@ describe("release asset and note contract", () => {
       ].map(uploaded)
     };
   }
+
+  it.each([{ isDraft: true }, { isPrerelease: true }, { isDraft: undefined }])(
+    "rejects a non-public or unverified release: %j",
+    (visibility) => {
+      const fixture = release("0.12.0");
+      const result = checkRelease({ ...fixture, ...visibility }, fixture.tagName);
+      expect(result.status).toBe(1);
+      expect(result.stdout).toContain("Expected a published stable release");
+    }
+  );
 
   it("allows the last manual-only release without updater files", () => {
     const fixture = release("0.10.0");

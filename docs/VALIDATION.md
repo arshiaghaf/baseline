@@ -36,7 +36,8 @@ After the GitHub Release is created, verify its published assets and notes:
 scripts/check-release-assets.sh v<version>
 ```
 
-The check requires completed, nonempty DMG and checksum uploads. From 0.11.0
+The check rejects drafts and prereleases, and requires completed, nonempty DMG
+and checksum uploads. From 0.11.0
 onward it also requires `appcast.xml`, `Baseline-<version>-arm64.zip` and
 `Baseline-<version>-arm64.md`. Upload metadata does not verify downloaded
 bytes, checksums or signatures. See [Self-updates](SELF_UPDATES.md) for the
