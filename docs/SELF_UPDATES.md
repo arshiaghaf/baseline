@@ -80,6 +80,9 @@ is included. Normal packaging uses the tracked approved public key. An explicit
 An enabled build with a missing or malformed key fails closed. Public-key overrides
 are available for isolated fixtures; production signing refuses them.
 
+Use a dedicated checkout with only one release preparer at a time. The local
+workflow shares build and staging paths within that checkout.
+
 For an explicitly authorized release, run
 `scripts/prepare-signed-updates.sh <stable-version>` on the maintainer Mac. It
 checks the Keychain's public identity against the tracked key, builds and verifies
@@ -88,6 +91,25 @@ locally. It stages artifacts under a temporary directory, then moves the complet
 into place without replacing an existing preparation. Incomplete staging is
 retained for inspection and does not block a retry. It does not publish anything. Keychain may ask for ordinary access approval; do not broaden
 its access controls to suppress that prompt.
+
+To sign the exact app from a successful tag build instead of repeating the local
+typecheck, unit suite, app build and DMG creation, use a clean checkout of the
+approved release commit with dependencies installed and GitHub CLI authenticated:
+
+```sh
+scripts/prepare-signed-updates.sh <stable-version> --ci-run <release-workflow-run-id>
+```
+
+This mode trusts the repository's GitHub Actions release workflow and GitHub's
+artifact metadata. It checks the tag, commit, workflow, successful run and artifact
+creation time, downloads by immutable artifact ID, verifies GitHub's archive
+digest and the enclosed DMG checksum, and mounts the image read-only. A missing,
+expired or mismatched artifact stops preparation, never falling back to a rebuild.
+The local signing outputs contain only the ZIP, notes and feed; retain the original
+CI DMG and checksum for publication. Both modes verify the ZIP's extracted app
+against its source, including file bytes, executable bits, symlinks and recursive
+signatures, and reject changes to notes during signing. Neither replaces release
+review, installed-update testing or verification of the published files.
 
 `docs/examples/signed-update-release.yml.example` is an inactive artifact-build
 template. It sends no private key to GitHub. The active release workflow builds
