@@ -1,10 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { Buffer } from "node:buffer";
 import { createPublicKey, verify } from "node:crypto";
 import { lstatSync, readFileSync, renameSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { URL } from "node:url";
+import { TextDecoder } from "node:util";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
 import { buildNumberForAppVersion } from "./release-build-number.mjs";
 
