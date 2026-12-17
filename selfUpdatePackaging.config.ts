@@ -51,7 +51,9 @@ export async function packageSelfUpdater(buildPath: string, sourceRoot = __dirna
   // Re-extract into private packaging output, rather than trusting mutable extracted cache bytes.
   const staging = await mkdtemp(path.join(buildPath, ".sparkle-staging-"));
   try {
-    execFileSync("/usr/bin/tar", ["-xJf", "-", "-C", staging], { input: archive });
+    execFileSync("/usr/bin/tar", ["-xJf", "-", "-C", staging, "./Sparkle.framework", "./LICENSE"], {
+      input: archive
+    });
     const contents = path.resolve(buildPath, "../..");
     await mkdir(path.join(contents, "Frameworks"), { recursive: true });
     await cp(

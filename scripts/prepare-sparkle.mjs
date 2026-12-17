@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
-import { mkdir, readFile, writeFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -17,6 +17,7 @@ const cache = path.join(root, "node_modules/.cache/baseline-sparkle", upstream.v
 await mkdir(cache, { recursive: true });
 const archive = path.join(cache, "Sparkle.tar.xz");
 let bytes;
+let downloaded = false;
 try {
   bytes = await readFile(archive);
 } catch (error) {
@@ -39,6 +40,7 @@ try {
       chunks.push(Buffer.from(value));
     }
     bytes = Buffer.concat(chunks, length);
+    downloaded = true;
   } finally {
     await reader.cancel();
   }
@@ -46,13 +48,34 @@ try {
 if (createHash("sha256").update(bytes).digest("hex") !== upstream.sha256) {
   throw new Error("Sparkle archive checksum does not match the pinned upstream release.");
 }
-await writeFile(archive, bytes);
-// Extract only authenticated upstream contents; never modify or patch the framework.
+// Never reuse mutable signing tools. Stage a fresh authenticated copy without
+// unpacking upstream debug symbols or the sample app into every checkout.
+const staging = await mkdtemp(path.join(cache, ".prepare-"));
 const extracted = path.join(cache, "upstream");
-await rm(extracted, { recursive: true, force: true });
-await mkdir(extracted);
-execFileSync("/usr/bin/tar", ["-xJf", "-", "-C", extracted], {
-  input: bytes,
-  stdio: ["pipe", "inherit", "inherit"]
-});
+try {
+  const fresh = path.join(staging, "upstream");
+  await mkdir(fresh);
+  execFileSync(
+    "/usr/bin/tar",
+    ["-xJf", "-", "-C", fresh, "./bin", "./Sparkle.framework", "./LICENSE"],
+    {
+      input: bytes,
+      stdio: ["pipe", "inherit", "inherit"]
+    }
+  );
+  if (downloaded) {
+    const pending = path.join(staging, "Sparkle.tar.xz");
+    await writeFile(pending, bytes);
+    await rename(pending, archive);
+  }
+  // Move the previous tree aside only once extraction has succeeded.
+  try {
+    await rename(extracted, path.join(staging, "previous"));
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  await rename(fresh, extracted);
+} finally {
+  await rm(staging, { recursive: true, force: true });
+}
 console.log(`Prepared verified upstream Sparkle ${upstream.version} at ${extracted}`);
