@@ -83,6 +83,35 @@ async function fixture(options: Partial<ConstructorParameters<typeof UpdateStore
   return { store, persistence };
 }
 
+// BASELINE_REFRESH_BENCHMARK=1 npm test -- ElectronTests/performanceStore.test.ts
+// Instant providers isolate main-process work. Includes disk persistence; no UI or network.
+it.skipIf(process.env.BASELINE_REFRESH_BENCHMARK !== "1")(
+  "measures synthetic refresh scaling and snapshot fan-out",
+  async () => {
+    for (const count of [200, 500, 1000]) {
+      const apps = Array.from({ length: count }, (_, index) => ({
+        ...app(index),
+        iconDataURL: "data:image/png;base64," + "A".repeat(4096)
+      }));
+      const { store, persistence } = await fixture({
+        clients: { scanner: { scanApplications: async () => apps } }
+      });
+      let snapshots = 0;
+      store.on("snapshot", () => snapshots++);
+      const samples = [];
+      for (let pass = 0; pass < 5; pass++) {
+        snapshots = 0;
+        const start = performance.now();
+        await store.refresh(false);
+        samples.push({ milliseconds: Math.round(performance.now() - start), snapshots });
+        expect((await persistence.load()).apps).toHaveLength(count);
+      }
+      process.stdout.write(JSON.stringify({ count, samples }) + "\n");
+    }
+  },
+  60_000
+);
+
 describe("performance store integration", () => {
   it("stops scheduling obsolete apps even when an injected source ignores cancellation", async () => {
     const records = Array.from({ length: 30 }, (_, i) => app(i));

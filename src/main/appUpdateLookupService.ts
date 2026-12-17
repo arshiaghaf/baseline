@@ -63,6 +63,23 @@ export async function lookupAppUpdates(
   const publish = () => {
     if (active()) input.onProgress?.({ ...checks }, [...updates.values()]);
   };
+  // A cache hit or batch response can complete hundreds of apps in one turn.
+  // Copying the whole provider map and sending it over IPC per app is quadratic.
+  // Stream a preview while slow sources run, then flush synchronously on drain.
+  let preview: ReturnType<typeof setTimeout> | undefined;
+  let previewFailure: { error: unknown } | undefined;
+  const schedulePreview = () => {
+    if (!input.onProgress || preview !== undefined || previewFailure) return;
+    preview = setTimeout(() => {
+      preview = undefined;
+      try {
+        publish();
+      } catch (error) {
+        // Report observer errors through the lookup promise, never the event loop.
+        previewFailure = { error };
+      }
+    }, 50);
+  };
   const storefront = clients.appStore.storefront ?? "us";
   const previousFor = (app: AppRecord) => {
     const previous = input.previousChecks?.[app.id];
@@ -199,12 +216,12 @@ export async function lookupAppUpdates(
         });
       bulkTasks.push(task);
     } else {
-      for (const app of group) {
+      for (const [index, app] of group.entries()) {
         lookups.set(app.id, () =>
           clients.appStore.lookupOutcome(app.bundleIdentifier!, app.localVersion, {
             signal: input.signal,
             force: Boolean(input.force || input.forceAppDiscovery),
-            identity: groupRequests[group.indexOf(app)]?.identity,
+            identity: groupRequests[index]?.identity,
             includeIOSAppStoreSoftware: app.isIOSAppOnMac === true,
             includeMacCapableAppStoreSoftware: app.isIOSAppOnMac !== true
           })
@@ -241,7 +258,7 @@ export async function lookupAppUpdates(
           ? checkedAt
           : (resultCheckedAt ?? (status === "failed" ? check.checkedAt : undefined))
       };
-      publish();
+      schedulePreview();
     };
     const apple = lookups.get(app.id);
     if (apple) {
@@ -486,6 +503,11 @@ export async function lookupAppUpdates(
     ...Array.from({ length: Math.min(4, apps.length) }, work),
     ...bulkTasks
   ]);
+  if (preview !== undefined) {
+    clearTimeout(preview);
+    publish();
+  }
+  if (previewFailure) throw previewFailure.error;
   const failure = settled.find((result) => result.status === "rejected");
   if (failure?.status === "rejected") throw failure.reason;
   return active()
