@@ -39,6 +39,7 @@ type LookupInput = {
   previousChecks?: Record<string, AppProviderCheck>;
   homebrewVersionCheckSucceeded?: boolean;
   preparedAppleLookups?: PreparedAppleLookups;
+  preparedSparkleLookups?: PreparedSparkleLookups;
   onProgress?: (checks: Record<string, AppProviderCheck>, updates: UpdateRecord[]) => void;
   signal: AbortSignal;
   isCurrent: () => boolean;
@@ -59,6 +60,16 @@ type ApplePlanInput = Pick<
 type AppleClient = LookupClients["appStore"];
 type AppleRequest = Parameters<NonNullable<AppleClient["lookupOutcomes"]>>[0][number];
 type AppleOutcome = Awaited<ReturnType<AppleClient["lookupOutcome"]>>;
+
+const lookupConcurrency = 4;
+
+type SparkleClient = LookupClients["sparkle"];
+type SparkleOutcome = Awaited<ReturnType<SparkleClient["lookupOutcome"]>>;
+type PreparedSparkleLookups = {
+  client: SparkleClient;
+  lookup: (app: AppRecord, allowPrepared: boolean) => Promise<SparkleOutcome>;
+  drained: Promise<void>;
+};
 
 type PreparedAppleLookups = {
   client: AppleClient;
@@ -102,7 +113,7 @@ function appleLookupPlan(appStore: AppleClient, input: ApplePlanInput) {
   ) => {
     const known: AppRecord[] = [];
     const discovery: AppRecord[] = [];
-    let waitsForHomebrew = false;
+    const waitsForHomebrew: AppRecord[] = [];
     for (const app of apps) {
       if (!eligibleForApple(app)) continue;
       const previous = previousFor(app);
@@ -117,7 +128,7 @@ function appleLookupPlan(appStore: AppleClient, input: ApplePlanInput) {
         if (previous?.source !== "homebrew") discovery.push(app);
         else {
           const alternative = homebrewAlternative(app);
-          if (alternative === undefined) waitsForHomebrew = true;
+          if (alternative === undefined) waitsForHomebrew.push(app);
           else if (!alternative) discovery.push(app);
         }
       }
@@ -169,7 +180,7 @@ export function startIndependentAppleLookups(
   const entries = new Map<string, Promise<AppleOutcome>>();
   const tasks: Promise<void>[] = [];
   // Keep the exact batch boundary when a Homebrew-owned app might join discovery.
-  for (const group of waitsForHomebrew ? [known] : [known, discovery]) {
+  for (const group of waitsForHomebrew.length ? [known] : [known, discovery]) {
     if (!group.length) continue;
     const requests = group.map(plan.requestFor);
     const { results, drained } = startAppleBatch(client, requests, input);
@@ -178,6 +189,71 @@ export function startIndependentAppleLookups(
   }
   if (!tasks.length) return undefined;
   return { client, entries, drained: Promise.all(tasks).then(() => undefined) };
+}
+
+/** A refresh uses one Sparkle budget before and after Homebrew reconciliation. */
+export function startIndependentSparkleLookups(
+  clients: Pick<LookupClients, "appStore" | "sparkle">,
+  input: ApplePlanInput
+): PreparedSparkleLookups | undefined {
+  if (input.signal.aborted) return undefined;
+  const feeds = input.apps.filter(
+    (app) => app.sparkleFeedURL && !input.isSelfApp(app) && !isMacOSManagedApp(app)
+  );
+  if (!feeds.length) return undefined;
+  const apple = appleLookupPlan(clients.appStore, input).groups(feeds, () => undefined);
+  const mustWait = new Set([...apple.known, ...apple.discovery, ...apple.waitsForHomebrew]);
+  const independent = feeds.filter((app) => !mustWait.has(app));
+  if (!independent.length) return undefined;
+
+  const prepared = new Map<string, Promise<SparkleOutcome>>();
+  const waiting: Array<() => void> = [];
+  let active = 0;
+  const start = async (app: AppRecord): Promise<SparkleOutcome> => {
+    if (active >= lookupConcurrency) await new Promise<void>((ready) => waiting.push(ready));
+    else active++;
+    try {
+      // Queued, superseded work must not contact providers when it gains a slot.
+      input.signal.throwIfAborted();
+      return await lookupSparkle(clients.sparkle, app, input);
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else active--;
+    }
+  };
+  // Fingerprints normally include these fields; include them explicitly for
+  // injected scanners or when comparing a prior recovered bundle record.
+  const key = (app: AppRecord) =>
+    JSON.stringify([
+      app.id,
+      appProviderFingerprint(app),
+      app.sparkleFeedURL,
+      app.localVersion,
+      app.bundleVersion
+    ]);
+  for (const app of independent) {
+    const id = key(app);
+    if (!prepared.has(id)) prepared.set(id, start(app));
+  }
+  return {
+    client: clients.sparkle,
+    lookup(app, allowPrepared) {
+      return (allowPrepared ? prepared.get(key(app)) : undefined) ?? start(app);
+    },
+    drained: Promise.allSettled(prepared.values()).then(() => undefined)
+  };
+}
+
+function lookupSparkle(
+  client: SparkleClient,
+  app: AppRecord,
+  input: Pick<ApplePlanInput, "signal" | "force">
+) {
+  return client.lookupOutcome(app.sparkleFeedURL!, app.localVersion, app.bundleVersion, {
+    signal: input.signal,
+    force: input.force
+  });
 }
 
 /** Returns undefined when a superseded generation must not commit its partial results. */
@@ -268,6 +344,11 @@ export async function lookupAppUpdates(
       ? input.preparedAppleLookups
       : undefined;
   if (prepared) bulkTasks.push(prepared.drained);
+  const preparedSparkle =
+    input.preparedSparkleLookups?.client === clients.sparkle
+      ? input.preparedSparkleLookups
+      : undefined;
+  if (preparedSparkle) bulkTasks.push(preparedSparkle.drained);
   const register = (app: AppRecord, result: Promise<AppleOutcome>) => {
     lookups.set(app.id, () => result);
     readyLookups.set(
@@ -404,12 +485,9 @@ export async function lookupAppUpdates(
     }
 
     if (app.sparkleFeedURL) {
-      const outcome = await clients.sparkle.lookupOutcome(
-        app.sparkleFeedURL,
-        app.localVersion,
-        app.bundleVersion,
-        { signal: input.signal, force: input.force }
-      );
+      const outcome = await (preparedSparkle
+        ? preparedSparkle.lookup(app, !apple)
+        : lookupSparkle(clients.sparkle, app, input));
       if (!active()) return;
       if (outcome.type === "completed" && outcome.providerFound !== false) {
         check.sparkleFeedURL = app.sparkleFeedURL;
@@ -576,7 +654,7 @@ export async function lookupAppUpdates(
   };
   // Drain both app workers and provider batches before releasing refresh locks.
   const settled = await Promise.allSettled([
-    ...Array.from({ length: Math.min(4, apps.length) }, work),
+    ...Array.from({ length: Math.min(lookupConcurrency, apps.length) }, work),
     ...bulkTasks
   ]);
   if (preview !== undefined) {

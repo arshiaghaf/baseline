@@ -5,7 +5,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { appProviderFingerprint } from "../src/main/appUpdateLookupService";
+import {
+  appProviderFingerprint,
+  startIndependentSparkleLookups
+} from "../src/main/appUpdateLookupService";
+import type { SparkleAppcastClient } from "../src/main/sparkleAppcastClient";
 import type { AppStoreLookupClient } from "../src/main/appStoreLookupClient";
 import { SnapshotPersistence } from "../src/main/persistence";
 import { UpdateStore } from "../src/main/updateStore";
@@ -205,6 +209,143 @@ describe("update store lifecycle boundaries", () => {
       }
     }
   );
+
+  it("overlaps only Apple-independent Sparkle feeds and shares the four-slot limit", async () => {
+    const checkedAt = new Date().toISOString();
+    const feeds = Array.from({ length: 9 }, (_, i) => ({
+      ...app("1"),
+      id: `/fixture/Utility${i}.app`,
+      bundlePath: `/fixture/Utility${i}.app`,
+      bundleIdentifier: `org.example.utility${i}`,
+      sparkleFeedURL: `https://example.org/${i}/appcast.xml`
+    }));
+    const identity = { productID: 123, platform: "mac" as const, storefront: "us" };
+    const appProviderChecks = Object.fromEntries(
+      feeds.slice(0, 8).map((application, i) => [
+        application.id,
+        {
+          storefront: "us",
+          fingerprint: appProviderFingerprint(application),
+          status: "checked" as const,
+          discoveryCheckedAt: checkedAt,
+          ...(i === 6
+            ? { source: "appStore" as const, appStoreIdentity: identity }
+            : i === 7
+              ? { source: "homebrew" as const }
+              : { source: "sparkle" as const, sparkleFeedURL: application.sparkleFeedURL })
+        }
+      ])
+    );
+    const inventory = {
+      items: [],
+      outdatedDetectionSucceeded: true,
+      outdatedDetectionSucceededByKind: { formula: true, cask: true }
+    };
+    const brew = deferred<typeof inventory>();
+    const sparkle = deferred<void>();
+    const lookupOutcomes = vi.fn<AppStoreLookupClient["lookupOutcomes"]>(async (requests) =>
+      requests.map((request) => ({
+        type: "completed",
+        ...(request.bundleIdentifier.endsWith("8")
+          ? { providerFound: false }
+          : { providerFound: true, value: { remoteVersion: version("4"), appStoreItemID: 123 } })
+      }))
+    );
+    let active = 0;
+    let peak = 0;
+    const lookupSparkle = vi.fn<SparkleAppcastClient["lookupOutcome"]>(async () => {
+      active++;
+      peak = Math.max(active, peak);
+      try {
+        await sparkle.promise;
+        return {
+          type: "completed" as const,
+          value: { remoteVersion: version("3"), remoteBuildVersion: version("300") }
+        };
+      } finally {
+        active--;
+      }
+    });
+    const store = await makeStore(
+      {
+        scanner: { scanApplications: async () => feeds },
+        appStore: {
+          lookupOutcomes,
+          lookupOutcome: async () => ({ type: "completed" })
+        },
+        sparkle: { lookupOutcome: lookupSparkle },
+        homebrewInventory: { fetchInventory: () => brew.promise }
+      },
+      {},
+      { persisted: { ...defaultPersistedSnapshot(), apps: feeds, appProviderChecks } }
+    );
+    const refresh = store.refresh(false);
+    try {
+      await vi.waitFor(() => expect(lookupSparkle).toHaveBeenCalledTimes(4));
+      expect(lookupSparkle.mock.calls).toEqual(
+        feeds
+          .slice(0, 4)
+          .map((record) => [
+            record.sparkleFeedURL,
+            record.localVersion,
+            undefined,
+            expect.objectContaining({ force: true })
+          ])
+      );
+      expect(lookupOutcomes).toHaveBeenCalledOnce();
+      expect(store.getSnapshot().updates).toEqual([]);
+      brew.resolve(inventory);
+      await vi.waitFor(() => expect(lookupOutcomes).toHaveBeenCalledTimes(2));
+      expect(lookupSparkle).toHaveBeenCalledTimes(4);
+      expect(store.getSnapshot().isRefreshing).toBe(true);
+      sparkle.resolve();
+      await refresh;
+      expect(peak).toBe(4);
+      expect(lookupSparkle.mock.calls.map(([feed]) => feed).sort()).toEqual(
+        [...feeds.slice(0, 6), feeds[8]!].map((record) => record.sparkleFeedURL).sort()
+      );
+      const updates = store.getSnapshot().updates;
+      expect(updates).toHaveLength(9);
+      expect(
+        updates.filter((record) => record.source === "appStore").map((record) => record.appID)
+      ).toEqual([feeds[6]!.id, feeds[7]!.id]);
+      expect(store.getSnapshot().isRefreshing).toBe(false);
+    } finally {
+      brew.resolve(inventory);
+      sparkle.resolve();
+      await refresh;
+      await store.prepareToQuit();
+    }
+  });
+
+  it("does not dispatch queued early Sparkle checks after cancellation", async () => {
+    const signal = new AbortController();
+    const feeds = Array.from({ length: 8 }, (_, i) => ({
+      ...app("1"),
+      id: `/fixture/Utility${i}.app`,
+      sparkleFeedURL: `https://example.org/${i}/appcast.xml`
+    }));
+    const gate = deferred<void>();
+    const lookupOutcome = vi.fn(async () => {
+      await gate.promise;
+      return { type: "completed" as const };
+    });
+    const prepared = startIndependentSparkleLookups(
+      { sparkle: { lookupOutcome }, appStore: { lookupOutcome } },
+      {
+        apps: feeds,
+        now: new Date().toISOString(),
+        signal: signal.signal,
+        force: true,
+        isSelfApp: () => false
+      }
+    );
+    expect(lookupOutcome).toHaveBeenCalledTimes(4);
+    signal.abort();
+    gate.resolve();
+    await prepared?.drained;
+    expect(lookupOutcome).toHaveBeenCalledTimes(4);
+  });
 
   it.each(["Homebrew", "mas"] as const)(
     "continues checking apps and schedules automatic refresh after a rejected %s startup probe",
