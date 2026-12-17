@@ -261,6 +261,29 @@ describe("installed cask app ownership", () => {
     }
   );
 
+  it.each([true, false])(
+    "retains bundle-name fallback and rejects only an eligible competing copy (%s)",
+    async (eligibleDuplicate) => {
+      const root = await temporaryRoot();
+      const target = await bundle(root, "Installed", false);
+      const archive = await bundle(root, "Archive");
+      const items = await inventory(metadata());
+      const apps = (await new BundleScannerClient().scanApplications([root])).map((app) =>
+        app.bundlePath === archive && !eligibleDuplicate
+          ? { ...app, bundleIdentifier: "org.example.other" }
+          : app
+      );
+      const installed = apps.find((app) => app.bundlePath === target)!;
+      const caskIndex = caskIndexForInstalledItems(emptyHomebrewCaskIndex, items);
+      expect(canUseHomebrewAppUpdate(installed, "example", items, caskIndex, apps)).toBe(
+        !eligibleDuplicate
+      );
+      expect(reconcileHomebrewInventory(items, [], apps, caskIndex)[0]!.appID).toBe(
+        eligibleDuplicate ? undefined : installed.id
+      );
+    }
+  );
+
   it("retains a package row when installed targets are absent from the scan", async () => {
     const root = await temporaryRoot();
     const target = await bundle(root, "Installed");

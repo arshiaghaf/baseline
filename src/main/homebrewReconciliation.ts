@@ -592,9 +592,11 @@ function matchingHomebrewApp(
   preferredAppID?: string,
   ownershipApps: AppRecord[] = apps
 ): AppRecord | undefined {
+  if (!caskEntry) return undefined;
+  const matchesEntry = caskEntryMatcher(caskEntry);
   const matches = (app: AppRecord) =>
-    (!isSelfApp?.(app) || Boolean(caskEntry && installedCaskIdentifiesSelf(app, caskEntry))) &&
-    Boolean(caskEntry && appHasUniqueCaskMatch(app, caskEntry, ownershipApps));
+    (!isSelfApp?.(app) || installedCaskIdentifiesSelf(app, caskEntry)) &&
+    appHasUniqueCaskMatch(app, caskEntry, ownershipApps, matchesEntry);
   // A previous app link or update is not stronger than current installed evidence.
   // Ambiguous copies retain an independent package row. Distinct apps shipped
   // by one cask can each retain their proven update route.
@@ -618,50 +620,38 @@ export function installedCaskIdentifiesSelf(app: AppRecord, entry: HomebrewCaskE
 function appHasUniqueCaskMatch(
   app: AppRecord,
   entry: HomebrewCaskEntry,
-  apps: AppRecord[]
+  apps: AppRecord[],
+  matches = caskEntryMatcher(entry)
 ): boolean {
-  if (!appMatchesCaskEntry(app, entry)) return false;
+  if (!matches(app)) return false;
   if (entry.installedAppPaths?.length) return true;
+  const identifier = app.bundleIdentifier?.toLowerCase();
+  const name = normalizedAppBundleName(app.bundlePath);
   return !apps.some((other) => {
-    if (other.id === app.id || isMacOSManagedApp(other) || !appMatchesCaskEntry(other, entry))
-      return false;
+    if (other.id === app.id || isMacOSManagedApp(other)) return false;
     // Multiple distinct artifacts are valid; two copies of the same app are not
     // distinguishable by bundle metadata alone.
-    return app.bundleIdentifier && other.bundleIdentifier
-      ? app.bundleIdentifier.toLowerCase() === other.bundleIdentifier.toLowerCase()
-      : normalizedAppBundleName(app.bundlePath) === normalizedAppBundleName(other.bundlePath);
+    const sameApp =
+      identifier && other.bundleIdentifier
+        ? identifier === other.bundleIdentifier.toLowerCase()
+        : name === normalizedAppBundleName(other.bundlePath);
+    return sameApp && matches(other);
   });
 }
 
-function appMatchesCaskEntry(app: AppRecord, caskEntry: HomebrewCaskEntry | undefined): boolean {
-  if (!caskEntry) {
-    return true;
+function caskEntryMatcher(entry: HomebrewCaskEntry): (app: AppRecord) => boolean {
+  if (entry.installedAppPaths?.length) {
+    const installedPaths = new Set(entry.installedAppPaths.map((target) => path.resolve(target)));
+    return (app) => installedPaths.has(path.resolve(app.canonicalBundlePath ?? app.bundlePath));
   }
-
-  if (caskEntry.installedAppPaths?.length) {
-    return caskEntry.installedAppPaths.some(
-      (target) => path.resolve(target) === path.resolve(app.canonicalBundlePath ?? app.bundlePath)
-    );
-  }
-
-  const bundleIdentifiers = new Set(
-    caskEntry.bundleIdentifiers.map((identifier) => identifier.toLowerCase())
-  );
-  const bundleIdentifier = app.bundleIdentifier?.toLowerCase();
-  if (bundleIdentifier && bundleIdentifiers.size > 0) {
-    return bundleIdentifiers.has(bundleIdentifier);
-  }
-  const matchesAppBundleName = new Set(caskEntry.appBundleNames).has(
-    normalizedAppBundleName(app.bundlePath)
-  );
-  const inferredBundleIdentifiers = new Set(
-    (caskEntry.inferredBundleIdentifiers ?? []).map((identifier) => identifier.toLowerCase())
-  );
-  if (bundleIdentifier && inferredBundleIdentifiers.has(bundleIdentifier)) {
-    return matchesAppBundleName;
-  }
-
-  return matchesAppBundleName;
+  const identifiers = new Set(entry.bundleIdentifiers.map((id) => id.toLowerCase()));
+  const names = new Set(entry.appBundleNames);
+  return (app) => {
+    const identifier = app.bundleIdentifier?.toLowerCase();
+    return identifier && identifiers.size > 0
+      ? identifiers.has(identifier)
+      : names.has(normalizedAppBundleName(app.bundlePath));
+  };
 }
 
 function matchingHomebrewAppIcon(
