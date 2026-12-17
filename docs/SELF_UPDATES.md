@@ -9,7 +9,7 @@ check supersedes an earlier response. Failed checks offer retry or the release p
 ## Distribution and trust
 
 Normal builds embed the approved public key in `native/self-updater/publisher.json`
-and include unmodified upstream Sparkle 2.10.1. Sparkle's standard native update
+and include unmodified upstream Sparkle 2.11.0. Sparkle's standard native update
 window owns download progress, verification, installation and relaunch. Baseline
 does not implement archive extraction or application replacement. Installing
 dependencies, running tests and building never create keys or publish releases.
@@ -159,7 +159,7 @@ integrity and compatibility; a passing fixture does not establish notarization.
 ## Redirect transport boundary
 
 The helper validates the fixed HTTPS feed and the signed enclosure's initial HTTPS
-URL. Pinned Sparkle 2.10.1 uses the system's default `NSURLSession` downloader and
+URL. Pinned Sparkle 2.11.0 uses the system's default `NSURLSession` downloader and
 does not implement a custom redirect or authentication-challenge delegate. The
 helper adds no App Transport Security exceptions or certificate-trust bypass.
 Redirect transport follows macOS policy; this integration does not independently
@@ -172,6 +172,6 @@ verify authentication of the final bytes, not a production TLS downgrade scenari
 Sources: [Sparkle setup](https://sparkle-project.org/documentation/),
 [security settings](https://sparkle-project.org/documentation/customization/),
 [programmatic API](https://sparkle-project.org/documentation/programmatic-setup/),
-[pinned downloader](https://github.com/sparkle-project/Sparkle/blob/2.10.1/Downloader/SPUDownloader.m),
+[pinned downloader](https://github.com/sparkle-project/Sparkle/blob/2.11.0/Downloader/SPUDownloader.m),
 [Apple transport security](https://developer.apple.com/documentation/bundleresources/information-property-list/nsapptransportsecurity),
-[upstream release](https://github.com/sparkle-project/Sparkle/releases/tag/2.10.1).
+[upstream release](https://github.com/sparkle-project/Sparkle/releases/tag/2.11.0).
