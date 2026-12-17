@@ -9,6 +9,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   readdirSync,
   rmSync,
   statSync,
@@ -19,10 +20,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 
-it.skipIf(process.platform !== "darwin")(
-  "refreshes tools from the pinned archive without rewriting it or exposing failed extractions",
-  () => {
-    const root = mkdtempSync(path.join(tmpdir(), "baseline-prepare-"));
+it.skipIf(process.platform !== "darwin").each(["ordinary", "rollback", "concurrent"])(
+  "prepares pinned tools safely (%s)",
+  (scenario) => {
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "baseline-prepare-")));
     try {
       const cache = path.join(root, "node_modules/.cache/baseline-sparkle/1");
       const archive = path.join(cache, "Sparkle.tar.xz");
@@ -51,7 +52,8 @@ it.skipIf(process.platform !== "darwin")(
             url: `data:application/octet-stream;base64,${data.toString("base64")}`
           })
         );
-      const prepare = () => spawnSync(process.execPath, [script], { encoding: "utf8" });
+      const prepare = (...flags: string[]) =>
+        spawnSync(process.execPath, [...flags, script], { encoding: "utf8" });
       const data = execFileSync("/usr/bin/tar", ["-cJf", "-", "-C", path.join(root, "input"), "."]);
       pin(data);
       expect(prepare().status).toBe(0);
@@ -61,6 +63,51 @@ it.skipIf(process.platform !== "darwin")(
       expect(prepare().status).toBe(0);
       expect(statSync(archive).mtimeMs).toBe(1000);
       expect(readFileSync(tool, "utf8")).toBe("bin/sign_update");
+      if (scenario !== "ordinary") {
+        const inject = path.join(root, "inject.mjs");
+        // Run the actual prep entry point. Interleave a second successful
+        // invocation or throw at the exact final rename, with no sleeps.
+        writeFileSync(
+          inject,
+          `
+          import fs from "node:fs/promises";
+          import path from "node:path";
+          import { execFileSync } from "node:child_process";
+          import { syncBuiltinESMExports } from "node:module";
+          const original = fs.rename;
+          fs.rename = async (source, destination) => {
+            if (path.basename(source) === "upstream" && destination === ${JSON.stringify(output)}) {
+              if (${scenario === "concurrent"}) {
+                execFileSync(process.execPath, [${JSON.stringify(script)}]);
+              } else {
+                throw new Error("Injected final rename failure");
+              }
+            }
+            return original(source, destination);
+          };
+          syncBuiltinESMExports();
+        `
+        );
+        // Mark the old tree so assertions distinguish it from either newly
+        // prepared tree. The archive is unchanged throughout.
+        writeFileSync(path.join(output, "previous-generation"), "previous");
+        const result = prepare("--import", inject);
+        expect(result.status).not.toBe(0);
+        expect(readFileSync(tool, "utf8")).toBe("bin/sign_update");
+        if (scenario === "rollback") {
+          expect(result.stderr).toContain("Injected final rename failure");
+          expect(readFileSync(path.join(output, "previous-generation"), "utf8")).toBe("previous");
+          expect(readdirSync(cache).sort()).toEqual(["Sparkle.tar.xz", "upstream"]);
+        } else {
+          expect(result.stderr).toContain("Previous tools retained");
+          const staging = readdirSync(cache).find((name) => name.startsWith(".prepare-"));
+          expect(staging).toBeDefined();
+          expect(
+            readFileSync(path.join(cache, staging!, "previous/previous-generation"), "utf8")
+          ).toBe("previous");
+        }
+        return;
+      }
       writeFileSync(archive, "invalid");
       expect(prepare().stderr).toContain("checksum");
       pin(Buffer.from("invalid"));

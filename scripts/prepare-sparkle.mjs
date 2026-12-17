@@ -52,6 +52,8 @@ if (createHash("sha256").update(bytes).digest("hex") !== upstream.sha256) {
 // unpacking upstream debug symbols or the sample app into every checkout.
 const staging = await mkdtemp(path.join(cache, ".prepare-"));
 const extracted = path.join(cache, "upstream");
+const previous = path.join(staging, "previous");
+let preservePrevious = false;
 try {
   const fresh = path.join(staging, "upstream");
   await mkdir(fresh);
@@ -69,13 +71,33 @@ try {
     await rename(pending, archive);
   }
   // Move the previous tree aside only once extraction has succeeded.
+  // As before, prepare and consume from a dedicated checkout when concurrent
+  // signing or tests might otherwise read the shared extraction.
   try {
-    await rename(extracted, path.join(staging, "previous"));
+    await rename(extracted, previous);
+    preservePrevious = true;
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }
-  await rename(fresh, extracted);
+  try {
+    await rename(fresh, extracted);
+    preservePrevious = false;
+  } catch (error) {
+    if (preservePrevious) {
+      try {
+        await rename(previous, extracted);
+        preservePrevious = false;
+      } catch (restoreError) {
+        throw new AggregateError(
+          [error, restoreError],
+          `Could not publish or restore Sparkle tools. Previous tools retained at ${previous}.`,
+          { cause: restoreError }
+        );
+      }
+    }
+    throw error;
+  }
 } finally {
-  await rm(staging, { recursive: true, force: true });
+  if (!preservePrevious) await rm(staging, { recursive: true, force: true });
 }
 console.log(`Prepared verified upstream Sparkle ${upstream.version} at ${extracted}`);
