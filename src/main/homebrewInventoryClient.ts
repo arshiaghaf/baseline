@@ -15,6 +15,7 @@ import { homebrewConfigurationBlockedMessage } from "./homebrewConfiguration";
 import { HomebrewCaskClient } from "./homebrewCaskClient";
 import { homebrewCommandToken } from "../shared/homebrewIdentity";
 import { installedInfoSection } from "./homebrewInstalledInfo";
+import { uniqueHomebrewEntries } from "./homebrewUniqueIndex";
 import {
   buildInstalledMetadata,
   type HomebrewInstalledMetadata
@@ -426,11 +427,13 @@ async function applyInstalledCaskMetadata(
     /* Missing metadata must not borrow an unrelated public catalogue entry. */
   }
   const client = new HomebrewCaskClient();
+  const installed = uniqueHomebrewEntries(casks, (raw) =>
+    typeof raw?.token === "string" && raw.installed != null ? [raw.token] : []
+  );
   let verified = true;
   for (const item of items) {
     if (item.kind !== "cask") continue;
-    const matches = casks.filter((cask) => cask?.token === item.token && cask.installed != null);
-    const raw = matches.length === 1 ? matches[0] : undefined;
+    const raw = installed(item.token);
     let entry: HomebrewCaskEntry | undefined;
     try {
       entry = raw
@@ -490,19 +493,25 @@ function applyInstalledFormulaMetadata(
   } catch {
     /* Outdated parsing status is reported separately. */
   }
+  const installed = uniqueHomebrewEntries(formulae, (raw) => {
+    if (!Array.isArray(raw?.installed) || !raw.installed.length) return [];
+    const names: (string | undefined)[] = [typeof raw.name === "string" ? raw.name : undefined];
+    const tapPrefix = typeof raw.tap === "string" ? `${raw.tap}/` : undefined;
+    for (const alias of Array.isArray(raw.oldnames) ? raw.oldnames : []) {
+      if (typeof alias !== "string") continue;
+      names.push(alias);
+      if (tapPrefix && alias.startsWith(tapPrefix)) names.push(alias.slice(tapPrefix.length));
+    }
+    return names;
+  });
+  const targets = uniqueHomebrewEntries(outdated, (raw) => {
+    const key = raw?.full_name ?? raw?.name;
+    return typeof key === "string" ? [key] : [];
+  });
   let verified = true;
   for (const item of items) {
     if (item.kind !== "formula") continue;
-    const matches = formulae.filter(
-      (raw) =>
-        Array.isArray(raw?.installed) &&
-        raw.installed.length > 0 &&
-        (raw.name === item.token ||
-          (Array.isArray(raw.oldnames) &&
-            (raw.oldnames.includes(item.token) ||
-              raw.oldnames.includes(`${raw.tap}/${item.token}`))))
-    );
-    const raw = matches.length === 1 ? matches[0] : undefined;
+    const raw = installed(item.token);
     const identity =
       raw &&
       typeof raw.name === "string" &&
@@ -528,10 +537,7 @@ function applyInstalledFormulaMetadata(
     item.fullToken = identity.fullName;
     item.tap = identity.tap;
     // Match the proven full name, never strip taps from an outdated record.
-    const targets = outdated.filter(
-      (entry) => (entry?.full_name ?? entry?.name) === identity.fullName
-    );
-    const target = targets.length === 1 ? targets[0] : undefined;
+    const target = targets(identity.fullName);
     item.isOutdated = Boolean(target);
     item.latestVersion = target ? version(currentVersion(target, "formula")) : undefined;
     item.releaseDate = target ? parseReleaseDate(target) : undefined;

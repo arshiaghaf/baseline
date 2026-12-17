@@ -5,6 +5,7 @@ import type { HomebrewManagedItem, HomebrewManagedItemKind } from "../shared/dom
 import { homebrewCommandToken } from "../shared/homebrewIdentity";
 import { isValidHomebrewToken } from "../shared/security";
 import type { CommandResult } from "./commandRunner";
+import { uniqueHomebrewEntries } from "./homebrewUniqueIndex";
 
 export type HomebrewInstalledDependency = {
   kind: HomebrewManagedItemKind;
@@ -66,19 +67,27 @@ export function buildInstalledMetadata(
 ): Record<string, HomebrewInstalledMetadata> {
   const formulae = entries(formulaInfo, "formulae");
   const casks = entries(caskInfo, "casks");
+  const formulaFor = uniqueHomebrewEntries(formulae, (raw) => [
+    installedKey(raw.name, raw.full_name, raw.tap)
+  ]);
+  const caskFor = uniqueHomebrewEntries(casks, (raw) => [
+    installedKey(raw.token, raw.full_token, raw.tap)
+  ]);
   const result: Record<string, HomebrewInstalledMetadata> = {};
   for (const item of items) {
     const identity = homebrewCommandToken(item);
     if (!identity) continue;
-    const matches = (item.kind === "formula" ? formulae : casks).filter((raw) =>
+    const key =
       item.kind === "formula"
-        ? raw.full_name === item.formulaIdentity?.fullName &&
-          raw.name === item.formulaIdentity?.name &&
-          raw.tap === item.formulaIdentity?.tap
-        : raw.token === item.token && raw.full_token === item.fullToken && raw.tap === item.tap
-    );
-    if (matches.length !== 1) continue;
-    const raw = matches[0];
+        ? installedKey(
+            item.formulaIdentity?.name,
+            item.formulaIdentity?.fullName,
+            item.formulaIdentity?.tap
+          )
+        : installedKey(item.token, item.fullToken, item.tap);
+    const raw =
+      key === undefined ? undefined : item.kind === "formula" ? formulaFor(key) : caskFor(key);
+    if (!raw) continue;
     const installedReceipts: HomebrewInstalledMetadata["installedReceipts"] =
       item.kind === "formula" && Array.isArray(raw.installed)
         ? raw.installed.flatMap((receipt: unknown) => {
@@ -153,6 +162,11 @@ export function buildInstalledMetadata(
     metadata.installedDependents = [...new Set(metadata.installedDependents)].sort();
   }
   return result;
+}
+
+function installedKey(token: unknown, full: unknown, tap: unknown): string | undefined {
+  if (typeof token !== "string" || typeof full !== "string" || typeof tap !== "string") return;
+  return JSON.stringify([token, full, tap]);
 }
 
 function entries(result: CommandResult, key: string): any[] {
