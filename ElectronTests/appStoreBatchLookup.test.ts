@@ -567,12 +567,28 @@ describe("App Store batching and lifecycle", () => {
         : response(identifiers(new URL(input)).map((id) => entry(Number(id))));
     });
     vi.stubGlobal("fetch", fetch);
-    const result = await settle(
-      new AppStoreLookupClient().lookupOutcomes(
+    let settled = false;
+    const task = new AppStoreLookupClient()
+      .lookupOutcomes(
         Array.from({ length: 70 }, (_, i) => request(i + 1)),
         { force: true }
       )
-    );
+      .then((outcomes) => {
+        settled = true;
+        return outcomes;
+      });
+    try {
+      await vi.advanceTimersByTimeAsync(3999);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      // The next provider slot was 6.2 s from start. A 429 at 4 s makes
+      // the remaining queued requests fail now, without discarding successes.
+      expect(settled).toBe(true);
+    } finally {
+      await vi.runAllTimersAsync();
+      await task;
+    }
+    const result = await task;
     expect(starts).toHaveLength(2);
     expect(starts[1]! - starts[0]!).toBe(3100);
     expect(result.filter((outcome) => outcome.type === "completed" && outcome.value)).toHaveLength(

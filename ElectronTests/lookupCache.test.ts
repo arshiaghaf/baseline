@@ -95,6 +95,94 @@ describe("remote lookup metadata scheduling", () => {
     }
   );
 
+  it.each(["0", "1", "3"])(
+    "preserves queued work when Retry-After %s ends before its dispatch slot",
+    async (header) => {
+      vi.useFakeTimers();
+      const cache = new LookupCache(3100);
+      const load = vi.fn(async () => Buffer.from("metadata"));
+      await cache.get(url, load);
+      const second = cache.get(`${url}/second`, load);
+      try {
+        await vi.advanceTimersByTimeAsync(100);
+        cache.backoff(url, header);
+        await vi.advanceTimersByTimeAsync(2999);
+        expect(load).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(1);
+        expect((await second).toString()).toBe("metadata");
+        expect(load).toHaveBeenCalledTimes(2);
+      } finally {
+        await vi.runAllTimersAsync();
+        await Promise.allSettled([second]);
+      }
+    }
+  );
+
+  it("releases only the backed-off host and never shortens its current pause", async () => {
+    vi.useFakeTimers();
+    const cache = new LookupCache(3100);
+    const load = vi.fn(async () => Buffer.from("metadata"));
+    const other = "https://other.example.com/feed";
+    await cache.get(url, load);
+    await cache.get(other, load);
+    const blocked = cache.get(`${url}/blocked`, load);
+    const rejected = expect(blocked).rejects.toThrow("temporarily paused");
+    let independentFinished = false;
+    const independent = cache.get(other, load, { force: true }).then(() => {
+      independentFinished = true;
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(100);
+      cache.backoff(url, "5");
+      await vi.advanceTimersByTimeAsync(0);
+      await rejected;
+      expect(independentFinished).toBe(false);
+      cache.backoff(`${url}/another-key`, "9");
+      await vi.advanceTimersByTimeAsync(100);
+      cache.backoff(url, "1");
+      await vi.advanceTimersByTimeAsync(2900);
+      await independent;
+      expect(independentFinished).toBe(true);
+      await vi.advanceTimersByTimeAsync(5999);
+      await expect(cache.get(url, load, { force: true })).rejects.toThrow("temporarily paused");
+      await vi.advanceTimersByTimeAsync(1);
+      await cache.get(url, load, { force: true });
+      expect(load).toHaveBeenCalledTimes(4);
+    } finally {
+      await vi.runAllTimersAsync();
+      await Promise.allSettled([blocked, independent]);
+    }
+  });
+
+  it("lets a waiting consumer abort independently before the host pause rejects its coalesced request", async () => {
+    vi.useFakeTimers();
+    const cache = new LookupCache(3100);
+    const load = vi.fn(async () => Buffer.from("metadata"));
+    await cache.get(url, load);
+    const controller = new AbortController();
+    const target = `${url}/shared`;
+    const cancelled = cache.get(target, load, { signal: controller.signal });
+    const cancellation = expect(cancelled).rejects.toThrow("consumer left");
+    const shared = cache.get(target, load);
+    const rejected = expect(shared).rejects.toThrow("temporarily paused");
+    try {
+      await vi.advanceTimersByTimeAsync(100);
+      controller.abort(new Error("consumer left"));
+      await cancellation;
+      cache.backoff(url, "5");
+      await vi.advanceTimersByTimeAsync(0);
+      await rejected;
+      expect(vi.getTimerCount()).toBe(0);
+      expect(load).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect((await cache.get(target, load)).toString()).toBe("metadata");
+      expect(load).toHaveBeenCalledTimes(2);
+    } finally {
+      await vi.runAllTimersAsync();
+      await Promise.allSettled([cancelled, shared]);
+    }
+  });
+
   it("shares in-flight source requests and caches successful metadata across consumers", async () => {
     const cache = new LookupCache(0);
     const load = vi.fn(async () => Buffer.from("metadata"));
