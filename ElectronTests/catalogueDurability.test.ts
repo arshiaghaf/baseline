@@ -92,6 +92,42 @@ describe("durable catalogue records", () => {
     expect(second.parse).toHaveBeenCalledTimes(1);
   });
 
+  it("reuses exact 200 bytes, but persists fresh validators and reparses changed content", async () => {
+    const network = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(live());
+    const { cache, parse } = fixture();
+    const first = await cache.fetch();
+    vi.advanceTimersByTime(tenMinutes);
+    network.mockResolvedValueOnce(live('["first"]', { etag: '"two"' }));
+    expect(await cache.fetch({ force: true })).toBe(first);
+    expect(parse).toHaveBeenCalledTimes(1);
+    expect(cache.status.checkedAt).toBe("2026-10-09T12:10:00.000Z");
+
+    const restarted = fixture();
+    expect(await restarted.cache.fetch()).toEqual(first);
+    expect(network).toHaveBeenCalledTimes(2);
+    network.mockResolvedValueOnce(live('["third"]', { etag: '"two"' }));
+    expect(await restarted.cache.fetch({ force: true })).toEqual(["third"]);
+    expect(network).toHaveBeenLastCalledWith(
+      url,
+      expect.objectContaining({ headers: { "If-None-Match": '"two"' } })
+    );
+    expect(restarted.parse).toHaveBeenCalledTimes(2);
+  });
+
+  it("clears the previous durable record when a 304 metadata renewal cannot be saved", async () => {
+    const network = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(live());
+    const storage = new FileCatalogueStorage(root, "formula");
+    const { cache } = fixture(storage);
+    await cache.fetch();
+    vi.spyOn(storage, "save").mockRejectedValueOnce(new Error("disk full"));
+    network.mockResolvedValueOnce(new Response(null, { status: 304, headers: { etag: '"new"' } }));
+    expect(await cache.fetch({ force: true })).toEqual(["first"]);
+    expect(await readdir(root)).toEqual([]);
+    network.mockRejectedValueOnce(new Error("offline"));
+    expect(await fixture().cache.fetch()).toEqual([]);
+    expect(network).toHaveBeenLastCalledWith(url, expect.objectContaining({ headers: {} }));
+  });
+
   it("serves bounded stale data offline after restart, without refreshing its checked time", async () => {
     const network = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(live());
     await fixture().cache.fetch();

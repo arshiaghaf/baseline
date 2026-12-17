@@ -3,7 +3,14 @@
 
 export type LookupRequestOptions = { signal?: AbortSignal; force?: boolean };
 type Pending = { controller: AbortController; consumers: Set<symbol>; task: Promise<Buffer> };
-type HostSlot = { tail: Promise<void>; nextStart: number; queued: number; pauseUntil: number };
+type HostSlot = {
+  tail: Promise<void>;
+  nextStart: number;
+  queued: number;
+  pauseUntil: number;
+  interruptWait?: () => void;
+};
+const pauseError = () => new Error("Source requests are temporarily paused");
 
 // Cache source metadata, not the answer for an installed version. Callers
 // compare cached metadata with the newly scanned version on every lookup.
@@ -44,6 +51,10 @@ export class LookupCache {
       performance.now() +
         (Number.isFinite(delay) ? Math.max(0, Math.min(24 * 60 * 60 * 1000, delay)) : 60_000)
     );
+    // A long Retry-After already invalidates the forthcoming start slot.
+    // Don't leave the caller sleeping until that slot just to report failure.
+    // A short pause may expire before the slot, so let that work continue.
+    if (slot.pauseUntil > Math.ceil(slot.nextStart)) slot.interruptWait?.();
   }
 
   async get(
@@ -132,13 +143,11 @@ export class LookupCache {
       .catch(() => undefined)
       .then(async () => {
         signal.throwIfAborted();
-        if (performance.now() < slot.pauseUntil)
-          throw new Error("Source requests are temporarily paused");
+        if (performance.now() < slot.pauseUntil) throw pauseError();
         const wait = Math.max(0, slot.nextStart - performance.now());
-        if (wait > 0) await waitForSlot(Math.ceil(wait), signal);
+        if (wait > 0) await waitForSlot(slot, Math.ceil(wait), signal);
         signal.throwIfAborted();
-        if (performance.now() < slot.pauseUntil)
-          throw new Error("Source requests are temporarily paused");
+        if (performance.now() < slot.pauseUntil) throw pauseError();
         slot.nextStart = performance.now() + this.minIntervalMS;
       });
     slot.tail = ready.catch(() => undefined);
@@ -173,16 +182,25 @@ export class LookupCache {
   }
 }
 
-function waitForSlot(ms: number, signal: AbortSignal): Promise<void> {
+function waitForSlot(slot: HostSlot, ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
-    const timer = setTimeout(() => {
+    const cleanup = () => {
+      clearTimeout(timer);
       signal.removeEventListener("abort", abort);
+      slot.interruptWait = undefined;
+    };
+    const abort = () => {
+      cleanup();
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      cleanup();
       resolve();
     }, ms);
-    const abort = () => {
-      clearTimeout(timer);
-      reject(signal.reason);
+    slot.interruptWait = () => {
+      cleanup();
+      reject(pauseError());
     };
     signal.addEventListener("abort", abort, { once: true });
   });

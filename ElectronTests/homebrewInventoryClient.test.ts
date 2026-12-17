@@ -263,9 +263,13 @@ describe("HomebrewInventoryClient", () => {
     expect(result.warning).toContain("Installed formula identity could not be verified");
   });
 
-  it.each(["old-tool", "example/tools/old-tool"])(
+  it.each([
+    [["old-tool"]],
+    [["example/tools/old-tool"]],
+    [["old-tool", "example/tools/old-tool", "old-tool"]]
+  ])(
     "preserves a historical rack ID for an installed formula rename alias %s",
-    async (oldName) => {
+    async (oldNames) => {
       commandMock.results.set("list --formula --versions", {
         success: true,
         status: 0,
@@ -280,7 +284,7 @@ describe("HomebrewInventoryClient", () => {
               name: "new-tool",
               full_name: "example/tools/new-tool",
               tap: "example/tools",
-              oldnames: [oldName],
+              oldnames: oldNames,
               installed: [{ version: "1" }]
             }
           ]
@@ -303,6 +307,44 @@ describe("HomebrewInventoryClient", () => {
       expect(homebrewCommandToken(item)).toBe("example/tools/new-tool");
     }
   );
+
+  it("does not authorize a formula when separate records claim the same rack alias", async () => {
+    commandMock.results.set("list --formula --versions", {
+      success: true,
+      status: 0,
+      output: "old-tool 1\n"
+    });
+    commandMock.results.set("info --formula --installed --json=v2", {
+      success: true,
+      status: 0,
+      output: JSON.stringify({
+        formulae: [
+          {
+            name: "replacement-one",
+            full_name: "example/tools/replacement-one",
+            tap: "example/tools",
+            oldnames: ["old-tool"],
+            installed: [{ version: "1" }]
+          },
+          {
+            name: "replacement-two",
+            full_name: "other/tools/replacement-two",
+            tap: "other/tools",
+            oldnames: ["other/tools/old-tool"],
+            installed: [{ version: "1" }]
+          }
+        ]
+      })
+    });
+    const { HomebrewInventoryClient } = await import("../src/main/homebrewInventoryClient");
+    const result = await new HomebrewInventoryClient().fetchInventory();
+    expect(result.items.find((item) => item.id === "formula:old-tool")).toMatchObject({
+      isOutdated: false,
+      latestVersion: undefined
+    });
+    expect(result.installedMetadataByItemID?.["formula:old-tool"]).toBeUndefined();
+    expect(result.warning).toContain("Installed formula identity could not be verified");
+  });
 
   it("retains pin status for current casks and accepts older Homebrew without a pin field", async () => {
     const { HomebrewInventoryClient } = await import("../src/main/homebrewInventoryClient");

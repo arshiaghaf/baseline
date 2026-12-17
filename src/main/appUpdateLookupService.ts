@@ -38,6 +38,7 @@ type LookupInput = {
   forceAppDiscovery?: boolean;
   previousChecks?: Record<string, AppProviderCheck>;
   homebrewVersionCheckSucceeded?: boolean;
+  preparedAppleLookups?: PreparedAppleLookups;
   onProgress?: (checks: Record<string, AppProviderCheck>, updates: UpdateRecord[]) => void;
   signal: AbortSignal;
   isCurrent: () => boolean;
@@ -50,6 +51,134 @@ type LookupInput = {
     apps?: AppRecord[]
   ) => boolean;
 };
+
+type ApplePlanInput = Pick<
+  LookupInput,
+  "apps" | "previousChecks" | "now" | "force" | "forceAppDiscovery" | "signal" | "isSelfApp"
+>;
+type AppleClient = LookupClients["appStore"];
+type AppleRequest = Parameters<NonNullable<AppleClient["lookupOutcomes"]>>[0][number];
+type AppleOutcome = Awaited<ReturnType<AppleClient["lookupOutcome"]>>;
+
+type PreparedAppleLookups = {
+  client: AppleClient;
+  entries: ReadonlyMap<string, Promise<AppleOutcome>>;
+  drained: Promise<void>;
+};
+
+function appleLookupPlan(appStore: AppleClient, input: ApplePlanInput) {
+  const storefront = appStore.storefront ?? "us";
+  const previousFor = (app: AppRecord) => {
+    const previous = input.previousChecks?.[app.id];
+    return previous?.fingerprint === appProviderFingerprint(app) &&
+      previous.storefront === storefront
+      ? previous
+      : undefined;
+  };
+  const discoveryDue = (app: AppRecord) => {
+    const previous = previousFor(app);
+    if (
+      input.forceAppDiscovery ||
+      !previous ||
+      previous.status === "failed" ||
+      previous.status === "pending"
+    )
+      return true;
+    const searched = Date.parse(previous.discoveryCheckedAt ?? "");
+    const age = Date.parse(input.now) - searched;
+    return !Number.isFinite(age) || age < 0 || age >= 6 * 60 * 60 * 1000;
+  };
+  const eligibleForApple = (app: AppRecord) =>
+    Boolean(app.bundleIdentifier && (!app.isIOSAppOnMac || app.hasAppStoreEvidence === true));
+  const requestFor = (app: AppRecord): AppleRequest => ({
+    bundleIdentifier: app.bundleIdentifier!,
+    localVersion: app.localVersion,
+    platform: app.isIOSAppOnMac ? ("ios" as const) : ("mac" as const),
+    identity: discoveryDue(app) ? undefined : previousFor(app)?.appStoreIdentity
+  });
+  const groups = (
+    apps: AppRecord[],
+    homebrewAlternative: (app: AppRecord) => boolean | undefined
+  ) => {
+    const known: AppRecord[] = [];
+    const discovery: AppRecord[] = [];
+    let waitsForHomebrew = false;
+    for (const app of apps) {
+      if (!eligibleForApple(app)) continue;
+      const previous = previousFor(app);
+      if (previous?.appStoreIdentity) known.push(app);
+      // A matching Apple record can omit its product ID. Keep checking by
+      // bundle until it has a durable identity instead of deferring that source.
+      else if (previous?.source === "appStore" || discoveryDue(app)) discovery.push(app);
+      else if (
+        input.force &&
+        !(previous?.sparkleFeedURL && previous.sparkleFeedURL === app.sparkleFeedURL)
+      ) {
+        if (previous?.source !== "homebrew") discovery.push(app);
+        else {
+          const alternative = homebrewAlternative(app);
+          if (alternative === undefined) waitsForHomebrew = true;
+          else if (!alternative) discovery.push(app);
+        }
+      }
+    }
+    return { known, discovery, waitsForHomebrew };
+  };
+  return { storefront, previousFor, requestFor, groups };
+}
+
+function startAppleBatch(client: AppleClient, requests: AppleRequest[], input: ApplePlanInput) {
+  const deferred = requests.map(() => {
+    let resolve!: (outcome: AppleOutcome) => void;
+    const result = new Promise<AppleOutcome>((done) => {
+      resolve = done;
+    });
+    return { result, resolve };
+  });
+  const drained = client.lookupOutcomes!(requests, {
+    signal: input.signal,
+    force: Boolean(input.force || input.forceAppDiscovery),
+    onOutcome: (index, outcome) => deferred[index]?.resolve(outcome)
+  })
+    .catch(() => [])
+    .then((outcomes) => {
+      // Injected clients need not stream. Settle every waiter on final return.
+      deferred.forEach((entry, index) =>
+        entry.resolve(outcomes[index] ?? { type: "transientFailure" })
+      );
+    });
+  return { results: deferred.map(({ result }) => result), drained };
+}
+
+function lookupKey(app: AppRecord, request: AppleRequest) {
+  // If inputs changed during the overlap, never reuse their earlier results.
+  return JSON.stringify([app.id, appProviderFingerprint(app), request]);
+}
+
+/** Start whole batches whose membership does not depend on live Homebrew evidence. */
+export function startIndependentAppleLookups(
+  client: AppleClient,
+  input: ApplePlanInput
+): PreparedAppleLookups | undefined {
+  if (!client.lookupOutcomes || input.signal.aborted) return undefined;
+  const plan = appleLookupPlan(client, input);
+  const { known, discovery, waitsForHomebrew } = plan.groups(
+    input.apps.filter((app) => !input.isSelfApp(app) && !isMacOSManagedApp(app)),
+    () => undefined
+  );
+  const entries = new Map<string, Promise<AppleOutcome>>();
+  const tasks: Promise<void>[] = [];
+  // Keep the exact batch boundary when a Homebrew-owned app might join discovery.
+  for (const group of waitsForHomebrew ? [known] : [known, discovery]) {
+    if (!group.length) continue;
+    const requests = group.map(plan.requestFor);
+    const { results, drained } = startAppleBatch(client, requests, input);
+    tasks.push(drained);
+    group.forEach((app, index) => entries.set(lookupKey(app, requests[index]!), results[index]!));
+  }
+  if (!tasks.length) return undefined;
+  return { client, entries, drained: Promise.all(tasks).then(() => undefined) };
+}
 
 /** Returns undefined when a superseded generation must not commit its partial results. */
 export async function lookupAppUpdates(
@@ -80,14 +209,7 @@ export async function lookupAppUpdates(
       }
     }, 50);
   };
-  const storefront = clients.appStore.storefront ?? "us";
-  const previousFor = (app: AppRecord) => {
-    const previous = input.previousChecks?.[app.id];
-    return previous?.fingerprint === appProviderFingerprint(app) &&
-      previous.storefront === storefront
-      ? previous
-      : undefined;
-  };
+  const { storefront, previousFor, requestFor, groups } = appleLookupPlan(clients.appStore, input);
   for (const app of apps) {
     const previous = input.previousUpdates.get(app.id);
     if (
@@ -120,28 +242,9 @@ export async function lookupAppUpdates(
   }
   publish();
 
-  const discoveryDue = (app: AppRecord) => {
-    const previous = previousFor(app);
-    if (
-      input.forceAppDiscovery ||
-      !previous ||
-      previous.status === "failed" ||
-      previous.status === "pending"
-    )
-      return true;
-    const searched = Date.parse(previous.discoveryCheckedAt ?? "");
-    const age = Date.parse(input.now) - searched;
-    return !Number.isFinite(age) || age < 0 || age >= 6 * 60 * 60 * 1000;
-  };
-  const eligibleForApple = (app: AppRecord) =>
-    Boolean(app.bundleIdentifier && (!app.isIOSAppOnMac || app.hasAppStoreEvidence === true));
-  const known = apps.filter((app) => eligibleForApple(app) && previousFor(app)?.appStoreIdentity);
-  const hasKnownAlternative = (app: AppRecord) => {
-    const previous = previousFor(app);
-    if (!previous) return false;
-    if (previous.sparkleFeedURL && previous.sparkleFeedURL === app.sparkleFeedURL) return true;
-    return (
-      previous.source === "homebrew" &&
+  const { known, discovery } = groups(
+    apps,
+    (app) =>
       input.homebrewVersionCheckSucceeded !== false &&
       input.homebrewItems.some(
         (item) =>
@@ -154,79 +257,52 @@ export async function lookupAppUpdates(
             input.homebrewOwnershipApps ?? input.apps
           )
       )
-    );
-  };
-  const discovery = apps.filter(
-    (app) =>
-      eligibleForApple(app) &&
-      !previousFor(app)?.appStoreIdentity &&
-      // A matching Apple record can omit its product ID. Keep checking by
-      // bundle until it has a durable identity instead of deferring that source.
-      (previousFor(app)?.source === "appStore" ||
-        (input.force && !hasKnownAlternative(app)) ||
-        discoveryDue(app))
   );
-  const requests = (group: AppRecord[]) =>
-    group.map((app) => ({
-      bundleIdentifier: app.bundleIdentifier!,
-      localVersion: app.localVersion,
-      platform: app.isIOSAppOnMac ? ("ios" as const) : ("mac" as const),
-      identity: discoveryDue(app) ? undefined : previousFor(app)?.appStoreIdentity
-    }));
   // Start known identities first so deeper searches do not delay their request slots.
-  const lookups = new Map<
-    string,
-    () => Promise<Awaited<ReturnType<AppStoreLookupClient["lookupOutcome"]>>>
-  >();
+  const lookups = new Map<string, () => Promise<AppleOutcome>>();
   const requestedIdentity = new Map<string, boolean>();
   const readyLookups = new Map<string, Promise<void>>();
   const bulkTasks: Promise<void>[] = [];
-  for (const group of [known, discovery]) {
-    if (!group.length) continue;
-    const groupRequests = requests(group);
-    group.forEach((app, index) =>
-      requestedIdentity.set(app.id, Boolean(groupRequests[index]?.identity))
+  const prepared =
+    input.preparedAppleLookups?.client === clients.appStore
+      ? input.preparedAppleLookups
+      : undefined;
+  if (prepared) bulkTasks.push(prepared.drained);
+  const register = (app: AppRecord, result: Promise<AppleOutcome>) => {
+    lookups.set(app.id, () => result);
+    readyLookups.set(
+      app.id,
+      result.then(() => undefined)
     );
-    if (clients.appStore.lookupOutcomes) {
-      type Outcome = Awaited<ReturnType<AppStoreLookupClient["lookupOutcome"]>>;
-      const deferred = group.map((app) => {
-        let resolve!: (outcome: Outcome) => void;
-        const task = new Promise<Outcome>((done) => {
-          resolve = done;
-        });
-        lookups.set(app.id, () => task);
-        readyLookups.set(
-          app.id,
-          task.then(() => undefined)
-        );
-        return { resolve };
-      });
-      const task = clients.appStore
-        .lookupOutcomes(groupRequests, {
-          signal: input.signal,
-          force: Boolean(input.force || input.forceAppDiscovery),
-          onOutcome: (index, outcome) => deferred[index]?.resolve(outcome)
-        })
-        .catch(() => group.map(() => ({ type: "transientFailure" as const })))
-        .then((outcomes) => {
-          // Injected clients need not stream. Settle every waiter on final return.
-          deferred.forEach((entry, index) =>
-            entry.resolve(outcomes[index] ?? { type: "transientFailure" })
-          );
-        });
-      bulkTasks.push(task);
-    } else {
-      for (const [index, app] of group.entries()) {
+  };
+  for (const group of [known, discovery]) {
+    const pending: Array<{ app: AppRecord; request: AppleRequest }> = [];
+    for (const app of group) {
+      const request = requestFor(app);
+      requestedIdentity.set(app.id, Boolean(request.identity));
+      const existing = prepared?.entries.get(lookupKey(app, request));
+      if (existing) register(app, existing);
+      else if (clients.appStore.lookupOutcomes) pending.push({ app, request });
+      else {
         lookups.set(app.id, () =>
-          clients.appStore.lookupOutcome(app.bundleIdentifier!, app.localVersion, {
+          clients.appStore.lookupOutcome(request.bundleIdentifier, request.localVersion, {
             signal: input.signal,
             force: Boolean(input.force || input.forceAppDiscovery),
-            identity: groupRequests[index]?.identity,
+            identity: request.identity,
             includeIOSAppStoreSoftware: app.isIOSAppOnMac === true,
             includeMacCapableAppStoreSoftware: app.isIOSAppOnMac !== true
           })
         );
       }
+    }
+    if (pending.length) {
+      const { results, drained } = startAppleBatch(
+        clients.appStore,
+        pending.map(({ request }) => request),
+        input
+      );
+      pending.forEach(({ app }, index) => register(app, results[index]!));
+      bulkTasks.push(drained);
     }
   }
 

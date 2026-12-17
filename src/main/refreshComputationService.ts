@@ -22,7 +22,11 @@ import type { HomebrewFormulaClient } from "./homebrewFormulaClient";
 import type { HomebrewInventoryResult } from "./homebrewInventoryClient";
 import type { CatalogueStatus } from "./catalogueCache";
 import { mergeCatalogueSearchResults } from "./catalogueSearch";
-import { lookupAppUpdates, mergeRecentlyUpdated } from "./appUpdateLookupService";
+import {
+  lookupAppUpdates,
+  mergeRecentlyUpdated,
+  startIndependentAppleLookups
+} from "./appUpdateLookupService";
 import {
   canUseHomebrewAppUpdate,
   detectLaggingHomebrewCaskTokens,
@@ -204,11 +208,10 @@ export class RefreshComputationService {
       startedTasks.push(scanTask);
       const catalogueTask = this.clients.homebrew.fetchIndex({ force, signal });
       startedTasks.push(catalogueTask);
-      const [scanResult, catalogueIndex, homebrewInventory] = await Promise.all([
-        scanTask,
-        catalogueTask,
-        homebrewInventoryTask
-      ]);
+      const homebrewResults = Promise.all([catalogueTask, homebrewInventoryTask]);
+      // Observe rejection even while local discovery is in progress.
+      void homebrewResults.catch(() => undefined);
+      const scanResult = await Promise.race([scanTask, homebrewResults.then(() => scanTask)]);
       if (!this.ports.isCurrent(sequence)) {
         return;
       }
@@ -237,14 +240,35 @@ export class RefreshComputationService {
           health?.unavailableApps?.some((entry) => entry.bundlePath === app.bundlePath)
         );
       });
-      const { scannedApps, retainedApps } = await reconcileScannedApps(
-        scanResult,
-        retentionCandidates,
-        previousApps,
-        canonicalPaths,
-        this.ports.readState().ignoredIDs,
-        signal
-      );
+      const reconcile = (ignoredIDs: readonly string[]) =>
+        reconcileScannedApps(
+          scanResult,
+          retentionCandidates,
+          previousApps,
+          canonicalPaths,
+          ignoredIDs,
+          signal
+        );
+      const ignoredIDs = this.ports.readState().ignoredIDs;
+      const earlyApps = await reconcile(ignoredIDs);
+      if (!this.ports.isCurrent(sequence)) return;
+      const preparedAppleLookups = startIndependentAppleLookups(this.clients.appStore, {
+        apps: earlyApps.scannedApps,
+        previousChecks: this.ports.readState().appProviderChecks,
+        now,
+        force,
+        forceAppDiscovery: options.forceAppDiscovery,
+        signal,
+        isSelfApp: (app) => this.ports.isSelfApp(app)
+      });
+      if (preparedAppleLookups) startedTasks.push(preparedAppleLookups.drained);
+      const [catalogueIndex, homebrewInventory] = await homebrewResults;
+      if (!this.ports.isCurrent(sequence)) return;
+      // An ignore toggle during the overlap can change reserved historical IDs.
+      // Reapply admission against the latest preferences before publishing.
+      const currentIgnoredIDs = this.ports.readState().ignoredIDs;
+      const { scannedApps, retainedApps } =
+        ignoredIDs === currentIgnoredIDs ? earlyApps : await reconcile(currentIgnoredIDs);
       if (!this.ports.isCurrent(sequence)) return;
       const apps = [...scannedApps, ...retainedApps].sort((a, b) =>
         a.displayName.localeCompare(b.displayName, undefined, { sensitivity: "base" })
@@ -326,6 +350,7 @@ export class RefreshComputationService {
           homebrewOwnershipApps: apps,
           previousUpdates,
           previousChecks,
+          preparedAppleLookups,
           homebrewVersionCheckSucceeded:
             (homebrewInventory.outdatedDetectionSucceededByKind?.cask ??
               homebrewInventory.outdatedDetectionSucceeded) &&
