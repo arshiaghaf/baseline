@@ -318,6 +318,41 @@ describe("update store lifecycle boundaries", () => {
     }
   });
 
+  it("does not publish early Sparkle results when Homebrew reconciliation fails", async () => {
+    const application = { ...app("1"), sparkleFeedURL: "https://example.org/appcast.xml" };
+    const catalogue = deferred<typeof emptyHomebrewCaskIndex>();
+    const lookupOutcome = vi.fn<SparkleAppcastClient["lookupOutcome"]>(async () => ({
+      type: "completed",
+      value: { remoteVersion: version("3"), remoteBuildVersion: version("300") }
+    }));
+    const store = await makeStore({
+      scanner: { scanApplications: async () => [application] },
+      homebrew: {
+        fetchIndex: () => catalogue.promise,
+        lookupUpdate: () => undefined,
+        searchCasks: () => []
+      },
+      sparkle: { lookupOutcome }
+    });
+    const refresh = store.refresh(false);
+    try {
+      await vi.waitFor(() => expect(lookupOutcome).toHaveBeenCalledOnce());
+      catalogue.reject(new Error("Fixture catalogue failure"));
+      await refresh;
+      expect(store.getSnapshot()).toMatchObject({
+        updates: [],
+        refreshCheckFailed: true,
+        refreshErrorMessage: "Fixture catalogue failure",
+        isRefreshing: false
+      });
+      expect(store.getSnapshot().lastRefreshDate).toBeUndefined();
+    } finally {
+      catalogue.resolve(emptyHomebrewCaskIndex);
+      await refresh;
+      await store.prepareToQuit();
+    }
+  });
+
   it("does not dispatch queued early Sparkle checks after cancellation", async () => {
     const signal = new AbortController();
     const feeds = Array.from({ length: 8 }, (_, i) => ({
