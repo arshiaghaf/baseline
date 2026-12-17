@@ -149,6 +149,7 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
   private readonly homebrewWorkLock: HomebrewWorkLock<HomebrewInventoryResult>;
   private readonly homebrewOperations: HomebrewOperationsService;
   private readonly toolStatus: ToolStatusService;
+  private starting?: Promise<void>;
   private readonly refreshComputation: RefreshComputationService;
   private readonly homebrewDiagnostics: HomebrewDiagnosticsService;
   private installedMetadataByItemID: Record<string, HomebrewInstalledMetadata> = {};
@@ -546,15 +547,25 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
 
   async start(): Promise<void> {
     this.requireOpen();
+    // Register before tool status publishes; a listener may also request startup.
+    const start = (this.starting ??= Promise.resolve().then(async () => {
+      if (this.closing) return;
+      const check = this.toolStatus.beginCheck();
+      await Promise.all([
+        this.trackProducer(check.completion),
+        check.homebrewReady.then(() => {
+          // Inventory needs the Homebrew reservation to settle, but discovering
+          // and checking apps does not depend on the mas executable probe.
+          if (this.closing) return;
+          this.restartAutoRefreshLoop();
+          this.runBackgroundRefresh(false);
+        })
+      ]);
+    }));
     try {
-      await this.refreshToolStatus();
+      await start;
     } finally {
-      // Tool probes provide Homebrew and mas status, not permission to scan apps.
-      // An inconclusive startup probe must not disable unrelated update checks.
-      if (!this.closing) {
-        this.restartAutoRefreshLoop();
-        this.runBackgroundRefresh(false);
-      }
+      if (this.starting === start) this.starting = undefined;
     }
   }
 

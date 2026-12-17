@@ -14,8 +14,13 @@ export type ToolStatusPatch = {
   masAvailability?: ToolStatus["masAvailability"];
 };
 
+type ToolCheck = {
+  completion: Promise<void>;
+  homebrewReady: Promise<void>;
+};
+
 export class ToolStatusService {
-  private task?: Promise<void>;
+  private task?: ToolCheck;
   private masEvidenceGeneration = 0;
 
   constructor(
@@ -40,17 +45,28 @@ export class ToolStatusService {
   }
 
   check(): Promise<void> {
+    return this.beginCheck().completion;
+  }
+
+  beginCheck(): ToolCheck {
     if (this.task) return this.task;
 
     // Register the task before publishing; snapshot listeners may request another check.
     let resolve!: () => void;
     let reject!: (error: unknown) => void;
-    const task = new Promise<void>((yes, no) => {
+    const completion = new Promise<void>((yes, no) => {
       resolve = yes;
       reject = no;
     });
     // A snapshot listener may request a check and discard the returned promise.
-    void task.catch(() => undefined);
+    void completion.catch(() => undefined);
+    let homebrewReady!: () => void;
+    const task = {
+      completion,
+      homebrewReady: new Promise<void>((done) => {
+        homebrewReady = done;
+      })
+    };
     this.task = task;
     let release: (() => void) | undefined;
     let checkingPublicationAttempted = false;
@@ -73,11 +89,12 @@ export class ToolStatusService {
         }
       }
       this.task = undefined;
+      homebrewReady();
       reject(error);
       return task;
     }
 
-    void this.runProbes(release).then(
+    void this.runProbes(release, homebrewReady).then(
       () => {
         this.task = undefined;
         resolve();
@@ -90,7 +107,10 @@ export class ToolStatusService {
     return task;
   }
 
-  private async runProbes(release: (() => void) | undefined): Promise<void> {
+  private async runProbes(
+    release: (() => void) | undefined,
+    homebrewReady: () => void
+  ): Promise<void> {
     const masGeneration = this.masEvidenceGeneration;
     const mas = Promise.resolve().then(() => this.options.runMasCommand(["version"]));
     // Release Homebrew as soon as its own probe settles, even if mas is still pending.
@@ -130,6 +150,7 @@ export class ToolStatusService {
             }
           })
       : Promise.resolve(undefined);
+    void brew.then(homebrewReady, homebrewReady);
     const [brewResult, masResult] = await Promise.allSettled([brew, mas]);
     const status: ToolStatusPatch = {};
     try {
