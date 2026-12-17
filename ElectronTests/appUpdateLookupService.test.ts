@@ -34,6 +34,99 @@ function input(previousUpdates: UpdateRecord[] = []) {
 }
 
 describe("lookupAppUpdates", () => {
+  it("publishes only pending and final snapshots for a burst of immediate lookups", async () => {
+    const apps = Array.from({ length: 1000 }, (_, index) => ({
+      ...app,
+      id: String(index),
+      bundleIdentifier: `com.example.app${index}`
+    }));
+    const onProgress = vi.fn();
+    const updates = await lookupAppUpdates(
+      {
+        appStore: {
+          lookupOutcome: vi
+            .fn()
+            .mockResolvedValue({ type: "completed", value: { remoteVersion: version("2.0") } })
+        },
+        sparkle: { lookupOutcome: vi.fn() },
+        homebrew: { lookupUpdate: vi.fn() }
+      },
+      { ...input(), apps, onProgress }
+    );
+    expect(onProgress).toHaveBeenCalledTimes(2);
+    expect(onProgress.mock.calls[0]?.[0]["0"].status).toBe("pending");
+    expect(onProgress.mock.calls[0]?.[1]).toEqual([]);
+    expect(updates).toHaveLength(apps.length);
+    expect(onProgress.mock.calls[1]?.[1]).toEqual(updates);
+  });
+
+  it.each(["finish", "abort", "supersede"])(
+    "streams the latest checks without stale previews on %s",
+    async (mode) => {
+      vi.useFakeTimers();
+      let release!: () => void;
+      let current = true;
+      const controller = new AbortController();
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const apps = ["slow", "failed", "quiet", "update"].map((id) => ({
+        ...app,
+        id,
+        bundleIdentifier: id,
+        sparkleFeedURL: undefined
+      }));
+      const onProgress = vi.fn();
+      const task = lookupAppUpdates(
+        {
+          appStore: {
+            lookupOutcome: async (id) => {
+              if (id === "slow") await gate;
+              if (id === "failed") return { type: "transientFailure" };
+              if (id === "update")
+                return { type: "completed", value: { remoteVersion: version("2.0") } };
+              return { type: "completed", providerFound: true };
+            }
+          },
+          sparkle: { lookupOutcome: vi.fn() },
+          homebrew: { lookupUpdate: vi.fn() }
+        },
+        { ...input(), apps, onProgress, signal: controller.signal, isCurrent: () => current }
+      );
+      try {
+        await vi.advanceTimersByTimeAsync(0);
+        expect(vi.getTimerCount()).toBe(1);
+        if (mode === "abort") controller.abort();
+        if (mode === "supersede") current = false;
+        await vi.runOnlyPendingTimersAsync();
+        if (mode === "finish") {
+          expect(onProgress).toHaveBeenCalledTimes(2);
+          expect(onProgress.mock.calls[1]?.[0]).toMatchObject({
+            slow: { status: "pending" },
+            failed: { status: "failed" },
+            quiet: { status: "checked" },
+            update: { status: "checked" }
+          });
+          expect(onProgress.mock.calls[1]?.[1]).toMatchObject([{ appID: "update" }]);
+        }
+        release();
+        const result = await task;
+        if (mode === "finish") {
+          expect(onProgress).toHaveBeenCalledTimes(3);
+          expect(onProgress.mock.calls[2]?.[0].slow.status).toBe("checked");
+          expect(onProgress.mock.calls[2]?.[1]).toEqual(result);
+        } else {
+          expect(result).toBeUndefined();
+          expect(onProgress).toHaveBeenCalledTimes(1);
+        }
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        release();
+        vi.useRealTimers();
+      }
+    }
+  );
+
   it("keeps App Store precedence when all sources could offer an update", async () => {
     const sparkle = vi.fn();
     const homebrew = vi.fn();

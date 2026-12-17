@@ -105,6 +105,10 @@ describe("store snapshot publications", () => {
     const secondWindow = vi.fn();
     store.on("snapshot", firstWindow);
     store.on("snapshot", secondWindow);
+    const firstDelta = vi.fn();
+    const secondDelta = vi.fn();
+    store.on("progress", firstDelta);
+    store.on("progress", secondDelta);
     const cloneSnapshot = vi.spyOn(store, "getSnapshot");
 
     await store.setSearchText("missing");
@@ -114,9 +118,20 @@ describe("store snapshot publications", () => {
       await store.setSelectedTab("installed");
     }
 
-    expect(firstWindow).toHaveBeenCalledTimes(2);
-    expect(secondWindow).toHaveBeenCalledTimes(2);
-    expect(cloneSnapshot).toHaveBeenCalledTimes(2);
+    expect(firstDelta).toHaveBeenCalledTimes(1);
+    expect(secondDelta).toHaveBeenCalledTimes(1);
+    expect(firstDelta.mock.calls[0]![0]).toEqual({
+      fromRevision: 0,
+      revision: 1,
+      patch: {
+        searchText: "missing",
+        searchTextRequestID: expect.any(String),
+        homebrewDiscoverItems: []
+      }
+    });
+    expect(firstWindow).toHaveBeenCalledTimes(1);
+    expect(secondWindow).toHaveBeenCalledTimes(1);
+    expect(cloneSnapshot).toHaveBeenCalledTimes(1);
     const snapshot = store.getSnapshot();
     expect(snapshot.snapshotRevision).toBe(2);
     expect(snapshot.apps).toHaveLength(64);
@@ -134,8 +149,8 @@ describe("store snapshot publications", () => {
     expect(reopened.snapshotRevision).toBe(2);
     store.on("snapshot", secondWindow);
     await store.setSelectedTab("apps");
-    expect(firstWindow).toHaveBeenCalledTimes(3);
-    expect(secondWindow).toHaveBeenCalledTimes(3);
+    expect(firstWindow).toHaveBeenCalledTimes(2);
+    expect(secondWindow).toHaveBeenCalledTimes(2);
   });
 
   it("ignores recreated discovery results but publishes nested changes and removals", async () => {
@@ -156,7 +171,16 @@ describe("store snapshot publications", () => {
       }
     });
     const snapshot = vi.fn();
-    store.on("snapshot", snapshot);
+    let current = store.getSnapshot();
+    const inventory = current.apps;
+    store.on("progress", (event) => {
+      const applied = applySnapshotProgress(current, event);
+      expect(applied.needsResync).toBe(false);
+      current = applied.snapshot;
+      expect(current.apps).toBe(inventory);
+      expect(current).toEqual(store.getSnapshot());
+      snapshot(current);
+    });
     const ack = await store.setSearchText("utility", "renderer:1");
     expect(snapshot).toHaveBeenCalledTimes(1);
     expect(snapshot.mock.calls[0]![0]).toMatchObject({
@@ -274,24 +298,35 @@ describe("store snapshot publications", () => {
       expect(current.homebrewBatchProgressByItemID[item.id]).toBe(0.32);
 
       output("Installing utility");
+      const ack = await store.setSearchText("utility", "window:1");
+      expect(events).toHaveLength(2);
+      expect(events[1]).toMatchObject({ fromRevision: base + 1, revision: base + 3 });
+      expect(current.searchTextRequestID).toBe("window:1");
+      expect(current.snapshotRevision).toBe(ack?.snapshotRevision);
+      expect(current.homebrewBatchProgressByItemID[item.id]).toBe(0.72);
+      expect(snapshots).toHaveLength(fullCount);
+      vi.advanceTimersByTime(100);
+      expect(events).toHaveLength(2);
+
+      output("Cleaning utility");
       await store.setSelectedTab("installed");
       const full = current;
-      expect(full.homebrewBatchProgressByItemID[item.id]).toBe(0.72);
+      expect(full.homebrewBatchProgressByItemID[item.id]).toBe(0.92);
       vi.advanceTimersByTime(100);
-      expect(events).toHaveLength(1);
+      expect(events).toHaveLength(2);
       output("Downloading utility");
       expect(store.getSnapshot().snapshotRevision).toBe(full.snapshotRevision);
       output("utility was successfully installed");
-      expect(events).toHaveLength(2);
-      expect(events[1]).toMatchObject({ fromRevision: full.snapshotRevision });
+      expect(events).toHaveLength(3);
+      expect(events[2]).toMatchObject({ fromRevision: full.snapshotRevision });
       expect(current.homebrewBatchProgressByItemID[item.id]).toBe(1);
       output("utility was successfully installed");
       vi.advanceTimersByTime(100);
-      expect(events).toHaveLength(2);
-      expect(resyncs).toEqual([false, false]);
+      expect(events).toHaveLength(3);
+      expect(resyncs).toEqual([false, false, false]);
       expect(applySnapshotProgress(full, events[0]!).snapshot).toBe(full);
       expect(
-        applySnapshotProgress({ ...full, snapshotRevision: base }, events[1]!).needsResync
+        applySnapshotProgress({ ...full, snapshotRevision: base }, events[2]!).needsResync
       ).toBe(true);
       expect(store.getSnapshot().homebrewBatchProgressByItemID[item.id]).toBe(1);
 

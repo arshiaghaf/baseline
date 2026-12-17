@@ -24,6 +24,43 @@ import { ActionConfirmationContext, ActionConfirmationOverlay } from "./ActionCo
 import { SelfUpdateButton } from "./SelfUpdateButton";
 import { dismissReleaseNotesPreviews } from "./ReleaseNotesPreview";
 
+// Desktop search renders in a separate palette. Editing it must not rebuild
+// the full inventory behind it. Keep all other fields live, including progress.
+const DesktopTab = React.memo(
+  function DesktopTab({
+    snapshot,
+    derived
+  }: {
+    snapshot: BaselineSnapshot;
+    derived: DerivedSections;
+  }) {
+    return (
+      <SelectedTabContent
+        snapshot={snapshot}
+        derived={derived}
+        compact={false}
+        searchActive={false}
+      />
+    );
+  },
+  (prev, next) => {
+    if (prev.derived !== next.derived) return false;
+    if (prev.snapshot === next.snapshot) return true;
+    const keys = new Set([...Object.keys(prev.snapshot), ...Object.keys(next.snapshot)]);
+    for (const key of keys as Set<keyof BaselineSnapshot>) {
+      if (
+        key === "searchText" ||
+        key === "searchTextRequestID" ||
+        key === "homebrewDiscoverItems" ||
+        key === "snapshotRevision"
+      )
+        continue;
+      if (prev.snapshot[key] !== next.snapshot[key]) return false;
+    }
+    return true;
+  }
+);
+
 export function Dashboard({
   snapshot: backendSnapshot,
   compact,
@@ -231,16 +268,19 @@ export function Dashboard({
     setSearchActive(false);
     void baseline.uninstallHomebrewItem(confirmation.item.id);
   };
-  const requestActionConfirmation = (confirmation: ActionConfirmation) => {
-    if (blockingModal) return;
-    confirmationOpenRef.current = true;
-    const activeElement = document.activeElement;
-    confirmationReturnFocusRef.current =
-      activeElement instanceof HTMLElement && activeElement !== document.body
-        ? activeElement
-        : null;
-    setActionConfirmation(confirmation);
-  };
+  const requestActionConfirmation = React.useCallback(
+    (confirmation: ActionConfirmation) => {
+      if (blockingModal) return;
+      confirmationOpenRef.current = true;
+      const activeElement = document.activeElement;
+      confirmationReturnFocusRef.current =
+        activeElement instanceof HTMLElement && activeElement !== document.body
+          ? activeElement
+          : null;
+      setActionConfirmation(confirmation);
+    },
+    [blockingModal]
+  );
 
   let shell: React.ReactNode;
   if (compact) {
@@ -332,12 +372,7 @@ export function Dashboard({
           <section className="content">
             <RefreshFeedback snapshot={snapshot} />
             <OperationFailures snapshot={snapshot} />
-            <SelectedTabContent
-              snapshot={snapshot}
-              derived={derived}
-              compact={compact}
-              searchActive={searchActive}
-            />
+            <DesktopTab snapshot={backendSnapshot} derived={sidebarDerived} />
           </section>
         </section>
       </main>

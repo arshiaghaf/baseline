@@ -139,29 +139,81 @@ describe("update store lifecycle boundaries", () => {
     }
   );
 
-  it("does not schedule startup scans when quitting during a pending mas probe", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    const probe = deferred<{ success: boolean; status: number; output: string }>();
-    const scanApplications = vi.fn(async () => []);
-    const runMasCommand = vi.fn(() => probe.promise);
-    const store = await makeStore({ scanner: { scanApplications } }, { runMasCommand });
-    const starting = store.start();
-    let quitting: Promise<boolean> | undefined;
+  it("starts app refresh after Homebrew settles while mas is still pending", async () => {
+    const brew = deferred<{ success: boolean; status: number; output: string }>();
+    const mas = deferred<{ success: boolean; status: number; output: string }>();
+    const scanApplications = vi.fn(async () => [app("1")]);
+    const store = await makeStore(
+      { scanner: { scanApplications } },
+      { runBrewCommand: () => brew.promise, runMasCommand: () => mas.promise }
+    );
     const result = { success: true, status: 0, output: "" };
+    const starting = store.start();
+    const duplicateStart = store.start();
+    try {
+      expect(scanApplications).not.toHaveBeenCalled();
+      brew.resolve(result);
+      await vi.waitFor(() => {
+        expect(store.getSnapshot().apps).toEqual([app("1")]);
+        expect(store.getSnapshot().isRefreshing).toBe(false);
+      });
+      expect(store.getSnapshot().masAvailability).toBe("unknown");
+      mas.resolve(result);
+      await Promise.all([starting, duplicateStart]);
+      expect(store.getSnapshot().masAvailability).toBe("available");
+      expect(scanApplications).toHaveBeenCalledOnce();
+    } finally {
+      brew.resolve(result);
+      mas.resolve(result);
+      await Promise.all([starting, duplicateStart]);
+      await store.prepareToQuit();
+    }
+  });
+
+  it("does not let a slow mas probe block app checks or schedule work after quitting", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const mas = deferred<{ success: boolean; status: number; output: string }>();
+    const scanApplications = vi.fn(async () => []);
+    const store = await makeStore(
+      { scanner: { scanApplications } },
+      { runMasCommand: () => mas.promise }
+    );
+    const starting = store.start();
+    const result = { success: true, status: 0, output: "" };
+    let quitting: Promise<boolean> | undefined;
     try {
       await vi.waitFor(() => {
-        expect(runMasCommand).toHaveBeenCalledOnce();
-        expect(store.getSnapshot().isHomebrewCommandLocked).toBe(false);
+        expect(scanApplications).toHaveBeenCalledOnce();
+        expect(store.getSnapshot().isRefreshing).toBe(false);
       });
+      expect(store.getSnapshot().masAvailability).toBe("unknown");
       quitting = store.prepareToQuit();
-      probe.resolve(result);
+      mas.resolve(result);
       await starting;
       await expect(quitting).resolves.toBe(true);
       await vi.advanceTimersByTimeAsync(2 * 60 * 60 * 1000);
+      expect(scanApplications).toHaveBeenCalledOnce();
+    } finally {
+      mas.resolve(result);
+      await starting;
+      await (quitting ?? store.prepareToQuit());
+    }
+  });
+
+  it("preserves the quit reservation while the startup Homebrew probe is running", async () => {
+    const brew = deferred<{ success: boolean; status: number; output: string }>();
+    const runBrewCommand = vi.fn(() => brew.promise);
+    const scanApplications = vi.fn(async () => []);
+    const store = await makeStore({ scanner: { scanApplications } }, { runBrewCommand });
+    const starting = store.start();
+    const result = { success: true, status: 0, output: "" };
+    try {
+      await vi.waitFor(() => expect(runBrewCommand).toHaveBeenCalledOnce());
+      await expect(store.prepareToQuit()).resolves.toBe(false);
       expect(scanApplications).not.toHaveBeenCalled();
     } finally {
-      probe.resolve(result);
-      await Promise.allSettled([starting, quitting]);
+      brew.resolve(result);
+      await starting;
       await store.prepareToQuit();
     }
   });

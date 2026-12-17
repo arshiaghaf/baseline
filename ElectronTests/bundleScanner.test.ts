@@ -11,11 +11,13 @@ import {
   rm,
   stat,
   symlink,
+  utimes,
   writeFile
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as commands from "../src/main/commandRunner";
 import { IconCache } from "../src/main/iconCache";
 import { BundleScannerClient, testingExports } from "../src/main/bundleScanner";
 
@@ -56,6 +58,73 @@ afterEach(async () => {
 });
 
 describe("bundle scanner", () => {
+  it("reuses only unchanged, still readable plist decodes", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "baseline-plist-cache-"));
+    tempDirs.push(root);
+    const app = path.join(root, "Test.app");
+    const plist = path.join(app, "Contents", "Info.plist");
+    const scanner = new BundleScannerClient();
+    const write = async (version: string) => {
+      await writeAppPlist(app, {
+        displayName: "Test",
+        bundleIdentifier: "org.example.test",
+        version
+      });
+      await utimes(plist, 100000, 100000);
+    };
+    const decode = vi.spyOn(commands, "runCommand");
+    await write("1");
+    const first = await scanner.scanApplications([root]);
+    expect(first[0]?.localVersion.raw).toEqual("1");
+    expect(await scanner.scanApplications([root])).toEqual(first);
+    expect(decode).toHaveBeenCalledTimes(1);
+    await write("2");
+    expect((await scanner.scanApplications([root]))[0]?.localVersion.raw).toEqual("2");
+    expect(decode).toHaveBeenCalledTimes(2);
+    vi.spyOn(testingExports.directoryRuntime, "access").mockRejectedValueOnce(
+      Object.assign(new Error("denied"), { code: "EACCES" })
+    );
+    const health = vi.fn();
+    expect(await scanner.scanApplications([root], { onRootRead: health })).toEqual([]);
+    expect(health).toHaveBeenCalledWith({
+      directory: root,
+      complete: true,
+      unavailableApps: [{ bundlePath: app, notFound: false }]
+    });
+    expect((await scanner.scanApplications([root]))[0]?.localVersion.raw).toEqual("2");
+  });
+
+  it("retains traversal-order alias ownership when the first read is delayed", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "baseline-alias-order-"));
+    tempDirs.push(root);
+    const app = path.join(root, "Test.app");
+    await writeAppPlist(app, {
+      displayName: "Test",
+      bundleIdentifier: "org.example.test",
+      version: "1"
+    });
+    await symlink(app, path.join(root, "Alias.app"));
+    const paths = (await readdir(root, { withFileTypes: true })).map((entry) =>
+      path.join(root, entry.name)
+    );
+    const access = testingExports.directoryRuntime.access;
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => {
+      resolve = done;
+    });
+    vi.spyOn(testingExports.directoryRuntime, "access").mockImplementation(async (file, mode) => {
+      if (file === path.join(paths[0]!, "Contents", "Info.plist")) await promise;
+      else resolve();
+      await access(file, mode);
+    });
+    const reads: string[] = [];
+    const records = await new BundleScannerClient().scanApplications([root], {
+      onAppRead: (file) => reads.push(file)
+    });
+    expect(records.map((record) => record.bundlePath)).toEqual(paths.slice(0, 1));
+    expect(reads).toEqual(paths);
+  });
+
   it.each(["caller", "deadline"] as const)(
     "handles %s cancellation during a required metadata read without losing sibling health",
     async (cause) => {

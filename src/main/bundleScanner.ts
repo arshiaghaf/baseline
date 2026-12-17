@@ -6,7 +6,7 @@ import { runCommand } from "./commandRunner";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { app as electronApp, nativeImage, type NativeImage } from "electron";
-import { access, lstat, mkdtemp, readdir, realpath, rm, stat } from "node:fs/promises";
+import { access, lstat, mkdtemp, open, readdir, realpath, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -65,9 +65,10 @@ export type ScanOptions = {
 
 export class BundleScannerClient {
   private readonly icons = new IconCache(loadIconFileDataURL);
+  private readonly plists = new Map<string, InfoPlist>();
 
   scanApplications(directories: string[], options: ScanOptions = {}): Promise<AppRecord[]> {
-    return new BundleScan(this.icons, options).scan(directories);
+    return new BundleScan(this.icons, this.plists, options).scan(directories);
   }
 }
 
@@ -77,6 +78,7 @@ class BundleScan {
   private unavailableApps = new Map<string, boolean>();
   constructor(
     private readonly icons: IconCache,
+    private readonly plists: Map<string, InfoPlist>,
     private readonly options: ScanOptions
   ) {}
 
@@ -94,33 +96,35 @@ class BundleScan {
       this.unavailableApps = new Map();
       try {
         const apps = await this.findApps(directory);
-        for (const appPath of apps) {
+        // Bound concurrent helper processes. Commit each batch in traversal order:
+        // a faster alias must never steal a canonical bundle's identity.
+        for (let start = 0; start < apps.length; start += 4) {
           this.options.signal?.throwIfAborted();
-          const resolved = await resolveAppPath(appPath, this.options.signal);
-          if (resolved.value === undefined) {
-            this.unavailableApps.set(appPath, resolved.notFound);
-            continue;
-          }
-          const resolvedPath = resolved.value;
-          const canonicalPath = resolvedPath;
-          if (seen.has(canonicalPath)) {
-            this.options.onAppRead?.(appPath, canonicalPath);
-            continue;
-          }
-          let record: AppRecord | undefined;
-          try {
-            record = await this.makeRecord(appPath, resolvedPath);
-          } catch {
+          const batch = await Promise.all(
+            apps.slice(start, start + 4).map(async (appPath) => {
+              const resolved = await resolveAppPath(appPath, this.options.signal);
+              const canonical = resolved.value;
+              if (canonical === undefined) return { appPath, notFound: resolved.notFound };
+              if (seen.has(canonical)) return { appPath, canonical };
+              try {
+                return { appPath, canonical, record: await this.makeRecord(appPath, canonical) };
+              } catch {
+                this.options.signal?.throwIfAborted();
+                return { appPath, canonical, notFound: false };
+              }
+            })
+          );
+          for (const { appPath, canonical, record, notFound } of batch) {
             this.options.signal?.throwIfAborted();
-            // Metadata failures affect this entry, not the directory enumeration.
-            // Keep prior evidence for it while continuing readable siblings.
-            this.unavailableApps.set(appPath, false);
-            continue;
-          }
-          if (record) {
-            seen.add(canonicalPath);
-            this.options.onAppRead?.(appPath, canonicalPath);
-            records.push(record);
+            if (canonical && seen.has(canonical)) {
+              this.options.onAppRead?.(appPath, canonical);
+            } else if (notFound !== undefined) {
+              this.unavailableApps.set(appPath, notFound);
+            } else if (canonical && record) {
+              seen.add(canonical);
+              this.options.onAppRead?.(appPath, canonical);
+              records.push(record);
+            }
           }
         }
       } catch {
@@ -219,14 +223,11 @@ class BundleScan {
     const rawBundleVersion = stringValue(info.CFBundleVersion);
     const rawVersion = stringValue(info.CFBundleShortVersionString) ?? rawBundleVersion;
     const sparkleFeedURL = this.sparkleFeedURL(info);
-    const hasMasReceipt = await this.hasMasReceipt(appPath);
-    const sourceHint: UpdateSource = hasMasReceipt
+    const sourceHint: UpdateSource = hasAppStoreEvidence
       ? "appStore"
-      : isIOSAppOnMac && hasAppStoreEvidence
-        ? "appStore"
-        : sparkleFeedURL
-          ? "sparkle"
-          : "unknown";
+      : sparkleFeedURL
+        ? "sparkle"
+        : "unknown";
 
     return {
       id: appPath,
@@ -241,7 +242,7 @@ class BundleScan {
           rawBundleVersion,
           sparkleFeedURL,
           isIOSAppOnMac,
-          hasAppStoreEvidence: hasMasReceipt || hasAppStoreEvidence,
+          hasAppStoreEvidence,
           hasSafariWebExtension
         },
         this.options.signal
@@ -253,7 +254,7 @@ class BundleScan {
       sourceHint,
       macOSManagedPath: macOSManagedPath(resolvedPath),
       isIOSAppOnMac,
-      hasAppStoreEvidence: hasMasReceipt || hasAppStoreEvidence,
+      hasAppStoreEvidence,
       hasSafariWebExtension,
       sparkleFeedURL,
       iconDataURL: await this.appIconDataURL(appPath, iconResourcesPath, info)
@@ -278,7 +279,11 @@ class BundleScan {
   }
 
   private async readInfoPlist(appPath: string): Promise<InfoPlist | undefined> {
-    return readInfoPlistAtPath(path.join(appPath, "Contents", "Info.plist"), this.options.signal);
+    return readInfoPlistAtPath(
+      path.join(appPath, "Contents", "Info.plist"),
+      this.plists,
+      this.options.signal
+    );
   }
 
   private async readWrappedIOSAppBundleInfo(appPath: string): Promise<AppBundleInfo | undefined> {
@@ -293,6 +298,7 @@ class BundleScan {
         }
         const info = await readInfoPlistAtPath(
           path.join(wrapperPath, entry.name, "Info.plist"),
+          this.plists,
           this.options.signal
         );
         if (info && isIOSAppOnMacInfo(info)) {
@@ -300,7 +306,9 @@ class BundleScan {
             info,
             providerFiles: bundleIdentityFiles(path.join(wrapperPath, entry.name), info, true),
             isIOSAppOnMac: true,
-            hasAppStoreEvidence: await this.hasWrappedAppStoreEvidence(appPath, entry.name, info),
+            hasAppStoreEvidence:
+              (await this.hasWrappedAppStoreEvidence(appPath, entry.name, info)) ||
+              (await this.hasMasReceipt(appPath)),
             hasSafariWebExtension: false,
             iconResourcesPath: path.join(wrapperPath, entry.name)
           };
@@ -337,6 +345,7 @@ class BundleScan {
         }
         const info = await readInfoPlistAtPath(
           path.join(pluginsPath, entry.name, "Contents", "Info.plist"),
+          this.plists,
           this.options.signal
         );
         if (
@@ -478,14 +487,41 @@ function stringValue(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value : undefined;
 }
 
+// Cache only small successful decodes. Read the bytes on every pass so changes
+// survive equal mtimes, atomic replacements, aliases and coarse filesystems.
+async function plistDigest(file: string): Promise<string | undefined> {
+  const handle = await open(file, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    const info = await handle.stat({ bigint: true });
+    if (!info.isFile() || !info.size || info.size > 64 * 1024) return undefined;
+    const buffer = Buffer.allocUnsafe(Number(info.size) + 1);
+    const { bytesRead } = await handle.read(buffer);
+    return bytesRead === Number(info.size)
+      ? JSON.stringify([
+          file,
+          String(info.dev),
+          String(info.ino),
+          String(info.ctimeNs),
+          createHash("sha256").update(buffer.subarray(0, bytesRead)).digest("hex")
+        ])
+      : undefined;
+  } finally {
+    await handle.close();
+  }
+}
+
 async function readInfoPlistAtPath(
   infoPath: string,
+  plists: Map<string, InfoPlist>,
   signal?: AbortSignal
 ): Promise<InfoPlist | undefined> {
   try {
     // A missing plist or unsupported format is not a failed directory read.
     // Permission and filesystem failures remain incomplete scan evidence.
     await cancellableRead(directoryRuntime.access(infoPath, constants.R_OK), readSignal(signal));
+    const digest = await cancellableRead(plistDigest(infoPath), readSignal(signal));
+    const cached = digest && plists.get(digest);
+    if (cached) return cached;
     const result = await runCommand(
       "/usr/bin/plutil",
       ["-convert", "json", "-o", "-", infoPath],
@@ -502,7 +538,17 @@ async function readInfoPlistAtPath(
       await cancellableRead(directoryRuntime.access(infoPath, constants.R_OK), readSignal(signal));
       return undefined;
     }
-    return JSON.parse(result.stdout ?? "") as InfoPlist;
+    const output = result.stdout ?? "";
+    const info = JSON.parse(output) as InfoPlist;
+    if (
+      digest &&
+      output.length <= 16 * 1024 &&
+      digest === (await cancellableRead(plistDigest(infoPath), readSignal(signal)))
+    ) {
+      if (plists.size >= 1024) plists.delete(plists.keys().next().value!);
+      plists.set(digest, info);
+    }
+    return info;
   } catch (error) {
     rethrowCancelledRead(error, signal);
     if (

@@ -401,10 +401,15 @@ export type SnapshotProgress = Pick<
   | "homebrewFallbackProgressByAppID"
   | "homebrewDiscoverProgressByItemID"
 >;
+// Search echoes and progress share one revision stream. Restrict deltas to
+// fields that require no tray, appearance or window visibility side effects.
+export type SnapshotDelta = Partial<SnapshotProgress> &
+  Partial<Pick<BaselineSnapshot, "searchText" | "searchTextRequestID" | "homebrewDiscoverItems">>;
+
 export type SnapshotProgressEvent = {
   fromRevision: number;
   revision: number;
-  patch: Partial<SnapshotProgress>;
+  patch: SnapshotDelta;
 };
 
 export function applySnapshotProgress(

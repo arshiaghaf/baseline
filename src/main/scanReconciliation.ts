@@ -28,6 +28,7 @@ export async function reconcileScannedApps(
   ignoredIDs: readonly string[],
   signal: AbortSignal
 ): Promise<{ scannedApps: AppRecord[]; retainedApps: AppRecord[] }> {
+  const firstByPath = new Map<string, AppRecord>();
   const byCanonical = new Map<string, AppRecord[]>();
   const addIdentity = (app: AppRecord, canonical: string) => {
     const group = byCanonical.get(canonical) ?? [];
@@ -37,6 +38,7 @@ export async function reconcileScannedApps(
   // The scanner also reports proven aliases skipped by its own deduplication.
   // Their roots may be healthy, so they need not appear among retained records.
   for (const app of previous) {
+    if (!firstByPath.has(app.bundlePath)) firstByPath.set(app.bundlePath, app);
     const canonical = canonicalPaths.get(app.bundlePath);
     if (canonical) addIdentity(app, canonical);
   }
@@ -80,7 +82,7 @@ export async function reconcileScannedApps(
   const scannedApps = scanned.map((app) => {
     const canonical = canonicalPaths.get(app.bundlePath);
     const aliases = canonical ? (byCanonical.get(canonical) ?? []) : [];
-    const samePath = previous.find((item) => item.bundlePath === app.bundlePath);
+    const samePath = firstByPath.get(app.bundlePath);
     const candidates = (samePath ? [samePath, ...aliases] : aliases).filter(
       (item) => owners.get(item.id) === item
     );

@@ -661,6 +661,92 @@ describe("renderer button parity", () => {
     }
   });
 
+  it("keeps the installed tab stable under desktop search without hiding inventory changes", () => {
+    const readIcon = vi.fn(() => undefined);
+    const installed = {
+      ...app,
+      get iconDataURL() {
+        return readIcon();
+      }
+    };
+    const state = snapshot({
+      apps: [installed],
+      updates: [],
+      homebrewItems: [],
+      selectedTab: "installed"
+    });
+    const element = (value: BaselineSnapshot) => (
+      <Dashboard snapshot={value} compact={false} searchActive onOpenSettings={() => {}} />
+    );
+    const view = render(element(state));
+    expect(readIcon).toHaveBeenCalled();
+    readIcon.mockClear();
+    const field = screen.getByRole("textbox");
+    fireEvent.change(field, { target: { value: "missing" } });
+    const requestID = vi.mocked(window.baseline.setSearchText).mock.calls.at(-1)![1];
+    view.rerender(
+      element({
+        ...state,
+        searchText: "missing",
+        searchTextRequestID: requestID,
+        snapshotRevision: 1
+      })
+    );
+    expect(screen.getByText("No matches found.")).toBeInTheDocument();
+    expect(readIcon).not.toHaveBeenCalled();
+    view.rerender(
+      element({ ...state, apps: [{ ...app, displayName: "New app" }], snapshotRevision: 2 })
+    );
+    expect(view.container.querySelector(".workspace")).toHaveTextContent("New app");
+  });
+
+  it("resyncs early search echoes and never resurrects a cleared query", async () => {
+    let respond!: (value: BaselineSnapshot) => void;
+    const base = snapshot({ snapshotRevision: 0 });
+    const first = {
+      searchText: "Example",
+      searchTextRequestID: "other:1",
+      homebrewDiscoverItems: []
+    };
+    vi.mocked(window.baseline.getSnapshot)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            respond = resolve;
+          })
+      )
+      .mockResolvedValueOnce({ ...base, ...first, snapshotRevision: 1 });
+    const unsubscribe = vi.fn();
+    vi.mocked(window.baseline.onSnapshotProgress).mockReturnValue(unsubscribe);
+    const view = render(<App />);
+    const delta = vi.mocked(window.baseline.onSnapshotProgress).mock.calls[0]![0];
+    await act(async () => {
+      delta({ fromRevision: 0, revision: 1, patch: first });
+      respond(base);
+    });
+    expect(window.baseline.getSnapshot).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    const field = screen.getByRole("textbox");
+    expect(field).toHaveValue("Example");
+    act(() => {
+      delta({
+        fromRevision: 1,
+        revision: 2,
+        patch: { ...first, searchText: "Examples", searchTextRequestID: "other:2" }
+      });
+      delta({
+        fromRevision: 2,
+        revision: 3,
+        patch: { ...first, searchText: "", searchTextRequestID: "other:3" }
+      });
+      delta({ fromRevision: 0, revision: 1, patch: first });
+    });
+    expect(field).toHaveValue("");
+    expect(window.baseline.getSnapshot).toHaveBeenCalledTimes(2);
+    view.unmount();
+    expect(unsubscribe).toHaveBeenCalledOnce();
+  });
+
   it("resynchronizes progress missed during bootstrap and ignores an older full snapshot", async () => {
     let respond!: (value: BaselineSnapshot) => void;
     let progress!: Parameters<typeof window.baseline.onSnapshotProgress>[0];
