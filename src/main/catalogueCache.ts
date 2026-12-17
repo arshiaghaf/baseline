@@ -21,7 +21,7 @@ const maxHeaderBytes = 8192;
 
 type Entry<T> = {
   value: T;
-  payload?: Buffer;
+  payload?: { bytes: Buffer; digest: string };
   checkedAt: number;
   freshUntil: number;
   displayFreshUntil: number;
@@ -169,7 +169,7 @@ export class CatalogueCache<T> {
       const policy = cachePolicy(meta.cacheControl, 0, meta.checkedAt);
       this.entry = {
         value,
-        payload,
+        payload: { bytes: payload, digest: meta.digest },
         checkedAt: meta.checkedAt,
         freshUntil: Math.min(meta.freshUntil, policy.freshUntil),
         displayFreshUntil: meta.displayFreshUntil,
@@ -217,11 +217,11 @@ export class CatalogueCache<T> {
           schema: 1,
           url: this.url,
           ...metadata,
-          digest: digest(payload)
+          digest: payload.digest
         }) + "\n"
       );
       if (header.length > maxHeaderBytes) throw new Error("Catalogue header too large");
-      await this.storage.save(Buffer.concat([header, payload]));
+      await this.storage.save(header, payload.bytes);
     } catch {
       // A failed write must not leave older validators/payload reusable on restart.
       await this.storage.clear().catch(() => undefined);
@@ -270,17 +270,22 @@ export class CatalogueCache<T> {
         this.entry = undefined;
         await this.persist();
       }
-      const payload =
-        response.status === 304
-          ? previous?.payload
-          : await readCatalogueBody(response, this.maxBytes);
+      const notModified = response.status === 304;
+      const bytes = notModified ? undefined : await readCatalogueBody(response, this.maxBytes);
       signal.throwIfAborted();
-      const value = response.status === 304 ? previous!.value : this.parse(payload!);
+      // A 200 can still repeat exact bytes (e.g. after an ETag rotation).
+      // Reuse only a payload admitted by this parser, never just a validator.
+      const unchanged = notModified || Boolean(bytes && previous?.payload?.bytes.equals(bytes));
+      const value = unchanged ? previous!.value : this.parse(bytes!);
       this.entry = noStore
         ? undefined
         : {
             value,
-            payload: this.storage ? payload : undefined,
+            payload: this.storage
+              ? unchanged
+                ? previous?.payload
+                : { bytes: bytes!, digest: digest(bytes!) }
+              : undefined,
             checkedAt,
             ...policy,
             cacheControl,
@@ -300,7 +305,7 @@ export class CatalogueCache<T> {
         : undefined;
       this.lastRequestFailed = false;
       this.retryAfter = 0;
-      await this.persist();
+      if (!noStore) await this.persist();
       return value;
     } catch (error) {
       if (signal.aborted) throw error;

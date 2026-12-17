@@ -167,8 +167,8 @@ describe("forced catalogue admission and actual network coalescing", () => {
       let record: Buffer | undefined;
       const storage: CatalogueStorage = {
         load: async () => record,
-        save: async (value) => {
-          record = value;
+        save: async (header, payload) => {
+          record = Buffer.concat([header, payload]);
         },
         clear: async () => {
           record = undefined;
@@ -302,8 +302,8 @@ it("coalesces clock-rollback eviction before any replacement request is publishe
   });
   const storage: CatalogueStorage = {
     load: async () => record,
-    save: async (value) => {
-      record = value;
+    save: async (header, payload) => {
+      record = Buffer.concat([header, payload]);
     },
     clear
   };

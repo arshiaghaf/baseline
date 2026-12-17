@@ -9,7 +9,7 @@ import path from "node:path";
 // Disposable catalogue data only. Payload and HTTP metadata are one atomic record.
 export interface CatalogueStorage {
   load(maxBytes: number): Promise<Buffer | undefined>;
-  save(record: Buffer): Promise<void>;
+  save(header: Buffer, payload: Buffer): Promise<void>;
   clear(): Promise<void>;
 }
 
@@ -34,9 +34,15 @@ export class FileCatalogueStorage implements CatalogueStorage {
     try {
       const stat = await handle.stat();
       if (!stat.isFile() || stat.size > maxBytes) throw new Error("Invalid catalogue cache size");
-      const chunks: Buffer[] = [];
+      const bytes = Buffer.allocUnsafe(stat.size);
       let size = 0;
-      // Bound actual reads too: the file may grow after stat().
+      while (size < bytes.length) {
+        const { bytesRead } = await handle.read(bytes, size, bytes.length - size);
+        if (!bytesRead) return bytes.subarray(0, size);
+        size += bytesRead;
+      }
+      // Check for growth after stat() without copying ordinary cache reads.
+      const chunks = [bytes];
       while (true) {
         const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, maxBytes - size + 1));
         const { bytesRead } = await handle.read(chunk);
@@ -45,18 +51,19 @@ export class FileCatalogueStorage implements CatalogueStorage {
         if (size > maxBytes) throw new Error("Catalogue cache too large");
         chunks.push(chunk.subarray(0, bytesRead));
       }
-      return Buffer.concat(chunks, size);
+      return chunks.length === 1 ? bytes : Buffer.concat(chunks, size);
     } finally {
       await handle.close();
     }
   }
 
-  async save(record: Buffer): Promise<void> {
+  async save(header: Buffer, payload: Buffer): Promise<void> {
     await mkdir(this.root, { recursive: true, mode: 0o700 });
     const temporary = `${this.file}.${randomUUID()}.tmp`;
     const handle = await open(temporary, "wx", 0o600);
     try {
-      await handle.writeFile(record);
+      // writeFile handles short writes for both buffers without concatenating the record.
+      await handle.writeFile([header, payload]);
       await handle.sync();
       await handle.close();
       await rename(temporary, this.file);
