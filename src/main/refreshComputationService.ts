@@ -25,7 +25,8 @@ import { mergeCatalogueSearchResults } from "./catalogueSearch";
 import {
   lookupAppUpdates,
   mergeRecentlyUpdated,
-  startIndependentAppleLookups
+  startIndependentAppleLookups,
+  startIndependentSparkleLookups
 } from "./appUpdateLookupService";
 import {
   canUseHomebrewAppUpdate,
@@ -252,16 +253,19 @@ export class RefreshComputationService {
       const ignoredIDs = this.ports.readState().ignoredIDs;
       const earlyApps = await reconcile(ignoredIDs);
       if (!this.ports.isCurrent(sequence)) return;
-      const preparedAppleLookups = startIndependentAppleLookups(this.clients.appStore, {
+      const lookupInput = {
         apps: earlyApps.scannedApps,
         previousChecks: this.ports.readState().appProviderChecks,
         now,
         force,
         forceAppDiscovery: options.forceAppDiscovery,
         signal,
-        isSelfApp: (app) => this.ports.isSelfApp(app)
-      });
+        isSelfApp: (app: AppRecord) => this.ports.isSelfApp(app)
+      };
+      const preparedAppleLookups = startIndependentAppleLookups(this.clients.appStore, lookupInput);
       if (preparedAppleLookups) startedTasks.push(preparedAppleLookups.drained);
+      const preparedSparkleLookups = startIndependentSparkleLookups(this.clients, lookupInput);
+      if (preparedSparkleLookups) startedTasks.push(preparedSparkleLookups.drained);
       const [catalogueIndex, homebrewInventory] = await homebrewResults;
       if (!this.ports.isCurrent(sequence)) return;
       // An ignore toggle during the overlap can change reserved historical IDs.
@@ -351,6 +355,7 @@ export class RefreshComputationService {
           previousUpdates,
           previousChecks,
           preparedAppleLookups,
+          preparedSparkleLookups,
           homebrewVersionCheckSucceeded:
             (homebrewInventory.outdatedDetectionSucceededByKind?.cask ??
               homebrewInventory.outdatedDetectionSucceeded) &&
