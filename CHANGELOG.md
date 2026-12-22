@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.1 — 2026-12-22
+
+### Fixed
+
+- Baseline updates now work whether the app was installed through Homebrew or downloaded directly. Stale Homebrew receipts no longer block updates.
+- Update checks use Sparkle directly, with its native update window and protection against replacing a newer installation.
+
 ## 0.13.0 — 2026-12-22
 
 ### Highlights
