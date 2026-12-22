@@ -334,9 +334,38 @@ export function verifyReleaseMainCI(proof: MetadataProof, head: string) {
   const jobs = exactJobs(proof.repoApi, run);
   if (fullMatrixSucceeded(jobs)) return { mode: "full", runID: run.id };
   assert.ok(successfulJob(jobs, metadataJobName), "No successful release metadata check");
-  return {
-    mode: "metadata",
-    runID: run.id,
-    ...verifyMetadataParentCI(proof, soleParent(proof.git, head), head)
-  };
+
+  // An approved release may acquire a Markdown-only correction before tagging.
+  // Reconstruct the exact prose chain, then prove at most one untested version
+  // bump against a full code ancestor. Never trust a prior lightweight result.
+  let cursor = head;
+  for (let depth = 0; depth <= 32; depth++) {
+    const parent = proof.git("show", "-s", "--format=%P", cursor).trim().split(" ")[0] ?? "";
+    assert.ok(validSHA(parent), "Cannot establish release ancestry");
+    try {
+      validateDocumentationDiff(proof, parent, cursor);
+    } catch {
+      return {
+        mode: "metadata",
+        runID: run.id,
+        releaseMetadataCommit: cursor,
+        ...verifyMetadataParentCI(proof, parent, cursor)
+      };
+    }
+    cursor = parent;
+    try {
+      const full = verifyFullMainCI(proof.repoApi, cursor);
+      return {
+        mode: "metadata",
+        runID: run.id,
+        codeAncestor: cursor,
+        parentRunID: full.id,
+        parentRunAttempt: full.run_attempt
+      };
+    } catch {
+      // The next iteration independently verifies that this intervening change
+      // is prose-only or the one strict release-version commit.
+    }
+  }
+  throw new Error("Full CI required after more than 32 post-release documentation changes");
 }

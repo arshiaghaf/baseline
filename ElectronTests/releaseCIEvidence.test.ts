@@ -413,6 +413,45 @@ describe("CI ancestry across prose changes", () => {
       codeAncestor: f.parent
     });
   });
+  it("revalidates a release-note correction after a lightweight version bump", () => {
+    const f = fixture();
+    f.bump();
+    const release = f.commit("Version bump");
+    f.put("CHANGELOG.md", changelog(nextVersion).replace("Update.", "Correction."));
+    const head = f.commit("Correct release notes");
+    const proof = {
+      ...f.proof,
+      repoApi: api([run(f.parent, 1), run(release, 2), run(head, 3)], {
+        1: jobs(f.parent, 1),
+        2: jobs(release, 2, [metadataJobName]),
+        3: jobs(head, 3, [metadataJobName])
+      })
+    };
+    expect(verifyReleaseMainCI(proof, head)).toMatchObject({
+      mode: "metadata",
+      releaseMetadataCommit: release,
+      codeAncestor: f.parent
+    });
+  });
+  it("never inherits through two untested version bumps", () => {
+    const f = fixture();
+    f.bump();
+    const first = f.commit("First version bump");
+    const secondVersion = "0.13.2";
+    f.put("package.json", packageRecord(secondVersion));
+    f.put("package-lock.json", lockRecord(secondVersion));
+    f.put("CHANGELOG.md", changelog(secondVersion));
+    const second = f.commit("Second version bump");
+    const proof = {
+      ...f.proof,
+      repoApi: api([run(f.parent, 1), run(first, 2), run(second, 3)], {
+        1: jobs(f.parent, 1),
+        2: jobs(first, 2, [metadataJobName]),
+        3: jobs(second, 3, [metadataJobName])
+      })
+    };
+    expect(() => verifyReleaseMainCI(proof, second)).toThrow("Full main CI matrix");
+  });
   it("does not use an older green ancestor through an untested source commit", () => {
     const f = fixture();
     f.put("app.ts", "changed source");

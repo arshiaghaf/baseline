@@ -66,7 +66,9 @@ lightweight CI-scope job. It checks the actual tree diff and requires every
 full-matrix job in the exact successful main-push attempt of its code
 ancestor. Intervening Markdown-only commits may be walked back (at most 32)
 using independently validated tree diffs, never lightweight job success as
-code evidence. Uncertain evidence runs the full matrix. The release coordinator
+code evidence. A Markdown correction after a version bump can be validated
+before tagging; two untested version bumps cannot inherit the same proof.
+Uncertain evidence runs the full matrix. The release coordinator
 replays the proof independently before staging or publishing. Never reuse
 unrelated green checks or force-push. Create and push
 the exact annotated `v<version>` tag only after approval and CI. The tag
