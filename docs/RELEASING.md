@@ -55,9 +55,22 @@ node scripts/release-notes.mjs <version>
 ```
 
 Inspect the diff; only the intended changelog and version fields should change.
+For the fastest release, wait for the current code commit's full main CI
+matrix to finish before pushing the release metadata commit. Pushing early
+can cancel that run, requiring the release commit to run the full matrix again.
 Commit them with `chore: prepare <version> release` and normal push to main.
 Run the normal validation suite and wait for the exact release commit's main
-CI matrix. Never reuse earlier green checks or force-push. Create and push
+CI run. A single-parent main push containing only changelog changes, or a
+changelog and synchronized package/lockfile root version bump, may use the
+lightweight CI-scope job. It checks the actual tree diff and requires every
+full-matrix job in the exact successful main-push attempt of its code
+ancestor. Intervening Markdown-only commits may be walked back (at most 32)
+using independently validated tree diffs, never lightweight job success as
+code evidence. A Markdown correction after a version bump can be validated
+before tagging; two untested version bumps cannot inherit the same proof.
+Uncertain evidence runs the full matrix. The release coordinator
+replays the proof independently before staging or publishing. Never reuse
+unrelated green checks or force-push. Create and push
 the exact annotated `v<version>` tag only after approval and CI. The tag
 workflow builds the unsigned release candidate and uploads it to Actions; it
 does not create a public release.
@@ -156,8 +169,9 @@ command, which independently checks all published assets and the live cask.
 If a release is already published after an interruption, resume at tap/verify;
 do not create another draft or tag.
 
-Ensure the tap updater's notarized-filename support has landed before publishing
-the first notarized release. Withhold publication if any required check fails.
+The tap updater's notarized-filename support landed before 0.13.0. The
+coordinator still verifies this contract before publishing every release;
+withhold publication if any required check fails.
 Never install or replace the maintainer's app as a side effect of publishing;
 installation is a distinct authorized step. Preserve approved artifacts until
 verification is complete and then clean only task-created artifacts/worktrees.
