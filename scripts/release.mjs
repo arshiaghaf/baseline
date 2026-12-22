@@ -24,7 +24,11 @@ import { Buffer } from "node:buffer";
 import { buildNumberForAppVersion } from "./release-build-number.mjs";
 import { releaseNotes } from "./release-notes.mjs";
 import { verifyReleaseMainCI } from "./release-ci-evidence.mts";
-import { releaseAssetNames, verifyReleaseContract } from "./release-contract.mts";
+import {
+  releaseAssetNames,
+  verifyReleaseContract,
+  waitForReleaseVisibility
+} from "./release-contract.mts";
 
 const repository = "arshiaghaf/baseline";
 const tap = "arshiaghaf/homebrew-tap";
@@ -420,7 +424,10 @@ async function main() {
           "--notes-file",
           path.join(stage, names[3])
         );
-        release = findRelease();
+        release = await waitForReleaseVisibility(findRelease, (visible) => {
+          verifyRelease(visible, files, true, true);
+          return true;
+        });
       }
       const seen = verifyRelease(release, files, true, true);
       for (const name of names) {
@@ -434,7 +441,10 @@ async function main() {
             `github.com/${repository}`
           );
       }
-      verifyRelease(findRelease(), files, true);
+      await waitForReleaseVisibility(
+        findRelease,
+        (visible) => verifyRelease(visible, files, true, true).size === names.length
+      );
       console.log(`Verified complete draft ${tag}; nothing published.`);
     } else if (command === "publish") {
       assert.equal(process.argv.length, 5, "Usage: npm run release -- publish VERSION vVERSION");

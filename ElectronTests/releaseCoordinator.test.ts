@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   releaseAssetNames,
   verifyReleaseContract,
+  waitForReleaseVisibility,
   type PreparedAssets,
   type ReleaseMetadata
 } from "../scripts/release-contract.mjs";
@@ -55,5 +56,59 @@ describe("release publication contract", () => {
     expect(() =>
       verifyReleaseContract(version, release(overrides), prepared, true, true)
     ).toThrow();
+  });
+});
+
+describe("draft visibility retry", () => {
+  it("waits for a newly created draft or uploaded asset to appear", async () => {
+    const partial = release({ assets: release().assets.slice(0, 2) });
+    const complete = release();
+    const read = vi
+      .fn()
+      .mockReturnValueOnce(undefined)
+      .mockReturnValueOnce(partial)
+      .mockReturnValue(complete);
+    const wait = vi.fn<(milliseconds: number) => Promise<void>>().mockResolvedValue(undefined);
+    const result = await waitForReleaseVisibility(
+      read,
+      (visible) =>
+        verifyReleaseContract(version, visible, prepared, true, true).size === names.length,
+      wait
+    );
+    expect(result).toBe(complete);
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(wait.mock.calls).toEqual([[1000], [2000]]);
+  });
+  it("does not retry an inconsistent draft or an API failure", async () => {
+    const wait = vi.fn<(milliseconds: number) => Promise<void>>().mockResolvedValue(undefined);
+    const mismatch = vi.fn(() => release({ body: "different" }));
+    await expect(
+      waitForReleaseVisibility(
+        mismatch,
+        (visible) => {
+          verifyReleaseContract(version, visible, prepared, true, true);
+          return true;
+        },
+        wait
+      )
+    ).rejects.toThrow();
+    expect(mismatch).toHaveBeenCalledOnce();
+    const failed = vi.fn(() => {
+      throw new Error("Permission denied");
+    });
+    await expect(waitForReleaseVisibility(failed, () => true, wait)).rejects.toThrow(
+      "Permission denied"
+    );
+    expect(failed).toHaveBeenCalledOnce();
+    expect(wait).not.toHaveBeenCalled();
+  });
+  it("stops after bounded retries with a safe resumable error", async () => {
+    const read = vi.fn(() => undefined);
+    const wait = vi.fn<(milliseconds: number) => Promise<void>>().mockResolvedValue(undefined);
+    await expect(waitForReleaseVisibility(read, () => true, wait)).rejects.toThrow(
+      "retry draft to resume safely"
+    );
+    expect(read).toHaveBeenCalledTimes(6);
+    expect(wait.mock.calls).toEqual([[1000], [2000], [4000], [8000], [16000]]);
   });
 });

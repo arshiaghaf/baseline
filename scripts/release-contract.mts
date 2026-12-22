@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
 
 export type PreparedAssets = {
   notes: string;
@@ -53,4 +54,20 @@ export function verifyReleaseContract(
   if (!allowMissing)
     assert.equal(seen.size, releaseAssetNames(version).length, "Missing release assets");
   return seen;
+}
+
+/** Wait only for delayed visibility. API and contract errors still fail immediately. */
+export async function waitForReleaseVisibility<T>(
+  read: () => T | undefined,
+  ready: (release: T) => boolean,
+  wait: (milliseconds: number) => Promise<unknown> = delay
+): Promise<T> {
+  // GitHub can acknowledge a draft or asset upload before its list endpoint
+  // reflects that change. Do not issue another create or overwrite request.
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const release = read();
+    if (release && ready(release)) return release;
+    if (attempt < 5) await wait(1_000 * 2 ** attempt);
+  }
+  throw new Error("Release is not yet visible after the upload; retry draft to resume safely");
 }
