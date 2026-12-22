@@ -4,60 +4,29 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, lstatSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
+import { createReadStream, lstatSync, readdirSync, readlinkSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { buildNumberForAppVersion } from "./release-build-number.mjs";
+import { verifyReleaseBundle } from "./verify-release-bundle.mjs";
 
-const [version, app, archive, extracted] = process.argv.slice(2);
-assert.ok(lstatSync(app).isDirectory(), "Expected a real Baseline.app directory.");
-const contents = path.join(app, "Contents");
-const publisher = JSON.parse(readFileSync("native/self-updater/publisher.json", "utf8"));
-const feed = "https://github.com/arshiaghaf/baseline/releases/latest/download/appcast.xml";
-const info = JSON.parse(
-  execFileSync(
-    "/usr/bin/plutil",
-    ["-convert", "json", "-o", "-", path.join(contents, "Info.plist")],
-    { encoding: "utf8" }
-  )
+const [version, app, archive, extracted, distribution] = process.argv.slice(2);
+assert.ok(
+  distribution === undefined || distribution === "--notarized",
+  "Unexpected archive option"
 );
-for (const [field, expected] of Object.entries({
-  CFBundleIdentifier: "com.arshiaghaf.baseline",
-  CFBundleShortVersionString: version,
-  CFBundleVersion: buildNumberForAppVersion(version),
-  LSMinimumSystemVersion: "15.0",
-  BaselineSignedUpdatesEnabled: true,
-  SUPublicEDKey: publisher.publicKey,
-  SUFeedURL: feed,
-  SURequireSignedFeed: true,
-  SUVerifyUpdateBeforeExtraction: true
-}))
-  assert.equal(info[field], expected, `Unexpected ${field} in release app.`);
-
-assert.deepEqual(
-  JSON.parse(readFileSync(path.join(contents, "Resources/self-update.json"), "utf8")),
-  { enabled: true, publicKey: publisher.publicKey, feedURL: feed }
+assert.ok(
+  process.argv.length === 6 || process.argv.length === 7,
+  "Expected version, app, archive and extraction path"
 );
-for (const file of [
-  "MacOS/Baseline",
-  "Resources/admin-askpass",
-  "Frameworks/Electron Framework.framework/Electron Framework",
-  "Helpers/Baseline Updater.app/Contents/MacOS/Baseline Updater"
-]) {
-  assert.equal(
-    execFileSync("/usr/bin/lipo", ["-archs", path.join(contents, file)], {
-      encoding: "utf8"
-    }).trim(),
-    "arm64"
-  );
-}
-for (const file of ["cli/bin/baseline", "cli/cli.cjs", info.CFBundleIconFile]) {
-  const stat = lstatSync(path.join(contents, "Resources", file));
-  assert.ok(stat.isFile() && stat.size > 0, `Missing release resource: ${file}`);
-}
 
 function verify(bundle) {
-  execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", bundle]);
+  verifyReleaseBundle(version, bundle);
+  if (distribution === "--notarized") {
+    execFileSync("/usr/bin/xcrun", ["stapler", "validate", bundle], { stdio: "inherit" });
+    execFileSync("/usr/sbin/spctl", ["--assess", "--type", "execute", bundle], {
+      stdio: "inherit"
+    });
+  }
 }
 
 // Compare without following framework symlinks. Check permissions separately:

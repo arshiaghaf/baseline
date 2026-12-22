@@ -39,4 +39,4 @@ await createDMG({
     { ...layout.applications, type: "link", path: "/Applications", name: "Applications" }
   ]
 });
-console.log(`Created unsigned DMG: ${path.resolve(dmgPath)}`);
+console.log(`Created DMG: ${path.resolve(dmgPath)}`);

@@ -172,3 +172,18 @@ it("rejects uncovered bytes inserted before the signature trailer", () => {
   expect(finalize().stderr).toContain("Invalid signed length for appcast.xml");
   expect(existsSync(destination)).toBe(false);
 });
+
+it("revalidates a prepared set without moving or rewriting it", () => {
+  const feed = signedFixture();
+  const check = () =>
+    spawnSync(process.execPath, [script, version, stage, "--verify-only"], {
+      cwd: root,
+      encoding: "utf8"
+    });
+  expect(check().status).toBe(0);
+  expect(readFileSync(path.join(stage, "appcast.xml"), "utf8")).toBe(feed);
+  expect(existsSync(destination)).toBe(false);
+  writeFileSync(path.join(stage, "appcast.xml"), feed + "changed");
+  expect(check().status).toBe(1);
+  expect(existsSync(stage)).toBe(true);
+});

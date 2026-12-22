@@ -23,6 +23,8 @@ import { build } from "vite";
 import { afterEach, describe, expect, it } from "vitest";
 import sparkle from "../native/self-updater/upstream.json";
 import { buildSelfUpdater } from "../selfUpdatePackaging.config";
+import { sign } from "@electron/osx-sign";
+import { distributionSigningOptions } from "../scripts/distribution-signing.mjs";
 
 const upstream = path.resolve("node_modules/.cache/baseline-sparkle", sparkle.version, "upstream");
 const baseApp = path.resolve("out/Baseline-darwin-arm64/Baseline.app");
@@ -63,7 +65,7 @@ async function disposableKey(root: string) {
   return { file, publicKey };
 }
 
-async function fixture(mode: string) {
+async function fixture(mode: string, distributionIdentity?: string) {
   if (!existsSync(baseApp) || !existsSync(upstream))
     throw new Error("Build Baseline and prepare Sparkle before lifecycle tests.");
   const root = await realpath(await mkdtemp("/tmp/baseline-sparkle-lifecycle-"));
@@ -272,9 +274,17 @@ async function fixture(mode: string) {
     CFBundleShortVersionString: "2.0.0",
     CFBundleVersion: "200"
   });
-  execFileSync("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", incoming], {
-    stdio: "pipe"
-  });
+  if (distributionIdentity) {
+    await sign({
+      app: incoming,
+      platform: "darwin",
+      ...distributionSigningOptions(distributionIdentity)
+    });
+  } else {
+    execFileSync("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", incoming], {
+      stdio: "pipe"
+    });
+  }
   execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", incoming], {
     stdio: "pipe"
   });
@@ -437,6 +447,28 @@ describe.skipIf(!enabled)("authenticated isolated Sparkle lifecycle", () => {
             console.error(file, (await readFile(path.join(f.root, file), "utf8")).slice(-10000));
         throw error;
       }
+    },
+    180000
+  );
+
+  it.skipIf(!process.env.BASELINE_SELF_UPDATE_DEVELOPER_ID)(
+    "transitions an ad-hoc installation to Developer ID with the unchanged disposable publisher key",
+    async () => {
+      const f = await fixture("valid", process.env.BASELINE_SELF_UPDATE_DEVELOPER_ID);
+      expect(await waitForOutcome(f)).toBeUndefined();
+      expect(JSON.parse(await readFile(path.join(f.root, "relaunched.json"), "utf8"))).toEqual({
+        version: "2.0.0",
+        saved: true
+      });
+      const signature = execFileSync(
+        "/usr/bin/codesign",
+        ["--verify", "--deep", "--strict", f.installed],
+        {
+          encoding: "utf8"
+        }
+      );
+      expect(signature).toBe("");
+      expect(f.observed.archive).toBeGreaterThan(0);
     },
     180000
   );

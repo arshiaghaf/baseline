@@ -12,8 +12,11 @@ import { XMLParser, XMLValidator } from "fast-xml-parser";
 import { buildNumberForAppVersion } from "./release-build-number.mjs";
 
 const [version, stage, destination] = process.argv.slice(2);
+const verifyOnly = destination === "--verify-only";
 if (!version || !stage || !destination || process.argv.length !== 5) {
-  throw new Error("Usage: node scripts/finalize-signed-update.mjs <version> <stage> <destination>");
+  throw new Error(
+    "Usage: node scripts/finalize-signed-update.mjs <version> <stage> <destination|--verify-only>"
+  );
 }
 
 const build = buildNumberForAppVersion(version);
@@ -27,7 +30,7 @@ function refuseOverwrite() {
   }
 }
 
-refuseOverwrite();
+if (!verifyOnly) refuseOverwrite();
 if (!lstatSync(stage).isDirectory()) throw new Error("Invalid staging directory");
 for (const asset of ["appcast.xml", zip, notes]) {
   const file = lstatSync(path.join(stage, asset), { throwIfNoEntry: false });
@@ -107,5 +110,7 @@ authenticate(
 
 // Concurrent successful preparations are nonempty directories, so rename also
 // fails atomically if another invocation wins after this final check.
-refuseOverwrite();
-renameSync(stage, destination);
+if (!verifyOnly) {
+  refuseOverwrite();
+  renameSync(stage, destination);
+}

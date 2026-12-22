@@ -51,6 +51,8 @@ cleanup() {
 trap cleanup EXIT
 
 if [[ $# -eq 3 ]]; then
+  : "${BASELINE_SIGNING_IDENTITY:?Set your Developer ID signing identity}"
+  : "${BASELINE_NOTARY_PROFILE:?Set your notarytool Keychain profile name}"
   # Only the successful release workflow for this exact checkout may replace a
   # second build. Never fall back to signing a stale local app on any failure.
   node scripts/fetch-release-artifact.mjs "$version" "$3" "$work"
@@ -61,7 +63,20 @@ if [[ $# -eq 3 ]]; then
   mounted=true
   [[ "$(readlink "$mount/Applications")" == /Applications ]]
   [[ -s "$mount/.DS_Store" && -s "$mount/.background/background.tiff" && -s "$mount/.VolumeIcon.icns" ]]
+  node scripts/verify-release-bundle.mjs "$version" "$mount/Baseline.app"
+  mkdir "$work/distribution"
+  node scripts/notarize-release.mjs "$version" "$mount/Baseline.app" "$work/distribution"
+  /usr/bin/hdiutil detach "$mount"
+  mounted=false
+  dmg="$work/distribution/Baseline-${version}.dmg"
+  mkdir -p "$mount"
+  /usr/bin/hdiutil attach -readonly -nobrowse -verify -mountpoint "$mount" "$dmg"
+  mounted=true
+  [[ "$(readlink "$mount/Applications")" == /Applications ]]
+  [[ -s "$mount/.DS_Store" && -s "$mount/.background/background.tiff" && -s "$mount/.VolumeIcon.icns" ]]
   app="$mount/Baseline.app"
+  /usr/bin/xcrun stapler validate "$app"
+  /usr/sbin/spctl --assess --type execute --verbose=2 "$app"
 else
   BASELINE_ENABLE_SIGNED_UPDATES=1 scripts/prepare-unsigned-release.sh "$version"
   app="out/Baseline-darwin-arm64/Baseline.app"
@@ -69,7 +84,11 @@ else
 fi
 
 stage="$(mktemp -d "dist/.signed-updates-${version}.XXXXXX")"
-node scripts/archive-update.mjs "$version" "$app" "$stage/Baseline-${version}-arm64.zip" "$work/extracted"
+if [[ $# -eq 3 ]]; then
+  node scripts/archive-update.mjs "$version" "$app" "$stage/Baseline-${version}-arm64.zip" "$work/extracted" --notarized
+else
+  node scripts/archive-update.mjs "$version" "$app" "$stage/Baseline-${version}-arm64.zip" "$work/extracted"
+fi
 if [[ "$mounted" == true ]]; then
   /usr/bin/hdiutil detach "$mount"
   mounted=false
@@ -84,5 +103,18 @@ prefix="https://github.com/arshiaghaf/baseline/releases/download/v${version}/"
   --release-notes-url-prefix "$prefix" \
   "$stage"
 cmp "$notes" "$stage/Baseline-${version}-arm64.md"
+if [[ $# -eq 3 ]]; then
+  # Keep the notarized DMG and its checksum with the Sparkle assets.
+  # Both public paths carry precisely the same stapled app.
+  cp "$dmg" "$stage/Baseline-${version}.dmg"
+  checksum="$(shasum -a 256 "$stage/Baseline-${version}.dmg" | awk '{print $1}')"
+  printf '%s  %s\n' "$checksum" "Baseline-${version}.dmg" > "$stage/Baseline-${version}.dmg.sha256"
+  node - "$work/provenance.json" "$stage" "$checksum" <<'NODE'
+const fs = require("node:fs");
+const [source, stage, dmgSha256] = process.argv.slice(2);
+const provenance = JSON.parse(fs.readFileSync(source, "utf8"));
+fs.writeFileSync(stage + "/provenance.json", JSON.stringify({ ...provenance, dmgSha256 }) + "\n", { flag: "wx" });
+NODE
+fi
 node scripts/finalize-signed-update.mjs "$version" "$stage" "$destination"
 echo "Signed update artifacts prepared for review at $destination. Nothing was published."
