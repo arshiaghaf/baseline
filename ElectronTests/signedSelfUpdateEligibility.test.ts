@@ -13,12 +13,10 @@ const options = {
   packaged: true,
   isolatedProfile: false,
   platform: "darwin",
-  architecture: "arm64",
-  verifyOwnership: vi.fn(async () => true)
+  architecture: "arm64"
 };
 beforeEach(() => {
   vi.resetAllMocks();
-  options.verifyOwnership.mockResolvedValue(true);
   vi.mocked(readFile).mockResolvedValue(
     JSON.stringify({
       enabled: true,
@@ -28,35 +26,43 @@ beforeEach(() => {
   );
   vi.mocked(realpath).mockResolvedValue(options.bundlePath);
 });
-it("admits direct installs with fresh ownership approval, independently of Homebrew presence", async () => {
+it("admits a canonical packaged app without requiring any Homebrew inventory", async () => {
   await expect(signedUpdaterIsAvailable(options)).resolves.toBe(true);
-  expect(options.verifyOwnership).toHaveBeenCalledOnce();
 });
+
+it("admits an app in the user's Applications directory", async () => {
+  const bundlePath = "/fixture/home/Applications/Baseline.app";
+  vi.mocked(realpath).mockResolvedValue(bundlePath);
+  await expect(signedUpdaterIsAvailable({ ...options, bundlePath })).resolves.toBe(true);
+});
+
 it.each([
   { packaged: false },
   { isolatedProfile: true },
   { architecture: "x64" },
-  { platform: "linux" },
-  { verifyOwnership: undefined }
-])("keeps unsupported/unverified installs manual %j", async (change) => {
+  { platform: "linux" }
+])("keeps unsupported installations manual %j", async (change) => {
   await expect(signedUpdaterIsAvailable({ ...options, ...change })).resolves.toBe(false);
 });
-it("does not cache approval or admit unknown ownership", async () => {
+
+it("rechecks configuration and canonical path on each check", async () => {
   await expect(signedUpdaterIsAvailable(options)).resolves.toBe(true);
-  options.verifyOwnership.mockResolvedValue(false);
+  vi.mocked(readFile).mockRejectedValueOnce(new Error("replaced"));
   await expect(signedUpdaterIsAvailable(options)).resolves.toBe(false);
-  options.verifyOwnership.mockRejectedValue(new Error("uncertain"));
+  vi.mocked(realpath).mockRejectedValueOnce(new Error("removed"));
   await expect(signedUpdaterIsAvailable(options)).resolves.toBe(false);
+  await expect(signedUpdaterIsAvailable(options)).resolves.toBe(true);
 });
-it("refuses symlinked or unexpected install paths before checking ownership", async () => {
+
+it("refuses symlinked or unexpected install paths", async () => {
   vi.mocked(realpath).mockResolvedValue("/opt/homebrew/Caskroom/example/Baseline.app");
   await expect(signedUpdaterIsAvailable(options)).resolves.toBe(false);
   vi.mocked(realpath).mockResolvedValue("/Downloads/Baseline.app");
   await expect(
     signedUpdaterIsAvailable({ ...options, bundlePath: "/Downloads/Baseline.app" })
   ).resolves.toBe(false);
-  expect(options.verifyOwnership).not.toHaveBeenCalled();
 });
+
 it.each(["{}", "{broken", JSON.stringify({ enabled: true })])(
   "fails closed for damaged config %s",
   async (contents) => {

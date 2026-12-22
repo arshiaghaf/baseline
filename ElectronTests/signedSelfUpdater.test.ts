@@ -71,7 +71,9 @@ function fixture(available = true) {
     child.emit("close", 1);
     return true;
   });
-  const spawn = vi.fn(() => child);
+  const spawn = vi.fn<(file: string, args: string[]) => ChildProcessWithoutNullStreams>(
+    () => child
+  );
   const updater = new SignedSelfUpdater(
     {
       bundlePath: "/Applications/Baseline.app",
@@ -91,6 +93,116 @@ function fixture(available = true) {
     child.stdout.emit("data", Buffer.from(JSON.stringify({ event: value }) + "\n"));
   return { updater, spawn, child, event, command };
 }
+
+describe("silent authenticated information checks", () => {
+  function result(f: ReturnType<typeof fixture>, version?: string) {
+    f.child.stdout.emit(
+      "data",
+      Buffer.from(JSON.stringify({ event: "probe-result", version }) + "\n")
+    );
+  }
+
+  it("coalesces requests and only publishes a successful completed version", async () => {
+    const f = fixture();
+    const first = f.updater.probe();
+    expect(f.updater.probe()).toBe(first);
+    await vi.waitFor(() => expect(f.spawn).toHaveBeenCalledOnce());
+    expect(f.spawn.mock.calls[0]).toEqual([
+      "/Applications/Baseline.app/Contents/Helpers/Baseline Updater.app/Contents/MacOS/Baseline Updater",
+      ["--probe"]
+    ]);
+    f.event("checking");
+    result(f, "0.13.0");
+    f.child.emit("close", 0);
+    await expect(first).resolves.toEqual({ available: true, version: "0.13.0" });
+    expect(f.command).toEqual([]);
+  });
+
+  it("reports no update without offering an install", async () => {
+    const f = fixture();
+    const task = f.updater.probe();
+    await vi.waitFor(() => expect(f.spawn).toHaveBeenCalledOnce());
+    f.event("checking");
+    result(f);
+    f.child.emit("close", 0);
+    await expect(task).resolves.toEqual({ available: false });
+    expect(f.command).toEqual([]);
+  });
+
+  it.each(["failed", "restart-request", "installing", "finished"])(
+    "ignores unexpected or unsuccessful probe event %s",
+    async (event) => {
+      const f = fixture();
+      const task = f.updater.probe();
+      await vi.waitFor(() => expect(f.spawn).toHaveBeenCalledOnce());
+      f.event("checking");
+      f.event(event);
+      await expect(task).resolves.toBeUndefined();
+      expect(f.command).toEqual([]);
+    }
+  );
+
+  it("does not trust a result followed by a failed exit", async () => {
+    const f = fixture();
+    const task = f.updater.probe();
+    await vi.waitFor(() => expect(f.spawn).toHaveBeenCalledOnce());
+    f.event("checking");
+    result(f, "0.13.0");
+    f.child.emit("close", 1);
+    await expect(task).resolves.toBeUndefined();
+  });
+
+  it("prioritizes the explicit standard UI and waits for the probe to stop", async () => {
+    const f = fixture();
+    const standard = fixture();
+    f.spawn.mockReturnValueOnce(f.child).mockReturnValueOnce(standard.child);
+    vi.mocked(f.child.kill).mockImplementation(() => true);
+    const probing = f.updater.probe();
+    await vi.waitFor(() => expect(f.spawn).toHaveBeenCalledOnce());
+    const preparing = vi.fn();
+    const interactive = f.updater.check(preparing, vi.fn());
+    await vi.waitFor(() => expect(f.child.kill).toHaveBeenCalledOnce());
+    expect(f.spawn).toHaveBeenCalledOnce();
+    f.child.emit("close", 0);
+    await expect(probing).resolves.toBeUndefined();
+    await vi.waitFor(() => expect(f.spawn).toHaveBeenCalledTimes(2));
+    expect(f.spawn.mock.calls[1]?.[1]).toEqual(["--check"]);
+    await expect(f.updater.probe()).resolves.toBeUndefined();
+    expect(f.spawn).toHaveBeenCalledTimes(2);
+    standard.event("checking");
+    standard.event("finished");
+    standard.child.emit("close", 0);
+    await interactive;
+    expect(preparing).not.toHaveBeenCalled();
+  });
+
+  it("does not start a second helper after an unconfirmed probe cleanup", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    vi.mocked(f.child.kill).mockImplementation(() => true);
+    const task = f.updater.probe();
+    await vi.advanceTimersByTimeAsync(15001);
+    await expect(task).resolves.toBeUndefined();
+    await expect(f.updater.available()).resolves.toBe(false);
+    await expect(f.updater.check(vi.fn(), vi.fn())).rejects.toThrow(/unavailable/);
+    expect(f.spawn).toHaveBeenCalledOnce();
+    f.child.emit("close", 1);
+    await expect(f.updater.available()).resolves.toBe(true);
+  });
+
+  it("never runs a probe when unavailable or after disposal", async () => {
+    const unavailable = fixture(false);
+    await expect(unavailable.updater.probe()).resolves.toBeUndefined();
+    expect(unavailable.spawn).not.toHaveBeenCalled();
+    const f = fixture();
+    const task = f.updater.probe();
+    await vi.waitFor(() => expect(f.spawn).toHaveBeenCalledOnce());
+    f.updater.dispose();
+    await expect(task).resolves.toBeUndefined();
+    await expect(f.updater.probe()).resolves.toBeUndefined();
+    expect(f.spawn).toHaveBeenCalledOnce();
+  });
+});
 
 describe("upstream updater lifecycle", () => {
   it("never starts the helper without eligible configuration and install location", async () => {
@@ -149,6 +261,25 @@ describe("upstream updater lifecycle", () => {
       expect(quit).not.toHaveBeenCalled();
     }
   );
+  it("cancels the staged install when the helper reports an externally changed host", async () => {
+    const f = fixture();
+    const quit = vi.fn();
+    const task = f.updater.check(
+      vi.fn(async () => true),
+      quit
+    );
+    const refused = expect(task).rejects.toThrow(/changed on disk/);
+    await vi.waitFor(() => expect(f.spawn).toHaveBeenCalledOnce());
+    f.event("checking");
+    f.event("restart-request");
+    await vi.waitFor(() => expect(f.command).toEqual(["install\n"]));
+    f.event("host-changed");
+    await refused;
+    expect(f.command).toEqual(["install\n", "cancel\n"]);
+    // The store was already durably prepared; do not keep it running after refusal.
+    expect(quit).toHaveBeenCalledOnce();
+  });
+
   it("handles update cancellation or no new version without requesting a quit", async () => {
     const f = fixture();
     const prepare = vi.fn();

@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { isMacOSManagedApp } from "./macOSManagedApps";
-import { directSelfInstallIsVerified } from "./selfUpdateOwnership";
 import { operationDetailsText } from "../shared/operationReport";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
@@ -531,9 +530,16 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
       ),
       homebrewItems: snapshot.homebrewItems.map((item) => {
         const entry = installedCaskEntry(item, emptyHomebrewCaskIndex);
+        // The official cask is a known distribution of this app even when its
+        // installed metadata is incomplete. Never surface it as a second in-app
+        // update route; other taps still require positive installed-app evidence.
+        const officialBaselineCask =
+          this.currentAppIdentity?.bundleIdentifier === "com.arshiaghaf.baseline" &&
+          homebrewCommandToken(item) === "arshiaghaf/tap/baseline";
         const isSelf =
           item.kind === "cask" &&
-          Boolean(entry && ownApps.some((app) => installedCaskIdentifiesSelf(app, entry)));
+          (officialBaselineCask ||
+            Boolean(entry && ownApps.some((app) => installedCaskIdentifiesSelf(app, entry))));
         if (isSelf) return { ...item, isSelf: true, isOutdated: false, latestVersion: undefined };
         if (item.isSelf) {
           const other = { ...item };
@@ -764,30 +770,6 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
       this.state.homebrewUninstallingItemIDs.length > 0 ||
       this.state.homebrewDiscoverInstallingItemIDs.length > 0
     );
-  }
-
-  async canUseNativeSelfUpdater(): Promise<boolean> {
-    this.requireOpen();
-    // A read may coexist with provider/app scanning, but never another inventory
-    // read or mutation. Its result is independent of that refresh's cached state.
-    const release = this.reserveHomebrewCommandLock({ allowRefreshSupersession: true });
-    if (!release) return false;
-    try {
-      return await this.trackProducer(
-        directSelfInstallIsVerified(this.runBrewCommand, this.currentAppIdentity ?? {})
-      );
-    } catch {
-      return false;
-    } finally {
-      release();
-    }
-  }
-
-  async prepareToQuitForSelfUpdate(): Promise<boolean> {
-    // Recheck after download. A new managed installation must not inherit an
-    // earlier direct-install decision. prepareToQuit fences admission synchronously.
-    if (!(await this.canUseNativeSelfUpdater())) return false;
-    return this.prepareToQuit();
   }
 
   prepareToQuit(): Promise<boolean> {

@@ -202,7 +202,22 @@ async function fixture(mode: string, distributionIdentity?: string) {
           return child;
         }
       });
-      try {await updater.check(async()=>{record('prepare.json',{requested:true});return prepare()},()=>app.quit());record('completed.json',{finished:true})}
+      if(config.mode.startsWith('probe-')) {
+        try {const result=await updater.probe();record('probe.json',{result})}
+        catch(error){record('error.json',{reason:error.message})}
+        finally{clearTimeout(timer);app.quit()}
+        return;
+      }
+      try {await updater.check(async()=>{
+        record('prepare.json',{requested:true});
+        const ready=await prepare();
+        if(ready&&config.mode==='external-replacement') {
+          const current=path.resolve(process.resourcesPath,'../..');
+          fs.renameSync(current,path.join(config.root,'previous.app'));
+          fs.renameSync(path.join(config.root,'external/Fixture.app'),current);
+        }
+        return ready;
+      },()=>app.quit());record('completed.json',{finished:true})}
       catch(error){record('error.json',{reason:error.message})}
       finally{clearTimeout(timer);app.quit()}
     }).catch(error=>{record('error.json',{reason:error.message});app.quit()});
@@ -264,15 +279,17 @@ async function fixture(mode: string, distributionIdentity?: string) {
   await mkdir(path.dirname(incoming), { recursive: true });
   execFileSync("/bin/cp", ["-cR", installed, incoming]);
   const nextApp = path.join(incoming, "Contents/Resources/app");
+  const nextVersion = mode.endsWith("older-feed") ? "0.5.0" : "2.0.0";
+  const nextBuild = mode.endsWith("older-feed") ? "50" : "200";
   await json(path.join(nextApp, "package.json"), {
     name: id,
-    version: "2.0.0",
+    version: nextVersion,
     main: "fixture.cjs"
   });
   await plist(path.join(incoming, "Contents/Info.plist"), {
     ...info,
-    CFBundleShortVersionString: "2.0.0",
-    CFBundleVersion: "200"
+    CFBundleShortVersionString: nextVersion,
+    CFBundleVersion: nextBuild
   });
   if (distributionIdentity) {
     await sign({
@@ -288,6 +305,26 @@ async function fixture(mode: string, distributionIdentity?: string) {
   execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", incoming], {
     stdio: "pipe"
   });
+  if (mode === "external-replacement") {
+    // A second, newer signed fixture emulates a manual package manager upgrade
+    // after Sparkle has screened and staged its older incoming build.
+    const external = path.join(root, "external/Fixture.app");
+    await mkdir(path.dirname(external), { recursive: true });
+    execFileSync("/bin/cp", ["-cR", incoming, external]);
+    await json(path.join(external, "Contents/Resources/app/package.json"), {
+      name: id,
+      version: "3.0.0",
+      main: "fixture.cjs"
+    });
+    await plist(path.join(external, "Contents/Info.plist"), {
+      ...info,
+      CFBundleShortVersionString: "3.0.0",
+      CFBundleVersion: "300"
+    });
+    execFileSync("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", external], {
+      stdio: "pipe"
+    });
+  }
   const archive = path.join(root, "update.zip");
   execFileSync("/usr/bin/ditto", [
     "-c",
@@ -309,13 +346,13 @@ async function fixture(mode: string, distributionIdentity?: string) {
   const appcast = path.join(root, "appcast.xml");
   await writeFile(
     appcast,
-    `<?xml version="1.0" encoding="utf-8"?><rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><title>Updater fixture</title><item><title>Fixture 2.0.0</title><sparkle:version>200</sparkle:version><sparkle:shortVersionString>2.0.0</sparkle:shortVersionString><sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion><enclosure url="http://127.0.0.1:${port}/${mode.startsWith("redirected-") ? "redirect.zip" : "update.zip"}" type="application/octet-stream" ${attrs}/></item></channel></rss>`
+    `<?xml version="1.0" encoding="utf-8"?><rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><title>Updater fixture</title><item><title>Fixture ${nextVersion}</title><sparkle:version>${nextBuild}</sparkle:version><sparkle:shortVersionString>${nextVersion}</sparkle:shortVersionString><sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion><enclosure url="http://127.0.0.1:${port}/${mode.startsWith("redirected-") ? "redirect.zip" : "update.zip"}" type="application/octet-stream" ${attrs}/></item></channel></rss>`
   );
   execFileSync(path.join(upstream, "bin/sign_update"), ["--ed-key-file", key.file, appcast], {
     stdio: "pipe"
   });
   if (mode.endsWith("tampered-archive")) await appendFile(archive, "unauthenticated change");
-  if (mode === "tampered-feed")
+  if (mode.endsWith("tampered-feed"))
     await writeFile(
       appcast,
       (await readFile(appcast, "utf8")).replace("Fixture 2.0.0", "Changed 2.0.0")
@@ -472,6 +509,89 @@ describe.skipIf(!enabled)("authenticated isolated Sparkle lifecycle", () => {
     },
     180000
   );
+
+  it.each([
+    ["probe-valid", { available: true, version: "2.0.0" }],
+    ["probe-older-feed", { available: false }],
+    ["probe-tampered-feed", undefined]
+  ])(
+    "uses the authenticated information-only check for %s without an update prompt or archive",
+    async (mode, expected) => {
+      const f = await fixture(mode as string);
+      const deadline = Date.now() + 60000;
+      while (
+        !existsSync(path.join(f.root, "probe.json")) &&
+        !existsSync(path.join(f.root, "error.json")) &&
+        Date.now() < deadline
+      )
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(existsSync(path.join(f.root, "probe.json"))).toBe(true);
+      expect(JSON.parse(await readFile(path.join(f.root, "probe.json"), "utf8")).result).toEqual(
+        expected
+      );
+      expect(f.observed.feed).toBeGreaterThan(0);
+      expect(f.observed.archive).toBe(0);
+      // A real framework response (not the Node probe's timeout) must account
+      // for rejection as well as success, with no user choice.
+      const events = await readFile(path.join(f.root, "events.log"), "utf8");
+      expect(events).toContain(expected ? "probe-result" : "failed");
+      expect(events).not.toContain("restart-request");
+      expect(existsSync(path.join(f.root, "prepare.json"))).toBe(false);
+      expect(existsSync(path.join(f.root, "relaunched.json"))).toBe(false);
+      expect(
+        execFileSync(
+          "/usr/libexec/PlistBuddy",
+          [
+            "-c",
+            "Print :CFBundleShortVersionString",
+            path.join(f.installed, "Contents/Info.plist")
+          ],
+          { encoding: "utf8" }
+        ).trim()
+      ).toBe("1.0.0");
+    },
+    180000
+  );
+
+  it("does not downgrade an installation using an authenticated older feed", async () => {
+    const f = await fixture("older-feed");
+    const deadline = Date.now() + 60000;
+    while (
+      !existsSync(path.join(f.root, "completed.json")) &&
+      !existsSync(path.join(f.root, "error.json")) &&
+      Date.now() < deadline
+    )
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(existsSync(path.join(f.root, "completed.json"))).toBe(true);
+    expect(f.observed.feed).toBeGreaterThan(0);
+    expect(f.observed.archive).toBe(0);
+    expect(existsSync(path.join(f.root, "prepare.json"))).toBe(false);
+    expect(
+      execFileSync(
+        "/usr/libexec/PlistBuddy",
+        ["-c", "Print :CFBundleShortVersionString", path.join(f.installed, "Contents/Info.plist")],
+        { encoding: "utf8" }
+      ).trim()
+    ).toBe("1.0.0");
+  }, 180000);
+
+  it("preserves a newer externally replaced app after the staged update asks to quit", async () => {
+    const f = await fixture("external-replacement");
+    const error = await waitForOutcome(f);
+    expect(error?.reason).toMatch(/changed on disk/);
+    expect(existsSync(path.join(f.root, "saved.json"))).toBe(true);
+    expect(await readFile(path.join(f.root, "events.log"), "utf8")).toContain("host-changed");
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    expect(existsSync(path.join(f.root, "relaunched.json"))).toBe(false);
+    expect(
+      execFileSync(
+        "/usr/libexec/PlistBuddy",
+        ["-c", "Print :CFBundleShortVersionString", path.join(f.installed, "Contents/Info.plist")],
+        { encoding: "utf8" }
+      ).trim()
+    ).toBe("3.0.0");
+    execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", f.installed]);
+  }, 180000);
 
   it.each(["cancel-ready", "standard-cancel"])(
     "cancels %s without install-on-quit",

@@ -66,7 +66,9 @@ describe.skipIf(
     for (const args of [
       ["--validate-config"],
       ["--check"],
-      ["--check", "/Applications/Other.app"]
+      ["--probe"],
+      ["--check", "/Applications/Other.app"],
+      ["--probe", "/Applications/Other.app"]
     ]) {
       const result = spawnSync(executable, args, { encoding: "utf8", timeout: 3000 });
       expect(result.error).toBeUndefined();
@@ -88,9 +90,11 @@ describe.skipIf(
     });
     expect(diagnostic.status).toBe(0);
     expect(diagnostic.stdout).toBe('{"event":"configured"}\n');
-    const check = spawnSync(executable, ["--check"], { encoding: "utf8", timeout: 3000 });
-    expect(check.status).toBe(2);
-    expect(check.stdout).toBe('{"event":"disabled"}\n');
+    for (const args of [["--check"], ["--probe"]]) {
+      const check = spawnSync(executable, args, { encoding: "utf8", timeout: 3000 });
+      expect(check.status).toBe(2);
+      expect(check.stdout).toBe('{"event":"disabled"}\n');
+    }
   });
 
   it.each([

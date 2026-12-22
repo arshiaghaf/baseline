@@ -10,6 +10,7 @@
 #include <unistd.h>
 #include <signal.h>
 #include <errno.h>
+#include <sys/stat.h>
 #import "installGateDriver.h"
 
 #ifndef BASELINE_UPDATE_HOST_IDENTIFIER
@@ -24,6 +25,14 @@
 
 static void emit(NSString *event) {
     NSData *data = [NSJSONSerialization dataWithJSONObject:@{@"event": event} options:0 error:NULL];
+    NSMutableData *line = [data mutableCopy];
+    [line appendData:[@"\n" dataUsingEncoding:NSUTF8StringEncoding]];
+    (void)write(STDOUT_FILENO, line.bytes, line.length);
+}
+
+static void emitProbeResult(NSString *version) {
+    NSDictionary *message = version ? @{@"event": @"probe-result", @"version": version} : @{@"event": @"probe-result"};
+    NSData *data = [NSJSONSerialization dataWithJSONObject:message options:0 error:NULL];
     NSMutableData *line = [data mutableCopy];
     [line appendData:[@"\n" dataUsingEncoding:NSUTF8StringEncoding]];
     (void)write(STDOUT_FILENO, line.bytes, line.length);
@@ -50,6 +59,41 @@ static BOOL parentIsHost(NSBundle *host) {
     return [actual isEqualToString:host.executableURL.URLByResolvingSymlinksInPath.path];
 }
 
+// A user can install a newer build with another installer while Sparkle is
+// downloading or Baseline is saving. Do not authorize the staged replacement
+// if the host we checked is no longer the app on disk. Read files directly,
+// rather than consulting NSBundle's cached info dictionary or cask receipts.
+typedef struct {
+    struct stat bundle;
+    struct stat executable;
+    struct stat info;
+} HostIdentity;
+
+static BOOL readHostIdentity(NSBundle *host, HostIdentity *identity) {
+    const char *appPath = host.bundleURL.fileSystemRepresentation;
+    const char *executablePath = host.executableURL.fileSystemRepresentation;
+    NSURL *infoURL = [host.bundleURL URLByAppendingPathComponent:@"Contents/Info.plist"];
+    return appPath && executablePath && infoURL.fileSystemRepresentation &&
+        lstat(appPath, &identity->bundle) == 0 && S_ISDIR(identity->bundle.st_mode) &&
+        lstat(executablePath, &identity->executable) == 0 && S_ISREG(identity->executable.st_mode) &&
+        lstat(infoURL.fileSystemRepresentation, &identity->info) == 0 && S_ISREG(identity->info.st_mode);
+}
+
+static BOOL sameFile(struct stat before, struct stat after) {
+    return before.st_dev == after.st_dev && before.st_ino == after.st_ino &&
+        before.st_mode == after.st_mode && before.st_size == after.st_size &&
+        before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec &&
+        before.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec &&
+        before.st_ctimespec.tv_sec == after.st_ctimespec.tv_sec &&
+        before.st_ctimespec.tv_nsec == after.st_ctimespec.tv_nsec;
+}
+
+static BOOL hostIsUnchanged(NSBundle *host, HostIdentity original) {
+    HostIdentity current;
+    return readHostIdentity(host, &current) && sameFile(original.bundle, current.bundle) &&
+        sameFile(original.executable, current.executable) && sameFile(original.info, current.info);
+}
+
 static BOOL configurationIsValid(NSBundle *host) {
     NSDictionary *info = host.infoDictionary;
     NSString *key = info[@"SUPublicEDKey"];
@@ -71,6 +115,8 @@ static BOOL configurationIsValid(NSBundle *host) {
 @property(nonatomic, strong) SPUUpdater *updater;
 @property(nonatomic, strong) BaselineInstallGateDriver *driver;
 @property(nonatomic) BOOL installationAuthorized;
+@property(nonatomic) BOOL probing;
+@property(nonatomic, copy) NSString *probeVersion;
 @end
 
 @implementation UpdaterDelegate
@@ -78,20 +124,28 @@ static BOOL configurationIsValid(NSBundle *host) {
     (void)updater;
     return hostBundle().infoDictionary[@"SUFeedURL"];
 }
-- (BOOL)updater:(SPUUpdater *)updater shouldProceedWithUpdate:(SUAppcastItem *)item updateCheck:(SPUUpdateCheck)check error:(NSError **)error {
-    (void)updater; (void)check;
+- (BOOL)isSupportedUpdate:(SUAppcastItem *)item {
     BOOL secureURL = !item.fileURL || [item.fileURL.scheme isEqualToString:@"https"];
 #ifdef BASELINE_SELF_UPDATE_FIXTURE
     // Only the separately compiled fixture permits loopback HTTP transport.
     // Archive/feed authentication and bundle signature checks stay mandatory.
     secureURL = secureURL || ([item.fileURL.scheme isEqualToString:@"http"] && [item.fileURL.host isEqualToString:@"127.0.0.1"]);
 #endif
-    if (![item.installationType isEqualToString:@"application"] ||
-        !secureURL) {
+    return [item.installationType isEqualToString:@"application"] && secureURL;
+}
+- (BOOL)updater:(SPUUpdater *)updater shouldProceedWithUpdate:(SUAppcastItem *)item updateCheck:(SPUUpdateCheck)check error:(NSError **)error {
+    (void)updater; (void)check;
+    if (![self isSupportedUpdate:item]) {
         if (error) *error = [NSError errorWithDomain:@"com.arshiaghaf.baseline.updater" code:1 userInfo:@{NSLocalizedDescriptionKey: @"This update format is not supported. Download the release manually."}];
         return NO;
     }
     return YES;
+}
+- (void)updater:(SPUUpdater *)updater didFindValidUpdate:(SUAppcastItem *)item {
+    (void)updater;
+    if (self.probing && item.fileURL && !item.informationOnlyUpdate && [self isSupportedUpdate:item]) {
+        self.probeVersion = item.displayVersionString;
+    }
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     (void)notification;
@@ -99,11 +153,19 @@ static BOOL configurationIsValid(NSBundle *host) {
     id<SPUUserDriver> driver;
 #ifdef BASELINE_SELF_UPDATE_FIXTURE
     BOOL standardFixture = [NSProcessInfo.processInfo.environment[@"BASELINE_SELF_UPDATE_FIXTURE_MODE"] isEqualToString:@"standard-cancel"];
-    driver = standardFixture ? [[SPUStandardUserDriver alloc] initWithHostBundle:host delegate:nil] : [BaselineFixtureUserDriver new];
+    driver = (self.probing || standardFixture) ? [[SPUStandardUserDriver alloc] initWithHostBundle:host delegate:nil] : [BaselineFixtureUserDriver new];
 #else
     driver = [[SPUStandardUserDriver alloc] initWithHostBundle:host delegate:nil];
 #endif
+    __weak UpdaterDelegate *weakSelf = self;
     self.driver = [[BaselineInstallGateDriver alloc] initWithDriver:driver request:^{
+        // Information-only checks are never permitted to authorize an install.
+        if (weakSelf.probing) {
+            [weakSelf.driver cancelInstallation];
+            emit(@"failed");
+            [NSApp terminate:nil];
+            return;
+        }
         emit(@"restart-request");
         // Saving may legitimately wait for accepted producers. Keep this choice
         // pending until explicit acknowledgement/refusal or parent-pipe EOF.
@@ -112,14 +174,23 @@ static BOOL configurationIsValid(NSBundle *host) {
     NSError *error = nil;
     if (![self.updater startUpdater:&error]) { emitFailure(error); [NSApp terminate:nil]; return; }
     emit(@"checking");
-    [self.updater checkForUpdates];
+    if (self.probing) [self.updater checkForUpdateInformation];
+    else [self.updater checkForUpdates];
 #ifdef BASELINE_SELF_UPDATE_FIXTURE
-    if (standardFixture) BaselineFixtureDriveStandardCancellation();
+    if (!self.probing && standardFixture) BaselineFixtureDriveStandardCancellation();
 #endif
 }
 - (void)updater:(SPUUpdater *)updater didFinishUpdateCycleForUpdateCheck:(SPUUpdateCheck)check error:(NSError *)error {
-    (void)updater; (void)check;
-    if (error && error.code != SUNoUpdateError) emitFailure(error); else emit(@"finished");
+    (void)updater;
+    BOOL noUpdate = error && [error.domain isEqualToString:SUSparkleErrorDomain] && error.code == SUNoUpdateError;
+    if (self.probing) {
+        // No badge before the authenticated information check completes. In
+        // particular, a feed or network error is not evidence of an update.
+        if (check != SPUUpdateCheckUpdateInformation) emit(@"failed");
+        else if (error && !noUpdate) emitFailure(error);
+        else emitProbeResult(noUpdate ? nil : self.probeVersion);
+    } else if (error && !noUpdate) emitFailure(error);
+    else emit(@"finished");
     [NSApp terminate:nil];
 }
 @end
@@ -130,15 +201,19 @@ int main(int argc, const char *argv[]) {
         NSBundle *host = hostBundle();
         BOOL valid = host && configurationIsValid(host);
         if (argc == 2 && strcmp(argv[1], "--validate-config") == 0) { emit(valid ? @"configured" : @"disabled"); return valid ? 0 : 2; }
-        if (argc != 2 || strcmp(argv[1], "--check") != 0 || !valid || !parentIsHost(host)) { emit(@"disabled"); return 2; }
+        BOOL probing = argc == 2 && strcmp(argv[1], "--probe") == 0;
+        if (argc != 2 || (!probing && strcmp(argv[1], "--check") != 0) || !valid || !parentIsHost(host)) { emit(@"disabled"); return 2; }
+        HostIdentity originalHost;
+        if (!readHostIdentity(host, &originalHost)) { emit(@"failed"); return 2; }
         SecStaticCodeRef code = NULL;
         if (SecStaticCodeCreateWithPath((__bridge CFURLRef)host.bundleURL, kSecCSDefaultFlags, &code) != errSecSuccess) return 2;
         OSStatus signature = SecStaticCodeCheckValidity(code, kSecCSCheckAllArchitectures | kSecCSStrictValidate | kSecCSCheckNestedCode, NULL);
         CFRelease(code);
-        if (signature != errSecSuccess) { emit(@"failed"); return 2; }
+        if (signature != errSecSuccess || !hostIsUnchanged(host, originalHost)) { emit(@"failed"); return 2; }
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         UpdaterDelegate *delegate = [UpdaterDelegate new];
+        delegate.probing = probing;
         NSApp.delegate = delegate;
         // Parent commands are private pipe data, not paths, URLs, keys or shell text.
         // Do not block on stdio here: Foundation's XPath parser also locks stdin.
@@ -153,10 +228,13 @@ int main(int argc, const char *argv[]) {
                 line[used++] = byte;
                 if (byte != '\n') continue;
                 line[used] = '\0';
-                BOOL allow = strcmp(line, "install\n") == 0;
+                BOOL allow = !probing && strcmp(line, "install\n") == 0;
                 used = 0;
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    if (allow && [delegate.driver allowInstallation]) {
+                    if (allow && !hostIsUnchanged(host, originalHost)) {
+                        emit(@"host-changed");
+                        [delegate.driver cancelInstallation];
+                    } else if (allow && [delegate.driver allowInstallation]) {
                         delegate.installationAuthorized = YES;
                         emit(@"installing");
                     } else { [delegate.driver cancelInstallation]; }

@@ -2,14 +2,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import type { SelfUpdateRecord } from "../shared/domain";
-import { sanitizeExternalURL } from "../shared/security";
-import { compareVersions, version, type VersionValue } from "../shared/version";
+import { version, type VersionValue } from "../shared/version";
+import type { SparkleProbeResult } from "./signedSelfUpdater";
 
-const latestReleaseURL = "https://api.github.com/repos/arshiaghaf/baseline/releases/latest";
-const fallbackReleasePageURL = "https://github.com/arshiaghaf/baseline/releases/latest";
+const releasePageURL = "https://github.com/arshiaghaf/baseline/releases/latest";
 
+/** The native updater's authenticated information check is the only source. */
 export class SelfUpdateClient {
-  constructor(private readonly architecture: string = process.arch) {}
+  constructor(
+    private readonly probe: () => Promise<SparkleProbeResult | undefined> = async () => undefined
+  ) {}
 
   async lookup(
     currentVersion: VersionValue,
@@ -17,68 +19,33 @@ export class SelfUpdateClient {
     signal?: AbortSignal
   ): Promise<SelfUpdateRecord> {
     signal?.throwIfAborted();
-    if (this.architecture !== "arm64") {
-      return {
-        ...unavailableSelfUpdate(currentVersion, checkedAt),
-        releaseURL: "https://github.com/arshiaghaf/baseline#install"
-      };
-    }
+    const unavailable = { available: false, currentVersion, checkedAt, releaseURL: releasePageURL };
+    let onAbort: (() => void) | undefined;
     try {
-      const response = await fetch(latestReleaseURL, {
-        cache: "no-store",
-        headers: {
-          Accept: "application/vnd.github+json"
-        },
-        signal: signal
-          ? AbortSignal.any([signal, AbortSignal.timeout(8000)])
-          : AbortSignal.timeout(8000)
-      });
+      const task = this.probe();
+      // Probes are shared with other callers. Cancelling an inventory refresh
+      // drops its wait, not another caller's still useful information check.
+      const result = signal
+        ? await Promise.race([
+            task,
+            new Promise<never>((_resolve, reject) => {
+              onAbort = () => reject(signal.reason);
+              signal.addEventListener("abort", onAbort, { once: true });
+              if (signal.aborted) onAbort();
+            })
+          ])
+        : await task;
       signal?.throwIfAborted();
-      if (!response.ok) {
-        return unavailableSelfUpdate(currentVersion, checkedAt);
-      }
-
-      const raw = (await response.json()) as any;
-      signal?.throwIfAborted();
-      const latestVersion = version(latestVersionString(raw));
-      const candidateURL = sanitizeExternalURL(raw?.html_url);
-      const releaseURL = candidateURL?.startsWith(
-        "https://github.com/arshiaghaf/baseline/releases/tag/"
-      )
-        ? candidateURL
-        : fallbackReleasePageURL;
-      return {
-        available: isSelfUpdateAvailable(latestVersion, currentVersion),
-        currentVersion,
-        latestVersion,
-        releaseURL,
-        checkedAt
-      };
+      if (!result?.available) return unavailable;
+      // Sparkle selects a valid newer build using CFBundleVersion and OS
+      // compatibility. Its display version can equal the current marketing
+      // version when only the build number changes.
+      return { ...unavailable, available: true, latestVersion: version(result.version) };
     } catch {
       signal?.throwIfAborted();
-      return unavailableSelfUpdate(currentVersion, checkedAt);
+      return unavailable;
+    } finally {
+      if (onAbort) signal?.removeEventListener("abort", onAbort);
     }
   }
-}
-
-function latestVersionString(raw: any): string {
-  return typeof raw?.tag_name === "string" ? raw.tag_name : "";
-}
-
-function isSelfUpdateAvailable(latestVersion: VersionValue, currentVersion: VersionValue): boolean {
-  return compareVersions(releaseCoreVersion(latestVersion), releaseCoreVersion(currentVersion)) > 0;
-}
-
-function releaseCoreVersion(value: VersionValue): VersionValue {
-  const releaseCore = value.raw.trim().match(/^v?(\d+(?:\.\d+)*)/)?.[1];
-  return version(releaseCore ?? value.raw);
-}
-
-function unavailableSelfUpdate(currentVersion: VersionValue, checkedAt: string): SelfUpdateRecord {
-  return {
-    available: false,
-    currentVersion,
-    releaseURL: fallbackReleasePageURL,
-    checkedAt
-  };
 }

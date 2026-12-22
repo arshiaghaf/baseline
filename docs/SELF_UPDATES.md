@@ -2,9 +2,12 @@
 
 The toolbar shortcut, tray **Check for Updates**, and Settings > Diagnostics
 **Check for updates** use the same main-process check. The toolbar never opens an
-old snapshot URL directly. Checks run independently of app scans at startup,
-hourly, on wake, and when reopening Baseline after five minutes. A later-started
-check supersedes an earlier response. Failed checks offer retry or the release page.
+old snapshot URL directly. Sparkle's signed information-only checks run at startup,
+hourly, on wake, and when reopening Baseline after five minutes, as well as during
+app scans. They only update the toolbar badge; they do not show a prompt or download
+an archive. An explicit check cancels any active information check and opens
+Sparkle's standard user interface. A later-started check supersedes an earlier
+response. Failed interactive checks offer retry or the release page.
 
 ## Distribution and trust
 
@@ -22,7 +25,7 @@ Sparkle requires authenticated archives before extraction and authenticated feed
 and release notes. Signed-feed verification has no expiration fallback. The helper
 refuses package installers and non-HTTPS downloads. Automatic downloads,
 installations and profiling are disabled. A manual check starts the native flow;
-a GitHub availability badge never authorizes installation.
+the availability badge never authorizes installation or uses a separate release API.
 
 Existing installations must install the first updater-enabled build manually.
 Their old binary cannot acquire an updater or its trust key remotely. The first
@@ -40,23 +43,25 @@ permissions and managed-device restrictions remain authoritative. No quarantine
 removal or security-setting changes are performed.
 
 Only canonical `/Applications/Baseline.app` and `~/Applications/Baseline.app`
-locations are candidates. Development and isolated profiles are excluded. Homebrew
-presence alone does not block a direct install. Under the existing Homebrew command
-reservation, fresh installed-cask list/info and artifact reads resolve actual
-Caskroom app links, including renamed/custom targets. Installed identity evidence
-for Baseline retains the manual route. Missing links, partial or changed inventories,
-package/flight installers without an app ownership map, multiple Homebrew scopes
-and unrecognized configuration also remain manual. Cached snapshots and catalogue
-name matches never establish ownership absence. Admission is checked again after
-download and before preparing to quit. These are read-only commands in the Electron
-main process; no Homebrew command runs in the native helper.
+locations are candidates. Development and isolated profiles are excluded.
+A supported app can use Sparkle whether it came from the direct download or
+Homebrew. A cask receipt, unrelated installed casks and unavailable Homebrew
+metadata never decide Sparkle eligibility. Homebrew remains an independent,
+external way to install or upgrade Baseline. Baseline does not modify Homebrew
+receipts when Sparkle updates the app. If you use Homebrew later, its own cask
+version and upgrade behavior apply; avoid starting both installers concurrently.
+Baseline excludes its own app and identified cask from its general update
+operations: the dedicated in-app self-update action uses Sparkle only.
 
 The helper derives its host from its embedded location. IPC and arguments cannot
 supply another app, download URL or trust key. Before permitting installation,
 Baseline rejects active operations, fences new work, drains producers and saves
 through its existing durable quit path. Only then does its private pipe allow
-Sparkle to proceed, and Baseline quits. A refused save explicitly cancels the
-staged installation through Sparkle's public Skip choice before helper exit.
+Sparkle to proceed, and Baseline quits. The helper rechecks the exact on-disk
+host at that acknowledgement and cancels if another installer has changed it.
+Sparkle also independently refuses downgrades. A refused save or changed host
+explicitly cancels the staged installation through Sparkle's public Skip choice
+before helper exit.
 The helper does not independently time out a live parent's durable save; it waits
 for acknowledgement, explicit refusal or parent EOF.
 Sparkle can install an already staged, authenticated update after the host crashes
