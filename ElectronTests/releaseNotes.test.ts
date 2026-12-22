@@ -15,6 +15,9 @@ function prepareNotes(changelog: string): string {
       path.resolve("scripts/prepare-unsigned-release.sh"),
       path.join(root, "scripts/prepare-unsigned-release.sh")
     );
+    for (const script of ["release-notes.mjs", "release-build-number.mjs"]) {
+      copyFileSync(path.resolve("scripts", script), path.join(root, "scripts", script));
+    }
     // Exercise the real release entry point without packaging an application.
     writeFileSync(
       path.join(root, "scripts/create-unsigned-dmg.sh"),
@@ -83,12 +86,16 @@ function checkRelease(overrides: Partial<ReleaseFixture> = {}, tag = "v0.8.0") {
 
 describe("release asset and note contract", () => {
   function release(version: string) {
+    const dmg =
+      version === "0.11.0" || version === "0.12.0" || version === "0.10.0"
+        ? `Baseline-${version}-unsigned.dmg`
+        : `Baseline-${version}.dmg`;
     return {
       tagName: `v${version}`,
       name: `Baseline ${version}`,
       assets: [
-        `Baseline-${version}-unsigned.dmg`,
-        `Baseline-${version}-unsigned.dmg.sha256`,
+        dmg,
+        `${dmg}.sha256`,
         "appcast.xml",
         `Baseline-${version}-arm64.zip`,
         `Baseline-${version}-arm64.md`
@@ -112,7 +119,7 @@ describe("release asset and note contract", () => {
     expect(checkRelease(fixture, fixture.tagName).status).toBe(0);
   });
 
-  it.each(["0.11.0", "1.0.0"])("requires complete updater assets for %s", (version) => {
+  it.each(["0.11.0", "0.12.1", "1.0.0"])("requires complete updater assets for %s", (version) => {
     const fixture = release(version);
     expect(checkRelease(fixture, fixture.tagName).status).toBe(0);
     for (const missing of fixture.assets.slice(2)) {
@@ -270,4 +277,13 @@ describe("release note extraction", () => {
   it("still rejects an Unreleased section instead of preparing artifacts", () => {
     expect(() => prepareNotes("## 0.8.0 — Unreleased\n\n### Highlights\n\n- Pending.\n")).toThrow();
   });
+});
+
+it("rejects duplicate finalized headings or a changelog with no material bullet", () => {
+  expect(() => prepareNotes("## 0.8.0 — 2026-10-18\n\n### Added\n\n")).toThrow();
+  expect(() =>
+    prepareNotes(
+      "## 0.8.0 — 2026-10-18\n\n### Fixed\n- One\n\n## 0.8.0 — 2026-10-19\n\n### Fixed\n- Two"
+    )
+  ).toThrow();
 });

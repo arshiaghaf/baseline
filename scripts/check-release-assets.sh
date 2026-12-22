@@ -38,8 +38,9 @@ if (tagName !== `v${version}`) fail(`Release tag is ${tagName}, expected v${vers
 if (name !== `Baseline ${version}`) fail(`Release title is ${name}, expected Baseline ${version}`);
 if (isDraft !== false || isPrerelease !== false) fail("Expected a published stable release.");
 
-const [major, minor] = version.split(".").map(Number);
-const dmg = `Baseline-${version}-unsigned.dmg`;
+const [major, minor, patch] = version.split(".").map(Number);
+const legacy = major === 0 && (minor < 12 || (minor === 12 && patch === 0));
+const dmg = `Baseline-${version}${legacy ? "-unsigned" : ""}.dmg`;
 const required = [dmg, `${dmg}.sha256`];
 // Native self-updates first shipped in 0.11.0.
 if (major > 0 || minor >= 11) {
