@@ -35,7 +35,6 @@ import { homebrewCommandToken } from "../src/shared/homebrewIdentity";
 import { trayMenuTemplate } from "../src/main/trayMenu";
 import { configurationBlockedInventory } from "../src/main/homebrewInventoryClient";
 import type { CommandResult } from "../src/main/commandRunner";
-import * as selfOwnership from "../src/main/selfUpdateOwnership";
 
 let tempDirs: string[] = [];
 const fixtureCleanups: (() => Promise<void>)[] = [];
@@ -278,90 +277,6 @@ describe("update store helpers", () => {
       await scan;
       await scheduler;
       await manual;
-    }
-  });
-
-  it("serializes fresh ownership reads with mutations and never reuses cached approval", async () => {
-    let finish!: (value: boolean) => void;
-    const verify = vi
-      .spyOn(selfOwnership, "directSelfInstallIsVerified")
-      .mockImplementationOnce(
-        () =>
-          new Promise<boolean>((resolve) => {
-            finish = resolve;
-          })
-      )
-      .mockResolvedValue(false);
-    const store = await makeStore({
-      currentAppIdentity: {
-        bundlePath: "/fixture/Baseline.app",
-        bundleIdentifier: "com.example.fixture"
-      }
-    });
-    const first = store.canUseNativeSelfUpdater();
-    try {
-      expect(store.hasActiveUpdateOperation()).toBe(true);
-      await expect(store.canUseNativeSelfUpdater()).resolves.toBe(false);
-      await expect(store.prepareToQuit()).resolves.toBe(false);
-      finish(true);
-      await expect(first).resolves.toBe(true);
-      expect(store.hasActiveUpdateOperation()).toBe(false);
-      await expect(store.canUseNativeSelfUpdater()).resolves.toBe(false);
-      expect(verify).toHaveBeenCalledTimes(2);
-    } finally {
-      finish(true);
-      await first;
-      verify.mockRestore();
-    }
-  });
-
-  it("can verify ownership while app scanning continues after inventory releases its reservation", async () => {
-    let finish!: (apps: AppRecord[]) => void;
-    const scanApplications = vi.fn(
-      () =>
-        new Promise<AppRecord[]>((resolve) => {
-          finish = resolve;
-        })
-    );
-    const verify = vi.spyOn(selfOwnership, "directSelfInstallIsVerified").mockResolvedValue(true);
-    const store = await makeStore({
-      currentAppIdentity: {
-        bundlePath: "/fixture/Baseline.app",
-        bundleIdentifier: "com.example.fixture"
-      },
-      clients: { scanner: { scanApplications } }
-    });
-    const refresh = store.refresh();
-    try {
-      await vi.waitFor(() => expect(scanApplications).toHaveBeenCalledOnce());
-      await vi.waitFor(() => expect(store.getSnapshot().isHomebrewCleanupLocked).toBe(false));
-      expect(store.getSnapshot().isRefreshing).toBe(true);
-      await expect(store.canUseNativeSelfUpdater()).resolves.toBe(true);
-    } finally {
-      finish([]);
-      await refresh;
-      verify.mockRestore();
-    }
-  });
-
-  it("rechecks ownership after download and preserves the live store when admission changes", async () => {
-    const verify = vi
-      .spyOn(selfOwnership, "directSelfInstallIsVerified")
-      .mockResolvedValueOnce(true)
-      .mockResolvedValue(false);
-    const store = await makeStore({
-      currentAppIdentity: {
-        bundlePath: "/fixture/Baseline.app",
-        bundleIdentifier: "com.example.fixture"
-      }
-    });
-    try {
-      await expect(store.canUseNativeSelfUpdater()).resolves.toBe(true);
-      await expect(store.prepareToQuitForSelfUpdate()).resolves.toBe(false);
-      await expect(store.setSearchText("still usable")).resolves.toBeUndefined();
-      expect(verify).toHaveBeenCalledTimes(2);
-    } finally {
-      verify.mockRestore();
     }
   });
 
@@ -2114,6 +2029,65 @@ describe("update store helpers", () => {
     });
     expect(store.getSnapshot().apps).toEqual([]);
     expect(store.getSnapshot().homebrewItems[0]).toMatchObject({ isSelf: true, isOutdated: false });
+  });
+
+  it("keeps the official Baseline cask on Sparkle even with incomplete installed metadata", async () => {
+    const official = homebrewItem({
+      id: "cask:baseline",
+      token: "baseline",
+      name: "Baseline",
+      kind: "cask",
+      fullToken: "arshiaghaf/tap/baseline",
+      tap: "arshiaghaf/tap",
+      installedVersion: version("0.6.2"),
+      latestVersion: version("0.13.0"),
+      isOutdated: true
+    });
+    const other = homebrewItem({
+      id: "cask:unrelated",
+      token: "unrelated",
+      name: "Unrelated",
+      kind: "cask",
+      fullToken: "example/tools/unrelated",
+      tap: "example/tools",
+      latestVersion: version("2.0.0"),
+      isOutdated: true
+    });
+    const runBrewCommand = vi.fn(async () => ({ success: true, status: 0, output: "" }));
+    const store = await makeStore({
+      currentAppIdentity: {
+        bundlePath: "/Applications/Baseline.app",
+        bundleIdentifier: "com.arshiaghaf.baseline"
+      },
+      persisted: { ...defaultPersistedSnapshot(), homebrewItems: [official, other] },
+      runBrewCommand,
+      clients: {
+        homebrewInventory: {
+          fetchInventory: async () => ({
+            items: [official, other],
+            outdatedDetectionSucceeded: true,
+            outdatedDetectionSucceededByKind: { formula: true, cask: true }
+          })
+        }
+      }
+    });
+    const assertRoutes = () => {
+      expect(
+        store.getSnapshot().homebrewItems.find((item) => item.id === official.id)
+      ).toMatchObject({
+        isSelf: true,
+        isOutdated: false
+      });
+      expect(store.getSnapshot().homebrewItems.find((item) => item.id === other.id)).toMatchObject({
+        isOutdated: true
+      });
+    };
+    assertRoutes();
+    await store.performHomebrewUpdate(official.id);
+    await store.performHomebrewUpdateAll([official.id]);
+    expect(runBrewCommand).not.toHaveBeenCalled();
+    await store.refresh(false);
+    assertRoutes();
   });
 
   it.each([

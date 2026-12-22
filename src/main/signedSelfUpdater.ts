@@ -14,7 +14,6 @@ type UpdaterOptions = {
   isolatedProfile: boolean;
   platform?: string;
   architecture?: string;
-  verifyOwnership?: () => Promise<boolean>;
 };
 
 /** Missing, damaged or unapproved configuration always leaves the manual route available. */
@@ -40,7 +39,9 @@ export async function signedUpdaterIsAvailable(options: UpdaterOptions): Promise
       ].includes(canonical)
     )
       return false;
-    return options.verifyOwnership ? await options.verifyOwnership() : false;
+    // The on-disk app, not an external package manager receipt, determines
+    // eligibility. Sparkle authenticates the update and handles replacement.
+    return true;
   } catch {
     return false;
   }
@@ -161,7 +162,13 @@ export class SignedSelfUpdater {
             if (event === "checking") clearTimeout(startup);
             else if (event === "finished") finished = true;
             else if (event === "installing" && this.authorized) acknowledgeInstallation?.();
-            else if (event === "restart-request" && !restartTask) {
+            else if (event === "host-changed") {
+              fail(
+                "Baseline changed on disk during the update. Reopen it before trying again.",
+                true
+              );
+              return;
+            } else if (event === "restart-request" && !restartTask) {
               restartTask = (async () => {
                 let ready = false;
                 try {

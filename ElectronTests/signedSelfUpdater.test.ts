@@ -149,6 +149,25 @@ describe("upstream updater lifecycle", () => {
       expect(quit).not.toHaveBeenCalled();
     }
   );
+  it("cancels the staged install when the helper reports an externally changed host", async () => {
+    const f = fixture();
+    const quit = vi.fn();
+    const task = f.updater.check(
+      vi.fn(async () => true),
+      quit
+    );
+    const refused = expect(task).rejects.toThrow(/changed on disk/);
+    await vi.waitFor(() => expect(f.spawn).toHaveBeenCalledOnce());
+    f.event("checking");
+    f.event("restart-request");
+    await vi.waitFor(() => expect(f.command).toEqual(["install\n"]));
+    f.event("host-changed");
+    await refused;
+    expect(f.command).toEqual(["install\n", "cancel\n"]);
+    // The store was already durably prepared; do not keep it running after refusal.
+    expect(quit).toHaveBeenCalledOnce();
+  });
+
   it("handles update cancellation or no new version without requesting a quit", async () => {
     const f = fixture();
     const prepare = vi.fn();

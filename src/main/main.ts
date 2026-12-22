@@ -163,8 +163,7 @@ if (hasSingleInstanceLock) {
       resourcesPath: process.resourcesPath,
       home: app.getPath("home"),
       packaged: app.isPackaged,
-      isolatedProfile: Boolean(process.env.BASELINE_USER_DATA_DIR),
-      verifyOwnership: () => store.canUseNativeSelfUpdater()
+      isolatedProfile: Boolean(process.env.BASELINE_USER_DATA_DIR)
     });
     selfUpdateScheduler = new SelfUpdateScheduler(() => store.checkForSelfUpdate());
     if (!cliBackground) createMainWindow("main");
@@ -526,7 +525,7 @@ async function checkForBaselineUpdates(): Promise<void> {
     const updater = signedSelfUpdater;
     if (updater && (await updater.available())) {
       await updater.check(
-        () => store.prepareToQuitForSelfUpdate(),
+        () => store.prepareToQuit(),
         () => {
           if (dockHideTimer) clearTimeout(dockHideTimer);
           isQuitting = true;
@@ -543,7 +542,7 @@ async function checkForBaselineUpdates(): Promise<void> {
       type: "info",
       message: "In-app updating is unavailable for this installation",
       detail:
-        "Use your original installation method to update Baseline, or download the latest release manually.",
+        "Use a supported installation in Applications, or download the latest release manually.",
       buttons: ["Open releases", "Later"],
       defaultId: 1,
       cancelId: 1
