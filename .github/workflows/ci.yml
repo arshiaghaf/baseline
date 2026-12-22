@@ -14,7 +14,36 @@ permissions:
   contents: read
 
 jobs:
+  release-metadata:
+    name: Validate release metadata
+    # PRs (including this gate's own changes) always receive the full matrix.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      metadata-only: ${{ steps.classify.outputs.metadata-only }}
+    steps:
+      - name: Check out repository and immediate parent
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Verify release metadata and previous full CI
+        id: classify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASELINE_CI_BEFORE: ${{ github.event.before }}
+        run: node scripts/check-release-ci.mjs
+
   build-test:
+    needs: release-metadata
+    # Fail open to the full matrix on any uncertainty; never skip a source check.
+    if: ${{ !cancelled() && (needs.release-metadata.result != 'success' || needs.release-metadata.outputs.metadata-only != 'true') }}
     name: Build and test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:

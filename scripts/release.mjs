@@ -23,6 +23,7 @@ import console from "node:console";
 import { Buffer } from "node:buffer";
 import { buildNumberForAppVersion } from "./release-build-number.mjs";
 import { releaseNotes } from "./release-notes.mjs";
+import { verifyReleaseMainCI } from "./release-ci-evidence.mts";
 import { releaseAssetNames, verifyReleaseContract } from "./release-contract.mts";
 
 const repository = "arshiaghaf/baseline";
@@ -81,17 +82,18 @@ function releaseCommit() {
     "Checkout must match the remote release tag"
   );
   assert.equal(git("rev-parse", `${tag}^{commit}`), sha);
-  // The release commit must have passed the real main-branch CI workflow, not
-  // merely a checks run on a PR, an earlier SHA, or a successful tag build.
-  const { workflow_runs: runs } = repoApi(
-    `actions/workflows/ci.yml/runs?head_sha=${sha}&branch=main&event=push&per_page=100`
+  // Revalidate the exact main-push run and the underlying checked trees. A
+  // successful lightweight run alone is not evidence of full app CI.
+  verifyReleaseMainCI(
+    {
+      git: (...args) =>
+        execFileSync("git", args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }),
+      repoApi,
+      releaseNotes,
+      buildNumber: buildNumberForAppVersion
+    },
+    sha
   );
-  const run = runs.find(
-    (r) => r.head_sha === sha && r.head_branch === "main" && r.event === "push"
-  );
-  assert.equal(run?.path, ".github/workflows/ci.yml", "No main CI run for this release commit");
-  assert.equal(run?.status, "completed");
-  assert.equal(run?.conclusion, "success", "Main CI must pass before publication");
   return sha;
 }
 

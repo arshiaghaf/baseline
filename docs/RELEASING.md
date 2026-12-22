@@ -57,7 +57,14 @@ node scripts/release-notes.mjs <version>
 Inspect the diff; only the intended changelog and version fields should change.
 Commit them with `chore: prepare <version> release` and normal push to main.
 Run the normal validation suite and wait for the exact release commit's main
-CI matrix. Never reuse earlier green checks or force-push. Create and push
+CI run. A single-parent main push containing only changelog changes, or a
+changelog and synchronized package/lockfile root version bump, may use the
+release metadata validation job instead of the full matrix. That job checks
+the actual tree diff and requires every full-matrix job in the immediate
+parent's exact successful main-push CI attempt; it cannot chain lightweight
+checks. Uncertain evidence runs the full matrix. The release coordinator
+replays the proof independently before staging or publishing. Never reuse
+unrelated green checks or force-push. Create and push
 the exact annotated `v<version>` tag only after approval and CI. The tag
 workflow builds the unsigned release candidate and uploads it to Actions; it
 does not create a public release.
