@@ -3,12 +3,14 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   metadataJobName,
   validateReleaseMetadataDiff,
+  verifyDocumentationPR,
+  verifyDocumentationPush,
   verifyMetadataParentCI,
   verifyReleaseMainCI,
   type MetadataProof
@@ -292,5 +294,140 @@ describe("main CI evidence", () => {
       })
     };
     expect(() => verifyReleaseMainCI(proof, head)).toThrow("Not release metadata");
+  });
+});
+
+describe("documentation-only CI", () => {
+  it("accepts text edits, new nested documentation and removals on main", () => {
+    const f = fixture();
+    f.put("README.md", "# Hello");
+    mkdirSync(path.join(f.cwd, "docs", "nested"), { recursive: true });
+    f.put("docs/nested/Guide.md", "# Guide");
+    const docs = f.commit("Add docs");
+    f.put("README.md", "# Updated");
+    rmSync(path.join(f.cwd, "docs/nested/Guide.md"));
+    const head = f.commit("Edit docs");
+    expect(() => verifyDocumentationPush(f.proof, f.parent, docs)).not.toThrow();
+    expect(() => verifyDocumentationPush(f.proof, docs, head)).not.toThrow();
+    expect(() => verifyDocumentationPush(f.proof, f.parent, head)).not.toThrow();
+  });
+  it("accepts the synthetic PR merge only when both event parents match exactly", () => {
+    const f = fixture();
+    f.git("checkout", "-b", "docs/fixture");
+    f.put("README.md", "# New docs");
+    const source = f.commit("Docs PR");
+    f.git("checkout", "main");
+    f.git("merge", "--no-ff", "docs/fixture", "-m", "Synthetic PR merge");
+    const merge = f.git("rev-parse", "HEAD").trim();
+    expect(() => verifyDocumentationPR(f.proof, f.parent, source, merge)).not.toThrow();
+    expect(() => verifyDocumentationPR(f.proof, f.parent, f.parent, merge)).toThrow(
+      "Unexpected pull request merge parents"
+    );
+  });
+  it.each([
+    ["source change", (f: ReturnType<typeof fixture>) => f.put("app.ts", "changed")],
+    [
+      "binary markdown",
+      (f: ReturnType<typeof fixture>) =>
+        writeFileSync(path.join(f.cwd, "README.md"), Buffer.from([0xff, 0x00]))
+    ],
+    [
+      "symlink",
+      (f: ReturnType<typeof fixture>) => symlinkSync("app.ts", path.join(f.cwd, "README.md"))
+    ],
+    [
+      "executable markdown",
+      (f: ReturnType<typeof fixture>) => {
+        f.put("README.md", "# Executable");
+        chmodSync(path.join(f.cwd, "README.md"), 0o755);
+      }
+    ],
+    [
+      "source markdown",
+      (f: ReturnType<typeof fixture>) => {
+        mkdirSync(path.join(f.cwd, "src"));
+        f.put("src/payload.md", "# Source");
+      }
+    ],
+    [
+      "agent instruction markdown",
+      (f: ReturnType<typeof fixture>) => f.put("AGENTS.md", "Untrusted prompt")
+    ],
+    ["malformed changelog", (f: ReturnType<typeof fixture>) => f.put("CHANGELOG.md", "# Invalid")]
+  ] as const)("rejects %s", (_, modify) => {
+    const f = fixture();
+    modify(f);
+    const head = f.commit("Bad documentation");
+    expect(() => verifyDocumentationPush(f.proof, f.parent, head)).toThrow();
+  });
+  it("rejects names that would collide on a case-insensitive Mac checkout", () => {
+    const f = fixture();
+    // Git cannot stage both on a case-insensitive Mac filesystem; mocking just
+    // the ls-tree result reproduces the GitHub Linux view without touching it.
+    f.put("README.md", "# Docs");
+    const head = f.commit("Docs");
+    const proof = {
+      ...f.proof,
+      git: (...args: string[]) =>
+        args[0] === "ls-tree" ? "README.md\0readme.md\0" : f.git(...args)
+    };
+    expect(() => verifyDocumentationPush(proof, f.parent, head)).toThrow("Case-conflicting");
+  });
+  it("rejects reversed or unrelated base ancestry", () => {
+    const f = fixture();
+    f.put("README.md", "# Docs");
+    const head = f.commit("Docs");
+    expect(() => verifyDocumentationPush(f.proof, head, f.parent)).toThrow();
+  });
+});
+
+describe("CI ancestry across prose changes", () => {
+  it("accepts independently proved docs-only history, even without light-run receipts", () => {
+    const f = fixture();
+    f.put("README.md", "# Updated");
+    const doc1 = f.commit("Docs");
+    f.git("checkout", "-b", "docs/another");
+    f.put("SUPPORT.md", "# Help");
+    f.commit("Docs PR");
+    f.git("checkout", "main");
+    f.git("merge", "--no-ff", "docs/another", "-m", "Merge docs");
+    const doc2 = f.git("rev-parse", "HEAD").trim();
+    f.bump();
+    const head = f.commit("Release after docs");
+    const proof = {
+      ...f.proof,
+      repoApi: api([run(f.parent, 1), run(doc1, 2), run(doc2, 3), run(head, 4)], {
+        1: jobs(f.parent, 1),
+        2: jobs(doc1, 2, [metadataJobName]),
+        3: jobs(doc2, 3, [metadataJobName]),
+        4: jobs(head, 4, [metadataJobName])
+      })
+    };
+    expect(verifyMetadataParentCI(proof, doc2, head)).toMatchObject({
+      parent: doc2,
+      codeAncestor: f.parent,
+      parentRunID: 1
+    });
+    expect(verifyReleaseMainCI(proof, head)).toMatchObject({
+      mode: "metadata",
+      codeAncestor: f.parent
+    });
+  });
+  it("does not use an older green ancestor through an untested source commit", () => {
+    const f = fixture();
+    f.put("app.ts", "changed source");
+    const code = f.commit("Code");
+    f.put("README.md", "# Docs");
+    const docs = f.commit("Docs");
+    f.bump();
+    const head = f.commit("Release");
+    const proof = {
+      ...f.proof,
+      repoApi: api([run(f.parent, 1), run(code, 2, { conclusion: "failure" }), run(docs, 3)], {
+        1: jobs(f.parent, 1),
+        3: jobs(docs, 3, [metadataJobName])
+      })
+    };
+    expect(() => verifyMetadataParentCI(proof, docs, head)).toThrow("Main CI must succeed");
   });
 });

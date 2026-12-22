@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 
 const repository = "arshiaghaf/baseline";
 const workflow = ".github/workflows/ci.yml";
-export const metadataJobName = "Validate release metadata";
+export const metadataJobName = "Validate CI scope";
 const matrixJobs = ["xcode-27", "macos-26", "macos-15"].map((os) => `Build and test (${os})`);
 const metadataFiles = new Set(["CHANGELOG.md", "package.json", "package-lock.json"]);
 const shaPattern = /^[0-9a-f]{40}$/;
@@ -58,7 +58,9 @@ function soleParent(git: Git, head: string) {
 }
 
 function jsonAt(git: Git, sha: string, file: string) {
-  const record: unknown = JSON.parse(git("show", `${sha}:${file}`));
+  const content = git("show", `${sha}:${file}`);
+  assertText(content);
+  const record: unknown = JSON.parse(content);
   assert.ok(record && typeof record === "object" && !Array.isArray(record));
   return record as Record<string, unknown>;
 }
@@ -68,8 +70,9 @@ function versionAt(pkg: Record<string, unknown>) {
   return pkg.version as string;
 }
 
-/** Require exactly regular-file modifications, never additions, renames or mode changes. */
-function changedMetadata(git: Git, parent: string, head: string) {
+/** Read exact raw tree changes, including modes and unquoted path bytes. */
+function changesBetween(git: Git, parent: string, head: string) {
+  assert.ok(validSHA(parent) && validSHA(head), "Invalid diff commit SHA");
   const raw = git(
     "diff",
     "--raw",
@@ -83,17 +86,109 @@ function changedMetadata(git: Git, parent: string, head: string) {
   );
   const parts = raw.split("\0");
   assert.equal(parts.pop(), "", "Malformed git diff");
-  const changed = new Set<string>();
   assert.equal(parts.length % 2, 0, "Malformed git diff");
+  const changes = [];
+  const seen = new Set<string>();
   for (let i = 0; i < parts.length; i += 2) {
     const mode = parts[i]!;
     const file = parts[i + 1]!;
+    assert.ok(!seen.has(file), "Duplicate diff path");
+    seen.add(file);
+    changes.push({ mode, file });
+  }
+  return changes;
+}
+
+/** Require exactly regular-file modifications, never additions, renames or mode changes. */
+function changedMetadata(git: Git, parent: string, head: string) {
+  const changed = new Set<string>();
+  for (const { mode, file } of changesBetween(git, parent, head)) {
     assert.match(mode, /^:100644 100644 [0-9a-f]+ [0-9a-f]+ M$/);
-    assert.ok(metadataFiles.has(file) && !changed.has(file), `Not release metadata: ${file}`);
+    assert.ok(metadataFiles.has(file), `Not release metadata: ${file}`);
     changed.add(file);
   }
   assert.ok(changed.has("CHANGELOG.md"), "Release metadata must include changelog changes");
   return changed;
+}
+
+// Restrict the text shortcut to documented prose locations, not Markdown that
+// may serve as app input, a fixture, a dependency/build asset, or a prompt.
+const prosePath =
+  /^(?:[A-Za-z0-9_-]+|docs\/[A-Za-z0-9_/-]+|assets(?:\/dmg)?\/README|\.github\/(?:pull_request_template|ISSUE_TEMPLATE\/[A-Za-z0-9_-]+))\.md$/i;
+
+function assertText(text: string) {
+  // UTF-8 decoding replaces malformed sequences with U+FFFD; reject those and
+  // disallowed control characters, even if the filename suggests Markdown.
+  assert.ok(text.length <= 2 * 1024 * 1024, "Metadata must be bounded UTF-8 text");
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    assert.ok(
+      (code >= 32 || code === 9 || code === 10 || code === 13) && code !== 127 && code !== 0xfffd,
+      "Metadata must be bounded UTF-8 text"
+    );
+  }
+}
+
+// GitHub's Linux runner is case-sensitive, but the app builds on macOS.
+// A new documentation file may not collide with an existing file/directory.
+function assertCaseSafeTree(git: Git, sha: string) {
+  const names = new Map<string, string>();
+  for (const file of git("ls-tree", "-r", "--name-only", "-z", sha).split("\0").filter(Boolean)) {
+    const segments = file.split("/");
+    for (let i = 1; i <= segments.length; i++) {
+      const prefix = segments.slice(0, i).join("/");
+      const folded = prefix.normalize("NFC").toLowerCase();
+      const existing = names.get(folded);
+      assert.ok(!existing || existing === prefix, "Case-conflicting documentation path");
+      names.set(folded, prefix);
+    }
+  }
+}
+
+/** Validate a Markdown-only final tree diff; callers establish event ancestry. */
+export function validateDocumentationDiff(proof: MetadataProof, base: string, head: string) {
+  const changes = changesBetween(proof.git, base, head);
+  assert.ok(changes.length > 0, "Empty diff is not documentation evidence");
+  assertCaseSafeTree(proof.git, head);
+  for (const { mode, file } of changes) {
+    assert.ok(
+      prosePath.test(file) && !/(?:^|\/)(?:AGENTS|CLAUDE|GEMINI|SKILL)\.md$/i.test(file),
+      `Not documentation: ${file}`
+    );
+    const modified = /^:100644 100644 [0-9a-f]+ [0-9a-f]+ M$/.test(mode);
+    const added = /^:000000 100644 [0-9a-f]+ [0-9a-f]+ A$/.test(mode);
+    const deleted = /^:100644 000000 [0-9a-f]+ [0-9a-f]+ D$/.test(mode);
+    assert.ok(modified || added || deleted, `Not a regular Markdown file: ${file}`);
+    if (!added) assertText(proof.git("show", `${base}:${file}`));
+    if (!deleted) assertText(proof.git("show", `${head}:${file}`));
+    if (file === "CHANGELOG.md") {
+      assert.ok(!deleted && !added, "Changelog must remain present");
+      const version = versionAt(jsonAt(proof.git, head, "package.json"));
+      proof.releaseNotes(proof.git("show", `${head}:${file}`), version);
+    }
+  }
+}
+
+export function verifyDocumentationPush(proof: MetadataProof, before: string, head: string) {
+  assert.ok(validSHA(before) && validSHA(head));
+  proof.git("merge-base", "--is-ancestor", before, head);
+  validateDocumentationDiff(proof, before, head);
+}
+
+/** A GitHub pull_request checkout is the synthetic merge of the exact event parents. */
+export function verifyDocumentationPR(
+  proof: MetadataProof,
+  base: string,
+  source: string,
+  merge: string
+) {
+  assert.ok(validSHA(base) && validSHA(source) && validSHA(merge));
+  assert.equal(
+    proof.git("show", "-s", "--format=%P", merge).trim(),
+    `${base} ${source}`,
+    "Unexpected pull request merge parents"
+  );
+  validateDocumentationDiff(proof, base, merge);
 }
 
 function validateLock(lock: Record<string, unknown>, version: string) {
@@ -145,6 +240,8 @@ export function validateReleaseMetadataDiff(
   assert.ok(isDeepStrictEqual(lock, oldLock), "Lockfile changed beyond root version");
 
   const changelog = git("show", `${head}:CHANGELOG.md`);
+  assertText(git("show", `${parent}:CHANGELOG.md`));
+  assertText(changelog);
   releaseNotes(changelog, version); // Existing strict, shared release-note extraction.
   return { parent, version };
 }
@@ -202,11 +299,33 @@ export function verifyFullMainCI(repoApi: RepoAPI, sha: string) {
   return run;
 }
 
-/** Only the exact direct main-push parent may supply a previous full-matrix result. */
+/** Walk only independently revalidated documentation diffs, not prior lightweight results. */
+function verifiedCodeAncestor(proof: MetadataProof, initial: string) {
+  let candidate = initial;
+  for (let depth = 0; depth <= 32; depth++) {
+    try {
+      return { sha: candidate, run: verifyFullMainCI(proof.repoApi, candidate) };
+    } catch (fullCIError) {
+      // A failed or absent full run is never enough. An older ancestor is
+      // admissible only when the intervening tree delta is validated prose.
+      const parent = proof.git("show", "-s", "--format=%P", candidate).trim().split(" ")[0] ?? "";
+      try {
+        assert.ok(validSHA(parent));
+        validateDocumentationDiff(proof, parent, candidate);
+      } catch {
+        throw fullCIError;
+      }
+      candidate = parent;
+    }
+  }
+  throw new Error("Full CI required after more than 32 documentation-only ancestors");
+}
+
+/** A single release metadata commit may inherit code CI through prose-only history. */
 export function verifyMetadataParentCI(proof: MetadataProof, before: string, head: string) {
   const metadata = validateReleaseMetadataDiff(proof, before, head);
-  const run = verifyFullMainCI(proof.repoApi, metadata.parent);
-  return { ...metadata, parentRunID: run.id, parentRunAttempt: run.run_attempt };
+  const { sha, run } = verifiedCodeAncestor(proof, metadata.parent);
+  return { ...metadata, codeAncestor: sha, parentRunID: run.id, parentRunAttempt: run.run_attempt };
 }
 
 /** Publication accepts either the full matrix or a fresh, independently replayed proof. */

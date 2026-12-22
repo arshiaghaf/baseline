@@ -7,7 +7,9 @@ on:
       - main
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # A documentation-only main push must not cancel in-flight code CI.
+  # Full-matrix jobs separately cancel superseded builds on the same ref.
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -15,9 +17,7 @@ permissions:
 
 jobs:
   release-metadata:
-    name: Validate release metadata
-    # PRs (including this gate's own changes) always receive the full matrix.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    name: Validate CI scope
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -25,21 +25,34 @@ jobs:
     outputs:
       metadata-only: ${{ steps.classify.outputs.metadata-only }}
     steps:
-      - name: Check out repository and immediate parent
+      - name: Check out repository and bounded ancestry
         uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 64
       - name: Check whether the metadata validator itself is unchanged
         id: candidate
         env:
           BASELINE_CI_BEFORE: ${{ github.event.before }}
+          BASELINE_CI_PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           candidate=false
-          if [[ "$BASELINE_CI_BEFORE" =~ ^[0-9a-f]{40}$ ]] &&
-             [[ "$(git show -s --format=%P HEAD)" == "$BASELINE_CI_BEFORE" ]] &&
-             git diff --quiet --no-ext-diff --ignore-submodules=none "$BASELINE_CI_BEFORE" HEAD -- . \
-               ':(exclude)CHANGELOG.md' ':(exclude)package.json' ':(exclude)package-lock.json'; then
+          base="$BASELINE_CI_BEFORE"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then base="$BASELINE_CI_PR_BASE"; fi
+          if [[ "$base" =~ ^[0-9a-f]{40}$ ]] && git merge-base --is-ancestor "$base" HEAD &&
+             git diff --quiet --no-ext-diff --ignore-submodules=none "$base" HEAD -- \
+               .github/workflows/ci.yml .node-version scripts/check-release-ci.mjs \
+               scripts/release-ci-evidence.mts scripts/release-notes.mjs scripts/release-build-number.mjs; then
             candidate=true
+            changed=0
+            while IFS= read -r -d '' file; do
+              changed=1
+              case "$file" in
+                *.md) ;;
+                package.json|package-lock.json) [[ "$GITHUB_EVENT_NAME" == push ]] || candidate=false ;;
+                *) candidate=false ;;
+              esac
+            done < <(git diff --name-only -z --no-renames --ignore-submodules=none "$base" HEAD --)
+            [[ "$changed" == 1 ]] || candidate=false
           fi
           echo "candidate=$candidate" >> "$GITHUB_OUTPUT"
       - name: Set up Node
@@ -47,12 +60,14 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
-      - name: Verify release metadata and previous full CI
+      - name: Verify documentation or release metadata
         id: classify
         if: steps.candidate.outputs.candidate == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           BASELINE_CI_BEFORE: ${{ github.event.before }}
+          BASELINE_CI_PR_BASE: ${{ github.event.pull_request.base.sha }}
+          BASELINE_CI_PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: node scripts/check-release-ci.mjs
 
   build-test:
@@ -61,6 +76,9 @@ jobs:
     if: ${{ !cancelled() && (needs.release-metadata.result != 'success' || needs.release-metadata.outputs.metadata-only != 'true') }}
     name: Build and test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    concurrency:
+      group: ci-full-${{ github.workflow }}-${{ github.ref }}-${{ matrix.os }}
+      cancel-in-progress: true
     strategy:
       fail-fast: false
       matrix:
