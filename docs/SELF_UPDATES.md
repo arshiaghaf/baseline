@@ -29,12 +29,15 @@ Their old binary cannot acquire an updater or its trust key remotely. The first
 updater-enabled release must publish its ZIP and signed `appcast.xml`; that feed
 endpoint is unavailable until the separately authorized release publication.
 
-Ad-hoc Apple code signing remains the bundle-integrity policy. Sparkle's archive
-signature authenticates the publisher against the key pinned in the installed
-app. It does not supply Developer ID, notarization, Gatekeeper approval, or a stable
-OS privacy/Keychain identity. macOS launch warnings, App Management permissions
-and managed-device restrictions remain authoritative. No quarantine removal or
-security-setting changes are performed.
+Developer and CI candidate builds use ad-hoc signing for bundle integrity.
+The public distribution workflow for releases after 0.12.0 uses a Developer ID
+Application certificate and Apple notarization, with stapled app and DMG
+tickets. Sparkle's separate Ed25519 signatures authenticate the archive, feed
+and notes against the pinned publisher key. Keep that key unchanged across
+the distribution-signing transition. The first transition requires an
+isolated update test before publication; macOS launch and App Management
+permissions and managed-device restrictions remain authoritative. No quarantine
+removal or security-setting changes are performed.
 
 Only canonical `/Applications/Baseline.app` and `~/Applications/Baseline.app`
 locations are candidates. Development and isolated profiles are excluded. Homebrew
@@ -83,45 +86,33 @@ are available for isolated fixtures; production signing refuses them.
 Use a dedicated checkout with only one release preparer at a time. The local
 workflow shares build and staging paths within that checkout.
 
-For an explicitly authorized release, run
-`scripts/prepare-signed-updates.sh <stable-version>` on the maintainer Mac. It
-checks the Keychain's public identity against the tracked key, builds and verifies
-the app, then uses upstream `generate_appcast` to sign the full ZIP and appcast
-locally. It stages artifacts under a temporary directory, then moves the complete set
-into place without replacing an existing preparation. Incomplete staging is
-retained for inspection and does not block a retry. It does not publish anything. Keychain may ask for ordinary access approval; do not broaden
-its access controls to suppress that prompt.
+For an explicitly authorized release, follow [Maintainer release workflow](RELEASING.md).
+Use `npm run release -- stage <stable-version> <release-workflow-run-id>`
+with a clean tagged checkout, working local Developer ID certificate and
+notarytool Keychain profile, authenticated GitHub CLI, and the approved local
+Sparkle key. The tag workflow produces a verified unsigned CI candidate,
+not a public release. The local release coordinator verifies main CI, the
+tag workflow, artifact provenance and embedded configuration. It re-signs
+and notarizes the extracted candidate, builds a notarized DMG, and archives
+the exact stapled application from that mounted DMG for Sparkle. It
+authenticates the ZIP, appcast and notes and stages the complete release set
+without replacing prior output. None of the signing keys or credentials
+move to CI.
 
-To sign the exact app from a successful tag build instead of repeating the local
-typecheck, unit suite, app build and DMG creation, use a clean checkout of the
-approved release commit with dependencies installed and GitHub CLI authenticated:
+`scripts/prepare-signed-updates.sh <stable-version>` without a CI run remains
+a local-only ad-hoc preparation mode. It cannot produce the complete
+notarized set or pass the coordinator's publication gates.
 
-```sh
-scripts/prepare-signed-updates.sh <stable-version> --ci-run <release-workflow-run-id>
-```
+Upload all signed assets to a draft before publishing as latest; the
+coordinator verifies downloaded public bytes and the Homebrew tap.
+Do not overwrite shipped assets. Keep increasing release-derived
+`CFBundleVersion` values, Apple Silicon archives and macOS 15 minimum
+metadata. Start with full archives; delta updates and additional channels
+remain outside this implementation.
 
-This mode trusts the repository's GitHub Actions release workflow and GitHub's
-artifact metadata. It checks the tag, commit, workflow, successful run and artifact
-creation time, downloads by immutable artifact ID, verifies GitHub's archive
-digest and the enclosed DMG checksum, and mounts the image read-only. A missing,
-expired or mismatched artifact stops preparation, never falling back to a rebuild.
-The local signing outputs contain only the ZIP, notes and feed; retain the original
-CI DMG and checksum for publication. Both modes verify the ZIP's extracted app
-against its source, including file bytes, executable bits, symlinks and recursive
-signatures, and reject changes to notes during signing. Neither replaces release
-review, installed-update testing or verification of the published files.
-
-`docs/examples/signed-update-release.yml.example` is an inactive artifact-build
-template. It sends no private key to GitHub. The active release workflow builds
-DMGs and uploads Actions artifacts; it does not publish GitHub Releases. Upload
-all signed assets before advertising a release as latest. Do not overwrite shipped
-assets. Use increasing release-derived `CFBundleVersion` values, Apple Silicon
-archives and macOS 15 minimum metadata. Start with full archives; delta updates
-and additional channels are outside this implementation.
-
-Public GitHub releases and ordinary public-repository runners can keep hosting
-cost at zero under their current terms. No paid backend or Apple enrollment is
-required for Sparkle archive authentication. Apple notarization remains separate.
+Public GitHub releases and ordinary public-repository runners can keep
+hosting costs low. Apple Developer ID and notarization require a valid
+developer membership and certificate; Sparkle authentication alone does not.
 
 ## Validation
 
