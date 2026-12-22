@@ -22,7 +22,7 @@ This project does not provide personal support for:
 - General macOS troubleshooting.
 - Homebrew account or installation problems unrelated to Baseline.
 - App Store account issues.
-- Unsigned app Gatekeeper policy decisions on managed devices.
+- Organization-managed macOS Gatekeeper policy decisions.
 
 ## Security Issues
 
