@@ -1,4 +1,4 @@
-name: Release unsigned DMG
+name: Build release candidate
 
 on:
   push:
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   unsigned-dmg:
-    name: Build and publish unsigned DMG
+    name: Build unsigned release candidate
     runs-on: macos-26
 
     steps:
@@ -20,7 +20,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
-          node-version: 26.15.1
+          node-version-file: .node-version
           cache: npm
 
       - name: Verify Apple Silicon runner
@@ -56,6 +56,7 @@ jobs:
       - name: Upload unsigned release artifacts
         uses: actions/upload-artifact@v7
         with:
+          if-no-files-found: error
           name: Baseline-${{ steps.version.outputs.version }}-unsigned-release
           path: |
             dist/Baseline-${{ steps.version.outputs.version }}-unsigned.dmg

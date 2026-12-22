@@ -1,0 +1,56 @@
+// SPDX-FileCopyrightText: 2026 Arshia Ghaf
+// SPDX-License-Identifier: GPL-3.0-only
+
+import assert from "node:assert/strict";
+
+export type PreparedAssets = {
+  notes: string;
+  assets: Map<string, { size: number; digest: string }>;
+};
+
+export type ReleaseMetadata = {
+  tag_name: string;
+  name: string;
+  draft: boolean;
+  prerelease: boolean;
+  body: string;
+  assets: { name: string; state: string; size: number; digest: string }[];
+};
+
+export function releaseAssetNames(version: string) {
+  return [
+    `Baseline-${version}.dmg`,
+    `Baseline-${version}.dmg.sha256`,
+    `Baseline-${version}-arm64.zip`,
+    `Baseline-${version}-arm64.md`,
+    "appcast.xml"
+  ];
+}
+
+/** Compare GitHub's uploaded bytes metadata to the independently verified local set. */
+export function verifyReleaseContract(
+  version: string,
+  release: ReleaseMetadata | undefined,
+  prepared: PreparedAssets,
+  draft: boolean,
+  allowMissing = false
+) {
+  assert.ok(release, "Release not found");
+  assert.equal(release.tag_name, `v${version}`);
+  assert.equal(release.name, `Baseline ${version}`);
+  assert.equal(release.draft, draft);
+  assert.equal(release.prerelease, false);
+  assert.equal(release.body.trimEnd() + "\n", prepared.notes);
+  const seen = new Set<string>();
+  for (const asset of release.assets) {
+    const expected = prepared.assets.get(asset.name);
+    assert.ok(expected && !seen.has(asset.name), `Unexpected or duplicate asset: ${asset.name}`);
+    seen.add(asset.name);
+    assert.equal(asset.state, "uploaded", `Incomplete upload: ${asset.name}`);
+    assert.equal(asset.size, expected.size, `Size mismatch: ${asset.name}`);
+    assert.equal(asset.digest, expected.digest, `Digest mismatch: ${asset.name}`);
+  }
+  if (!allowMissing)
+    assert.equal(seen.size, releaseAssetNames(version).length, "Missing release assets");
+  return seen;
+}

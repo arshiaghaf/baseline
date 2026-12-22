@@ -4,6 +4,7 @@
 import type { ForgeHookFn, ForgePackagerOptions } from "@electron-forge/shared-types";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import { distributionSigningOptions } from "./scripts/distribution-signing.mjs";
 
 // Packager supports this fail-closed option at runtime but omits it from its type.
 type MacSigningOptions = Exclude<NonNullable<ForgePackagerOptions["osxSign"]>, true> & {
@@ -39,18 +40,9 @@ export function macSigningOptions(
   identity = process.env.BASELINE_SIGNING_IDENTITY
 ): MacSigningOptions {
   if (identity === undefined) return localAdHocSigningOptions();
-  if (!/^Developer ID Application: .+ \([A-Z0-9]{10}\)$/.test(identity)) {
-    throw new Error("BASELINE_SIGNING_IDENTITY must name a Developer ID Application certificate.");
-  }
   return {
-    ...localAdHocSigningOptions(),
-    identity,
-    identityValidation: true,
-    optionsForFile: () => ({
-      hardenedRuntime: true,
-      // Omitting timestamp uses Apple's timestamp server.
-      entitlements: ["com.apple.security.cs.allow-jit"]
-    })
+    ...distributionSigningOptions(identity),
+    continueOnError: false
   };
 }
 

@@ -19,6 +19,9 @@ Validate at least one item in each category when possible:
 
 ## Release Artifact Check
 
+For a production release follow [Maintainer release workflow](RELEASING.md).
+The unsigned candidate below is for CI or local validation only.
+
 ```bash
 scripts/prepare-unsigned-release.sh <version>
 ```
@@ -37,7 +40,8 @@ scripts/check-release-assets.sh v<version>
 ```
 
 The check rejects drafts and prereleases, and requires completed, nonempty DMG
-and checksum uploads. From 0.11.0
+and checksum uploads. Releases through 0.12.0 use the historical unsigned DMG
+filename; newer releases use the notarized DMG filename. From 0.11.0
 onward it also requires `appcast.xml`, `Baseline-<version>-arm64.zip` and
 `Baseline-<version>-arm64.md`. Upload metadata does not verify downloaded
 bytes, checksums or signatures. See [Self-updates](SELF_UPDATES.md) for the

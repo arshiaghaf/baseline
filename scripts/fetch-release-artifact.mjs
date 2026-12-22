@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, openSync, closeSync, readFileSync } from "node:fs";
+import { createReadStream, openSync, closeSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import console from "node:console";
@@ -95,6 +95,18 @@ const checksum = extract(`${base}.dmg.sha256`);
 assert.equal(readFileSync(checksum, "utf8"), `${await sha256(dmg)}  ${base}.dmg\n`);
 const notes = extract(`${base}-release-notes.md`);
 assert.ok(readFileSync(notes).length, "Release notes are missing.");
+writeFileSync(
+  path.join(directory, "provenance.json"),
+  JSON.stringify({
+    version,
+    head,
+    runId: id,
+    runAttempt: run.run_attempt,
+    artifactId: artifact.id,
+    artifactDigest: artifact.digest
+  }) + "\n",
+  { flag: "wx" }
+);
 console.log(
   `Verified ${tag} at ${head}, run ${id} attempt ${run.run_attempt}, artifact ${artifact.id} (${artifact.digest}).`
 );

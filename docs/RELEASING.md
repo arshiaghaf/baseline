@@ -1,0 +1,170 @@
+# Maintainer release workflow
+
+A stable release is one approved commit, one verified CI candidate, one
+Developer ID signed and notarized app, and one set of published assets. The
+release workflow never receives a signing key. Use this process only for an
+explicitly authorized release; a tooling PR, local build, or rehearsal is not
+release authorization.
+
+## 1. Plan and approve
+
+On the maintainer Mac, use a clean checkout of `main`. Fetch tags and
+fast-forward; preserve unrelated work. Install the pinned Node version from
+`.node-version`, run `npm ci`, and authenticate GitHub CLI as the repository
+maintainer.
+
+```sh
+npm run release -- plan
+```
+
+This read-only command verifies the last published stable tag and current
+remote main, reconciles the package version and previous changelog, and prints
+the exact commit range and candidate patch/minor versions. Inspect the actual
+commits and associated merged PRs in that range (including direct commits and
+reverts). Do not infer inclusion from PR numbers or dates. Write user-facing
+notes only for material changes; omit routine dependency-bot maintenance.
+Ask the maintainer to approve the exact version and notes. Stop if there are
+no material outcomes or the source or tag is ambiguous.
+
+Prepend a section to `CHANGELOG.md`:
+
+```markdown
+## <version> — YYYY-MM-DD
+
+### Highlights
+
+- **User-facing outcome.** Concrete detail. ([#PR](https://github.com/arshiaghaf/baseline/pull/PR))
+
+### Added
+
+- Specific added behavior.
+
+### Fixed
+
+- Specific corrected behavior.
+```
+
+Use the maintainer's local date and actual PR/commit links. Keep notes direct,
+accurate and free of implementation-only noise. Include only applicable
+sections. The exact same extracted notes will be used in GitHub and Sparkle.
+After approval, update package and lockfile versions without creating a tag:
+
+```sh
+npm version <version> --no-git-tag-version --ignore-scripts
+node scripts/release-notes.mjs <version>
+```
+
+Inspect the diff; only the intended changelog and version fields should change.
+Commit them with `chore: prepare <version> release` and normal push to main.
+Run the normal validation suite and wait for the exact release commit's main
+CI matrix. Never reuse earlier green checks or force-push. Create and push
+the exact annotated `v<version>` tag only after approval and CI. The tag
+workflow builds the unsigned release candidate and uploads it to Actions; it
+does not create a public release.
+
+## 2. Prepare the distribution locally
+
+Use the exact tagged commit and successful release-candidate workflow run ID.
+The maintainer needs an available Developer ID Application certificate and a
+working `notarytool` Keychain profile. Check them using `security find-identity
+-v -p codesigning` and `xcrun notarytool history --keychain-profile <profile>`.
+If a credential is missing, stop; the maintainer can provision it through
+Apple and `notarytool store-credentials` without exposing secrets. Keep the
+existing Sparkle publisher key in Keychain and do not export or rotate it.
+
+```sh
+export BASELINE_SIGNING_IDENTITY='Developer ID Application: <name> (<team ID>)'
+export BASELINE_NOTARY_PROFILE='<existing Keychain profile name>'
+npm run release -- stage <version> <successful-tag-run-id>
+```
+
+The stage command checks exact main CI, tag identity and tag run; verifies
+the GitHub artifact digest, enclosed checksum and disk image; copies the app
+and re-signs it locally with the shared hardened-runtime policy. It submits an
+app ZIP to Apple, requires acceptance, staples and assesses the app, packages
+a signed DMG, submits the DMG to Apple, staples and assesses it, then mounts it
+read-only. Sparkle's ZIP is archived from that exact stapled app and checked
+after extraction, then the ZIP, release notes and feed are signed by the
+existing Sparkle key. Nothing is published by this stage.
+
+The stage directory `dist/signed-updates-<version>/` contains the five
+distribution assets plus local provenance:
+
+- `Baseline-<version>.dmg` and `Baseline-<version>.dmg.sha256`
+- `Baseline-<version>-arm64.zip`
+- `Baseline-<version>-arm64.md`
+- `appcast.xml`
+- `provenance.json` (local only; not uploaded)
+
+Historical releases through 0.12.0 retain their original unsigned DMG
+filename and are never rewritten. Unsigned CI and local builds remain useful
+for validation, not the public delivery lane. A successful prepared directory
+is never overwritten; reuse it. If a preparation fails, diagnose the named
+stage, inspect Apple rejection logs if applicable, and do not fall back to
+unsigned distribution. A Git common-directory lock prevents concurrent
+coordinator invocations. After a crash, verify no release preparer is still
+running before removing an abandoned empty lock; never delete another
+process's active directory.
+
+Before publishing the first Developer ID release, test an isolated existing
+ad-hoc installation updating to a Developer ID signed app with an unchanged
+disposable Sparkle publisher key:
+
+```sh
+npm run build
+BASELINE_SELF_UPDATE_FIXTURE_TESTS=1 \
+BASELINE_SELF_UPDATE_DEVELOPER_ID="$BASELINE_SIGNING_IDENTITY" \
+npm test -- ElectronTests/selfUpdateLifecycle.test.ts -t "transitions an ad-hoc"
+```
+
+Use an authorized desktop lane. This tests the signature transition with an
+isolated profile and does not submit the fixture to Apple. Also assess and test
+the notarized distribution candidate before publication. Verify startup, no user-data loss, and the correct update
+route for direct and Homebrew-managed copies. Do not promise an in-place
+transition if the test reveals macOS privacy or signing-identity prompts.
+Existing direct and cask users must retain their distinct update routes.
+
+## 3. Draft, verify, publish and update Homebrew
+
+```sh
+npm run release -- draft <version>
+npm run release -- publish <version> v<version>
+npm run release -- tap <version>
+# Wait for the exact dispatched tap workflow to succeed.
+npm run release -- verify <version>
+```
+
+The draft command verifies notarization and Sparkle signatures, checks
+changelog equality, validates CI provenance, and uploads only missing files;
+existing uploads must match local size and SHA-256 digest exactly. The
+publish command requires the explicit approved tag twice, verifies the
+complete draft and marks it latest. It then verifies public unauthenticated
+downloads, including the fixed latest appcast URL, against the prepared
+bytes. Never overwrite or move a shipped release. A failed public verification
+after publication is an incident, not authorization to republish or clobber
+assets.
+
+The tap and final verify commands recheck current release metadata and small
+public feed/notes/checksum files. They reuse the local receipt for the large
+DMG/ZIP only when the exact release identity, asset IDs, digests and commit
+still match; otherwise they download and verify the full set again.
+The tap command skips a matching cask and
+dispatches the existing tap workflow with a unique request ID. That workflow
+checks the latest stable tag and DMG/checksum before updating the URL, version
+and SHA-256. Verify the exact run's conclusion and then run the final verify
+command, which independently checks all published assets and the live cask.
+If a release is already published after an interruption, resume at tap/verify;
+do not create another draft or tag.
+
+Ensure the tap updater's notarized-filename support has landed before publishing
+the first notarized release. Withhold publication if any required check fails.
+Never install or replace the maintainer's app as a side effect of publishing;
+installation is a distinct authorized step. Preserve approved artifacts until
+verification is complete and then clean only task-created artifacts/worktrees.
+
+## References
+
+- [Apple distribution signing](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac/)
+- [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow/)
+- [Sparkle publishing](https://sparkle-project.org/documentation/publishing/)
+- [GitHub release drafts and immutable releases](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)

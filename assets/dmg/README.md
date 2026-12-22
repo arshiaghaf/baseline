@@ -32,6 +32,8 @@ To package an already built app without launching or installing it:
 node scripts/package-dmg.mjs out/Baseline-darwin-arm64/Baseline.app dist/Baseline-review.dmg "Baseline Review"
 ```
 
-The release helper retains its `Baseline-<version>-unsigned.dmg` filename, volume
+The CI candidate retains its `Baseline-<version>-unsigned.dmg` filename, volume
 title and UDZO compression. Forge retains its ULFO format. Neither path changes
-app signing or adds notarization.
+app signing or adds notarization. The maintainer release lane packages the
+Developer ID signed and stapled app as `Baseline-<version>.dmg`, then signs
+and notarizes that image.
