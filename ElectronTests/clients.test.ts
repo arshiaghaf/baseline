@@ -928,122 +928,61 @@ describe("ported clients", () => {
     expect(cursor?.installedVersion.raw).toBe("3.2.11");
     expect(cursor?.latestVersion?.raw).toBe("3.2.16");
   });
-
-  it.each([
-    ["0.1.0", true],
-    ["0.2.0", false],
-    ["0.3.0", false]
-  ] as const)(
-    "compares the latest self-update release against current version %s (available=%s)",
-    async (currentVersion, available) => {
-      const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            tag_name: "v0.2.0",
-            html_url: "https://github.com/arshiaghaf/baseline/releases/tag/v0.2.0"
-          }),
-          { status: 200 }
-        )
-      );
-
-      try {
-        await expect(
-          new SelfUpdateClient("arm64").lookup(version(currentVersion), "2026-05-31T12:00:00.000Z")
-        ).resolves.toMatchObject({
-          available,
-          currentVersion: version(currentVersion),
-          latestVersion: version("v0.2.0"),
-          releaseURL: "https://github.com/arshiaghaf/baseline/releases/tag/v0.2.0",
-          checkedAt: "2026-05-31T12:00:00.000Z"
-        });
-      } finally {
-        fetchMock.mockRestore();
-      }
-    }
-  );
 });
 
-describe("self-update read cancellation", () => {
-  it.each([
-    ["0.8.0", "0.9.0", true],
-    ["0.8.0", "0.10.0", true],
-    ["0.9.0", "0.10.0", true],
-    ["0.10.0", "0.9.0", false],
-    ["0.10.0", "0.10.0", false]
-  ] as const)(
-    "checks %s against %s without reusing HTTP cache",
-    async (current, latest, available) => {
-      const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            tag_name: `v${latest}`,
-            html_url: `https://github.com/arshiaghaf/baseline/releases/tag/v${latest}`
-          }),
-          { status: 200 }
-        )
-      );
-      try {
-        await expect(
-          new SelfUpdateClient("arm64").lookup(version(current), "2026-10-26")
-        ).resolves.toMatchObject({ available, latestVersion: version(`v${latest}`) });
-        expect(fetchMock).toHaveBeenCalledWith(
-          "https://api.github.com/repos/arshiaghaf/baseline/releases/latest",
-          expect.objectContaining({ cache: "no-store" })
-        );
-      } finally {
-        fetchMock.mockRestore();
-      }
-    }
-  );
-
-  it("forwards refresh cancellation to an in-flight release request", async () => {
-    const controller = new AbortController();
-    let networkSignal!: AbortSignal;
-    let rejectNetwork!: (reason: Error) => void;
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementationOnce(
-      (_url, options) =>
-        new Promise((_resolve, reject) => {
-          rejectNetwork = reject;
-          networkSignal = options!.signal!;
-          networkSignal.addEventListener("abort", () => reject(networkSignal.reason), {
-            once: true
-          });
-        })
-    );
-    const task = new SelfUpdateClient("arm64").lookup(
-      version("1"),
-      "2026-10-18T00:00:00Z",
-      controller.signal
-    );
-    let failure: unknown;
-    const observed = task.catch((error: unknown) => {
-      failure = error;
-    });
+describe("self-update information checks", () => {
+  it("uses the native Sparkle result, not a network request to a release API", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    const probe = vi.fn(async () => ({ available: true as const, version: "0.2.0" }));
     try {
-      controller.abort(new Error("superseded"));
-      await vi.waitFor(() => expect(failure).toMatchObject({ message: "superseded" }), {
-        timeout: 200
+      await expect(
+        new SelfUpdateClient(probe).lookup(version("0.1.0"), "2026-05-31T12:00:00.000Z")
+      ).resolves.toEqual({
+        available: true,
+        currentVersion: version("0.1.0"),
+        latestVersion: version("0.2.0"),
+        releaseURL: "https://github.com/arshiaghaf/baseline/releases/latest",
+        checkedAt: "2026-05-31T12:00:00.000Z"
       });
-      expect(networkSignal.aborted).toBe(true);
+      expect(probe).toHaveBeenCalledOnce();
+      expect(fetchMock).not.toHaveBeenCalled();
     } finally {
-      rejectNetwork(new Error("test teardown"));
-      await Promise.allSettled([task, observed]);
       fetchMock.mockRestore();
     }
   });
-});
 
-describe("self-update architecture compatibility", () => {
-  it.each(["x64", "ia32", "unknown"])("never offers an ARM release to %s clients", async (arch) => {
+  it("retains Sparkle's newer build decision when the marketing version is unchanged", async () => {
+    const client = new SelfUpdateClient(async () => ({ available: true, version: "0.2.0" }));
+    await expect(client.lookup(version("0.2.0"), "2026-10-21")).resolves.toMatchObject({
+      available: true,
+      latestVersion: version("0.2.0")
+    });
+  });
+
+  it.each([
+    async () => undefined,
+    async () => ({ available: false as const }),
+    async () => {
+      throw new Error("Network or authentication error");
+    }
+  ])("does not invent an available update without an affirmative probe result", async (probe) => {
+    await expect(
+      new SelfUpdateClient(probe).lookup(version("0.1.0"), "2026-10-21")
+    ).resolves.toEqual({
+      available: false,
+      currentVersion: version("0.1.0"),
+      checkedAt: "2026-10-21",
+      releaseURL: "https://github.com/arshiaghaf/baseline/releases/latest"
+    });
+  });
+
+  it("does not fetch release metadata when no native updater was configured", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch");
     try {
       await expect(
-        new SelfUpdateClient(arch).lookup(version("0.1.0"), "2026-10-21")
-      ).resolves.toEqual({
-        available: false,
-        currentVersion: version("0.1.0"),
-        checkedAt: "2026-10-21",
-        releaseURL: "https://github.com/arshiaghaf/baseline#install"
+        new SelfUpdateClient().lookup(version("0.1.0"), "2026-10-21")
+      ).resolves.toMatchObject({
+        available: false
       });
       expect(fetchMock).not.toHaveBeenCalled();
     } finally {
@@ -1051,11 +990,29 @@ describe("self-update architecture compatibility", () => {
     }
   });
 
-  it("preserves caller cancellation on unsupported architectures", async () => {
+  it("drops a cancelled refresh's wait without aborting a shared native check", async () => {
     const controller = new AbortController();
+    let finish!: (value: { available: true; version: string }) => void;
+    const result = new Promise<{ available: true; version: string }>((resolve) => {
+      finish = resolve;
+    });
+    const client = new SelfUpdateClient(() => result);
+    const task = client.lookup(version("1"), "2026-10-18", controller.signal);
+    const other = client.lookup(version("1"), "2026-10-18");
+    const observed = expect(task).rejects.toThrow("superseded");
+    controller.abort(new Error("superseded"));
+    await observed;
+    finish({ available: true, version: "2" });
+    await expect(other).resolves.toMatchObject({ available: true, latestVersion: version("2") });
+  });
+
+  it("does not start a probe for an already cancelled request", async () => {
+    const controller = new AbortController();
+    const probe = vi.fn(async () => undefined);
     controller.abort(new Error("cancelled"));
     await expect(
-      new SelfUpdateClient("x64").lookup(version("1"), "2026-10-21", controller.signal)
+      new SelfUpdateClient(probe).lookup(version("1"), "2026-10-21", controller.signal)
     ).rejects.toThrow("cancelled");
+    expect(probe).not.toHaveBeenCalled();
   });
 });

@@ -43,6 +43,7 @@ import { backendIpcRegistrar } from "./backendIpc";
 import type { HomebrewDiagnosticsRequest } from "../shared/homebrewDiagnostics";
 import { trayMenuTemplate } from "./trayMenu";
 import { SelfUpdateScheduler } from "./selfUpdateScheduler";
+import { SelfUpdateClient } from "./selfUpdateClient";
 import { SignedSelfUpdater } from "./signedSelfUpdater";
 import { CLIService } from "./cliService";
 import { startCLIServer } from "./cliServer";
@@ -129,7 +130,18 @@ if (hasSingleInstanceLock) {
     });
     if (!persisted) return;
     applyAppearancePreference(persisted.appearancePreference);
+    const updater = new SignedSelfUpdater({
+      bundlePath: app.isPackaged
+        ? await realpath(path.resolve(process.resourcesPath, "../.."))
+        : "",
+      resourcesPath: process.resourcesPath,
+      home: app.getPath("home"),
+      packaged: app.isPackaged,
+      isolatedProfile: Boolean(process.env.BASELINE_USER_DATA_DIR)
+    });
+    signedSelfUpdater = updater;
     store = new UpdateStore({
+      clients: { selfUpdate: new SelfUpdateClient(() => updater.probe()) },
       persistence,
       persisted,
       catalogueCacheRoot: catalogueCacheDirectory(
@@ -156,15 +168,6 @@ if (hasSingleInstanceLock) {
       }
     });
 
-    signedSelfUpdater = new SignedSelfUpdater({
-      bundlePath: app.isPackaged
-        ? await realpath(path.resolve(process.resourcesPath, "../.."))
-        : "",
-      resourcesPath: process.resourcesPath,
-      home: app.getPath("home"),
-      packaged: app.isPackaged,
-      isolatedProfile: Boolean(process.env.BASELINE_USER_DATA_DIR)
-    });
     selfUpdateScheduler = new SelfUpdateScheduler(() => store.checkForSelfUpdate());
     if (!cliBackground) createMainWindow("main");
     else app.dock?.hide();
@@ -535,9 +538,8 @@ async function checkForBaselineUpdates(): Promise<void> {
       return;
     }
     if (isQuitting || quitTask) return;
-    // GitHub release discovery powers the badge only. Sparkle is the normal
-    // update route; unavailable installations get an explicit recovery choice,
-    // never a second updater driven by unauthenticated release metadata.
+    // Unavailable installations get an explicit manual recovery choice,
+    // never a second updater. Availability also comes from Sparkle.
     const result = await dialog.showMessageBox({
       type: "info",
       message: "In-app updating is unavailable for this installation",

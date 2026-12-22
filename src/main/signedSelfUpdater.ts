@@ -16,6 +16,8 @@ type UpdaterOptions = {
   architecture?: string;
 };
 
+export type SparkleProbeResult = { available: false } | { available: true; version: string };
+
 /** Missing, damaged or unapproved configuration always leaves the manual route available. */
 export async function signedUpdaterIsAvailable(options: UpdaterOptions): Promise<boolean> {
   if (
@@ -53,6 +55,9 @@ export class SignedSelfUpdater {
   private child?: ChildProcessWithoutNullStreams;
   private authorized = false;
   private cleanupUnconfirmed = false;
+  private disposed = false;
+  private probeTask?: Promise<SparkleProbeResult | undefined>;
+  private cancelProbe?: () => void;
 
   constructor(
     private readonly options: UpdaterOptions,
@@ -63,13 +68,14 @@ export class SignedSelfUpdater {
   ) {}
 
   available(): Promise<boolean> {
-    return this.cleanupUnconfirmed
+    return this.cleanupUnconfirmed || this.disposed
       ? Promise.resolve(false)
       : this.dependencies.available(this.options);
   }
 
   check(prepareToQuit: () => Promise<boolean>, quit: () => void): Promise<void> {
     if (this.task) return this.task;
+    this.cancelProbe?.();
     const task = this.run(prepareToQuit, quit);
     this.task = task;
     void task
@@ -81,17 +87,124 @@ export class SignedSelfUpdater {
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.cancelProbe?.();
     if (!this.authorized) this.child?.stdin.end();
   }
 
-  private async run(prepareToQuit: () => Promise<boolean>, quit: () => void): Promise<void> {
-    if (!(await this.available()))
-      throw new Error("In-app updating is unavailable for this installation.");
-    const executable = path.join(
+  /** Silent, signed information checks share the same host and cannot offer/install an update. */
+  probe(): Promise<SparkleProbeResult | undefined> {
+    if (this.task || this.cleanupUnconfirmed || this.disposed) return Promise.resolve(undefined);
+    if (this.probeTask) return this.probeTask;
+    const task = this.runProbe();
+    this.probeTask = task;
+    void task
+      .finally(() => {
+        if (this.probeTask === task) this.probeTask = undefined;
+      })
+      .catch(() => undefined);
+    return task;
+  }
+
+  private executable(): string {
+    return path.join(
       this.options.bundlePath,
       "Contents/Helpers/Baseline Updater.app/Contents/MacOS/Baseline Updater"
     );
-    const child = this.dependencies.spawn(executable, ["--check"]);
+  }
+
+  private async runProbe(): Promise<SparkleProbeResult | undefined> {
+    if (!(await this.available()) || this.task || this.disposed) return undefined;
+    let child: ChildProcessWithoutNullStreams;
+    try {
+      child = this.dependencies.spawn(this.executable(), ["--probe"]);
+    } catch {
+      return undefined;
+    }
+    return new Promise((resolve) => {
+      let total = 0;
+      let stderrBytes = 0;
+      let buffer = "";
+      let result: SparkleProbeResult | undefined;
+      let checking = false;
+      let stopped = false;
+      let settled = false;
+      let cleanupTimer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = setTimeout(() => stop(), 10000);
+      const finish = (value: SparkleProbeResult | undefined) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        if (cleanupTimer) clearTimeout(cleanupTimer);
+        if (this.cancelProbe === stop) this.cancelProbe = undefined;
+        resolve(value);
+      };
+      const stop = () => {
+        if (settled || stopped) return;
+        stopped = true;
+        clearTimeout(timeout);
+        cleanupTimer = setTimeout(() => {
+          this.cleanupUnconfirmed = true;
+          finish(undefined);
+        }, 5000);
+        child.stdin.end();
+        child.kill();
+      };
+      this.cancelProbe = stop;
+      child.stdin.on("error", () => undefined);
+      child.on("error", stop);
+      child.stderr.on("data", (chunk: Buffer) => {
+        stderrBytes += chunk.length;
+        if (stderrBytes > 8192) stop();
+      });
+      child.stdout.on("data", (chunk: Buffer) => {
+        if (stopped || settled) return;
+        total += chunk.length;
+        buffer += chunk.toString("utf8");
+        if (total > 8192 || buffer.length > 1024) {
+          stop();
+          return;
+        }
+        let end: number;
+        while ((end = buffer.indexOf("\n")) >= 0) {
+          const line = buffer.slice(0, end);
+          buffer = buffer.slice(end + 1);
+          try {
+            const message: unknown = JSON.parse(line);
+            if (!message || typeof message !== "object") throw new Error("Invalid result");
+            const { event, version } = message as { event?: unknown; version?: unknown };
+            if (event === "checking" && !checking && !result) {
+              checking = true;
+            } else if (event === "probe-result" && checking && !result) {
+              if (version === undefined) result = { available: false };
+              else if (
+                typeof version === "string" &&
+                version.length <= 128 &&
+                /^(?:v)?[0-9][0-9A-Za-z.+_-]*$/u.test(version)
+              ) {
+                result = { available: true, version };
+              } else throw new Error("Invalid version");
+            } else throw new Error("Invalid event");
+          } catch {
+            stop();
+            return;
+          }
+        }
+      });
+      child.on("close", (code) => {
+        this.cleanupUnconfirmed = false;
+        finish(!stopped && code === 0 && buffer.length === 0 ? result : undefined);
+      });
+    });
+  }
+
+  private async run(prepareToQuit: () => Promise<boolean>, quit: () => void): Promise<void> {
+    // Prioritize an explicit user action and wait until the informational
+    // helper is confirmed stopped before starting Sparkle's standard UI.
+    if (this.probeTask) await this.probeTask.catch(() => undefined);
+    if (!(await this.available()) || this.disposed)
+      throw new Error("In-app updating is unavailable for this installation.");
+    const child = this.dependencies.spawn(this.executable(), ["--check"]);
     this.child = child;
     this.authorized = false;
     let restartTask: Promise<void> | undefined;

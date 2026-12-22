@@ -2,9 +2,12 @@
 
 The toolbar shortcut, tray **Check for Updates**, and Settings > Diagnostics
 **Check for updates** use the same main-process check. The toolbar never opens an
-old snapshot URL directly. Checks run independently of app scans at startup,
-hourly, on wake, and when reopening Baseline after five minutes. A later-started
-check supersedes an earlier response. Failed checks offer retry or the release page.
+old snapshot URL directly. Sparkle's signed information-only checks run at startup,
+hourly, on wake, and when reopening Baseline after five minutes, as well as during
+app scans. They only update the toolbar badge; they do not show a prompt or download
+an archive. An explicit check cancels any active information check and opens
+Sparkle's standard user interface. A later-started check supersedes an earlier
+response. Failed interactive checks offer retry or the release page.
 
 ## Distribution and trust
 
@@ -22,7 +25,7 @@ Sparkle requires authenticated archives before extraction and authenticated feed
 and release notes. Signed-feed verification has no expiration fallback. The helper
 refuses package installers and non-HTTPS downloads. Automatic downloads,
 installations and profiling are disabled. A manual check starts the native flow;
-a GitHub availability badge never authorizes installation.
+the availability badge never authorizes installation or uses a separate release API.
 
 Existing installations must install the first updater-enabled build manually.
 Their old binary cannot acquire an updater or its trust key remotely. The first

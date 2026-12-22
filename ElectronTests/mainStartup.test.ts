@@ -113,6 +113,7 @@ describe("main startup activation", () => {
         "./releaseNotesRequests": { ReleaseNotesRequests: class {} },
         "./cliServer": { startCLIServer: async () => async () => undefined },
         "./signedSelfUpdater": { SignedSelfUpdater: class {} },
+        "./selfUpdateClient": { SelfUpdateClient: class {} },
         "./selfUpdateScheduler": {
           SelfUpdateScheduler: class {
             start = schedulerStart;

@@ -2354,7 +2354,7 @@ describe("update store helpers", () => {
     }
   );
 
-  it("surfaces GitHub release self-update availability during refresh", async () => {
+  it("surfaces authenticated self-update availability during refresh", async () => {
     const lookup = vi.fn(async (currentVersion: ReturnType<typeof version>, checkedAt: string) => ({
       available: true,
       currentVersion,

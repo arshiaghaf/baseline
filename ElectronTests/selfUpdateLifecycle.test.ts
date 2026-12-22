@@ -202,6 +202,12 @@ async function fixture(mode: string, distributionIdentity?: string) {
           return child;
         }
       });
+      if(config.mode.startsWith('probe-')) {
+        try {const result=await updater.probe();record('probe.json',{result})}
+        catch(error){record('error.json',{reason:error.message})}
+        finally{clearTimeout(timer);app.quit()}
+        return;
+      }
       try {await updater.check(async()=>{
         record('prepare.json',{requested:true});
         const ready=await prepare();
@@ -273,8 +279,8 @@ async function fixture(mode: string, distributionIdentity?: string) {
   await mkdir(path.dirname(incoming), { recursive: true });
   execFileSync("/bin/cp", ["-cR", installed, incoming]);
   const nextApp = path.join(incoming, "Contents/Resources/app");
-  const nextVersion = mode === "older-feed" ? "0.5.0" : "2.0.0";
-  const nextBuild = mode === "older-feed" ? "50" : "200";
+  const nextVersion = mode.endsWith("older-feed") ? "0.5.0" : "2.0.0";
+  const nextBuild = mode.endsWith("older-feed") ? "50" : "200";
   await json(path.join(nextApp, "package.json"), {
     name: id,
     version: nextVersion,
@@ -346,7 +352,7 @@ async function fixture(mode: string, distributionIdentity?: string) {
     stdio: "pipe"
   });
   if (mode.endsWith("tampered-archive")) await appendFile(archive, "unauthenticated change");
-  if (mode === "tampered-feed")
+  if (mode.endsWith("tampered-feed"))
     await writeFile(
       appcast,
       (await readFile(appcast, "utf8")).replace("Fixture 2.0.0", "Changed 2.0.0")
@@ -500,6 +506,49 @@ describe.skipIf(!enabled)("authenticated isolated Sparkle lifecycle", () => {
       );
       expect(signature).toBe("");
       expect(f.observed.archive).toBeGreaterThan(0);
+    },
+    180000
+  );
+
+  it.each([
+    ["probe-valid", { available: true, version: "2.0.0" }],
+    ["probe-older-feed", { available: false }],
+    ["probe-tampered-feed", undefined]
+  ])(
+    "uses the authenticated information-only check for %s without an update prompt or archive",
+    async (mode, expected) => {
+      const f = await fixture(mode as string);
+      const deadline = Date.now() + 60000;
+      while (
+        !existsSync(path.join(f.root, "probe.json")) &&
+        !existsSync(path.join(f.root, "error.json")) &&
+        Date.now() < deadline
+      )
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(existsSync(path.join(f.root, "probe.json"))).toBe(true);
+      expect(JSON.parse(await readFile(path.join(f.root, "probe.json"), "utf8")).result).toEqual(
+        expected
+      );
+      expect(f.observed.feed).toBeGreaterThan(0);
+      expect(f.observed.archive).toBe(0);
+      // A real framework response (not the Node probe's timeout) must account
+      // for rejection as well as success, with no user choice.
+      const events = await readFile(path.join(f.root, "events.log"), "utf8");
+      expect(events).toContain(expected ? "probe-result" : "failed");
+      expect(events).not.toContain("restart-request");
+      expect(existsSync(path.join(f.root, "prepare.json"))).toBe(false);
+      expect(existsSync(path.join(f.root, "relaunched.json"))).toBe(false);
+      expect(
+        execFileSync(
+          "/usr/libexec/PlistBuddy",
+          [
+            "-c",
+            "Print :CFBundleShortVersionString",
+            path.join(f.installed, "Contents/Info.plist")
+          ],
+          { encoding: "utf8" }
+        ).trim()
+      ).toBe("1.0.0");
     },
     180000
   );
