@@ -55,6 +55,9 @@ node scripts/release-notes.mjs <version>
 ```
 
 Inspect the diff; only the intended changelog and version fields should change.
+For the fastest release, wait for the current code commit's full main CI
+matrix to finish before pushing the release metadata commit. Pushing early
+can cancel that run, requiring the release commit to run the full matrix again.
 Commit them with `chore: prepare <version> release` and normal push to main.
 Run the normal validation suite and wait for the exact release commit's main
 CI run. A single-parent main push containing only changelog changes, or a
