@@ -135,7 +135,9 @@ isolated profile and does not submit the fixture to Apple. Also assess and test
 the notarized distribution candidate before publication. Verify startup, no user-data loss, and the correct update
 route for direct and Homebrew-managed copies. Do not promise an in-place
 transition if the test reveals macOS privacy or signing-identity prompts.
-Existing direct and cask users must retain their distinct update routes.
+Starting with 0.13.1, supported direct and Homebrew installations use the same
+Sparkle updater inside Baseline. Homebrew remains an external update option;
+verify that the tap declares the app as self-updating once this patch is public.
 
 ## 3. Draft, verify, publish and update Homebrew
 

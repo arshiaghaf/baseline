@@ -26,6 +26,10 @@ brew install --cask arshiaghaf/tap/baseline
 
 Download the DMG from [GitHub Releases](https://github.com/arshiaghaf/baseline/releases), open it, and drag Baseline into Applications.
 
+Starting with 0.13.1, use **Check for Updates** in Baseline for native Sparkle
+updates regardless of installation method. Homebrew users can also update
+externally with `brew upgrade --cask arshiaghaf/tap/baseline`.
+
 ## Baseline
 
 Baseline is a macOS app for managing and updating installed Mac apps and Homebrew packages from one place.
