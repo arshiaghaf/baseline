@@ -14,7 +14,7 @@
 
 ## Install
 
-Requires Apple Silicon.
+Requires Apple Silicon and macOS 15 or later. Starting with 0.13.0, official releases are signed with an Apple Developer ID certificate and notarized by Apple.
 
 ### Homebrew
 

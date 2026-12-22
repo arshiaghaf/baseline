@@ -51,8 +51,9 @@ opens the publisher page or installed app rather than installing those updates
 itself. The publisher's updater handles its own authorization.
 
 Local profile statistics use a Baseline-owned Keychain secret. Keychain access
-is separate from privacy grants. First-launch Gatekeeper approval is also
-separate; see the [installation instructions](../README.md#first-launch-on-macos-15-and-later).
+is separate from privacy grants. Official Baseline releases starting with 0.13.0
+are Developer ID signed and Apple-notarized. Gatekeeper and organization-managed
+policies remain separate from privacy grants; see the [installation instructions](../README.md#install).
 
 ## Tool compatibility
 
