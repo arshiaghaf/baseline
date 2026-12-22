@@ -29,12 +29,27 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 2
+      - name: Check whether the metadata validator itself is unchanged
+        id: candidate
+        env:
+          BASELINE_CI_BEFORE: ${{ github.event.before }}
+        run: |
+          candidate=false
+          if [[ "$BASELINE_CI_BEFORE" =~ ^[0-9a-f]{40}$ ]] &&
+             [[ "$(git show -s --format=%P HEAD)" == "$BASELINE_CI_BEFORE" ]] &&
+             git diff --quiet --no-ext-diff --ignore-submodules=none "$BASELINE_CI_BEFORE" HEAD -- . \
+               ':(exclude)CHANGELOG.md' ':(exclude)package.json' ':(exclude)package-lock.json'; then
+            candidate=true
+          fi
+          echo "candidate=$candidate" >> "$GITHUB_OUTPUT"
       - name: Set up Node
+        if: steps.candidate.outputs.candidate == 'true'
         uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
       - name: Verify release metadata and previous full CI
         id: classify
+        if: steps.candidate.outputs.candidate == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           BASELINE_CI_BEFORE: ${{ github.event.before }}
