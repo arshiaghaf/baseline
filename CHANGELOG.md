@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.2 — 2026-12-23
+
+### Fixed
+
+- Updated Electron and Sparkle to address security vulnerabilities. ([#464](https://github.com/arshiaghaf/baseline/pull/464))
+- Improved App Management permission continuity across Baseline updates, with clearer recovery guidance if macOS blocks an update. ([#463](https://github.com/arshiaghaf/baseline/pull/463))
+
 ## 0.13.1 — 2026-12-22
 
 ### Fixed
