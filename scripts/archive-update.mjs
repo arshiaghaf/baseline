@@ -8,6 +8,7 @@ import { createReadStream, lstatSync, readdirSync, readlinkSync } from "node:fs"
 import path from "node:path";
 import process from "node:process";
 import { verifyReleaseBundle } from "./verify-release-bundle.mjs";
+import { verifyOfficialSignedApp } from "./official-signing-identity.mts";
 
 const [version, app, archive, extracted, distribution] = process.argv.slice(2);
 assert.ok(
@@ -22,6 +23,7 @@ assert.ok(
 function verify(bundle) {
   verifyReleaseBundle(version, bundle);
   if (distribution === "--notarized") {
+    verifyOfficialSignedApp(bundle);
     execFileSync("/usr/bin/xcrun", ["stapler", "validate", bundle], { stdio: "inherit" });
     execFileSync("/usr/sbin/spctl", ["--assess", "--type", "execute", bundle], {
       stdio: "inherit"
