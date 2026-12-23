@@ -4988,6 +4988,9 @@ describe("permission introduction", () => {
     );
     expect(screen.getByText(/does not confirm that App Management/)).toBeInTheDocument();
     expect(screen.getByText(/opening Settings does not grant access/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/older or development build to the signed release/)
+    ).toBeInTheDocument();
     expect(window.baseline.openExternal).not.toHaveBeenCalled();
   });
 });
@@ -5003,6 +5006,11 @@ it("offers guide controls without treating navigation or native drag as a grant"
   expect(window.baseline.permissionGuide).toHaveBeenCalledWith("drag");
   fireEvent.click(screen.getByRole("button", { name: "Open Settings" }));
   await waitFor(() => expect(window.baseline.permissionGuide).toHaveBeenCalledWith("settings"));
+  await waitFor(() =>
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Turn on Baseline in App Management. If missing, drag it in or use +."
+    )
+  );
   expect(screen.queryByText(/permission granted/i)).not.toBeInTheDocument();
   fireEvent.keyDown(window, { key: "Escape" });
   expect(window.baseline.permissionGuide).toHaveBeenCalledWith("close");

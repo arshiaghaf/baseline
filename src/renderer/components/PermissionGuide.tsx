@@ -55,13 +55,14 @@ export function PermissionGuide() {
     for (const child of panelRef.current.children) observer.observe(child);
     return () => observer.disconnect();
   }, []);
+  const appName = info.appName ?? "Baseline";
   const instruction =
     message ||
     (!settingsOpened
-      ? "Allow Baseline to update protected apps."
+      ? "App Management is needed only to update or remove protected apps."
       : canDrag
-        ? "Drag Baseline into App Management, or use +. Then turn it on."
-        : "Turn on Baseline in App Management. Use + to add it if needed.");
+        ? `Turn on ${appName} in App Management. If missing, drag it in or use +.`
+        : `Turn on ${appName} in App Management. Use + to add it if needed.`);
   return (
     <main
       ref={panelRef}
