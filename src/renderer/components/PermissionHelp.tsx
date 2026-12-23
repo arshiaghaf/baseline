@@ -34,6 +34,14 @@ export function PermissionHelp({ recovery = false }: { recovery?: boolean }) {
         → Privacy &amp; Security → App Management. Review the app identified by macOS, then retry
         the action. Baseline cannot verify this setting; opening Settings does not grant access.
       </p>
+      {recovery && (
+        <p>
+          If macOS keeps asking after you switch from an older or development build to the signed
+          release, turn on the current Baseline in App Management. If its existing entry still
+          fails, remove that entry and add the installed Baseline again. Restart Baseline before
+          retrying the update.
+        </p>
+      )}
       <p>
         <strong>Administrator authorization:</strong> some Homebrew installations and App Store
         update tools separately need your Mac administrator password. This is different from App

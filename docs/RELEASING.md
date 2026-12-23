@@ -84,6 +84,11 @@ working `notarytool` Keychain profile. Check them using `security find-identity
 If a credential is missing, stop; the maintainer can provision it through
 Apple and `notarytool store-credentials` without exposing secrets. Keep the
 existing Sparkle publisher key in Keychain and do not export or rotate it.
+Official releases must keep the same Developer ID team and designated code
+requirement as v0.13.0 so macOS can recognize them as the same app for privacy
+grants. The release lane verifies both before notarization and when archiving
+and extracting the public Sparkle ZIP. Certificate renewal within the same team
+is supported; a team transfer requires explicit migration planning.
 
 ```sh
 export BASELINE_SIGNING_IDENTITY='Developer ID Application: <name> (<team ID>)'

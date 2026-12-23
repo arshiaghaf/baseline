@@ -45,6 +45,15 @@ does not grant permission. A command's permission error can also mean an
 unwritable folder or another restriction; it does not establish a particular
 privacy denial. You can continue checking other apps without granting access.
 
+macOS associates a grant with the app's code signing identity, rather than
+its version. The official Developer ID releases use a stable bundle identifier
+and signing team, so normal signed updates should retain the grant. If a grant
+was created for an older ad-hoc or local development build, macOS may no longer
+recognize it after installing the signed release. Turn on the installed Baseline
+in App Management. If the existing entry still fails, remove just that entry,
+add the installed Baseline from Applications, enable it, and restart Baseline
+before retrying. Do not grant Full Disk Access as a workaround.
+
 Baseline does not ask for Accessibility, Automation, or Full Disk Access for
 ordinary update checks. Sparkle appcasts supply update information; Baseline
 opens the publisher page or installed app rather than installing those updates

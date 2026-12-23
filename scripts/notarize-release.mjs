@@ -9,6 +9,10 @@ import process from "node:process";
 import console from "node:console";
 import { sign } from "@electron/osx-sign";
 import { distributionSigningOptions } from "./distribution-signing.mts";
+import {
+  assertOfficialDistributionIdentity,
+  verifyOfficialSignedApp
+} from "./official-signing-identity.mts";
 import { buildNumberForAppVersion } from "./release-build-number.mjs";
 
 const [version, source, destination] = process.argv.slice(2);
@@ -37,7 +41,7 @@ assert.ok(
   "Set BASELINE_SIGNING_IDENTITY and BASELINE_NOTARY_PROFILE (Keychain profile name only)"
 );
 const options = distributionSigningOptions(identity);
-const team = /\(([A-Z0-9]{10})\)$/.exec(identity)[1];
+assertOfficialDistributionIdentity(identity);
 const app = path.resolve(destination, "Baseline.app");
 const zip = path.resolve(destination, "notarization.zip");
 const dmg = path.resolve(destination, `Baseline-${version}.dmg`);
@@ -89,13 +93,7 @@ codesign("--verify", "--deep", "--strict", source);
 call("/usr/bin/ditto", [source, app]);
 await sign({ app, platform: "darwin", ...options });
 codesign("--verify", "--deep", "--strict", app);
-codesign(
-  "--verify",
-  "--strict",
-  "-R",
-  `=anchor apple generic and certificate leaf[subject.OU] = "${team}" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists`,
-  app
-);
+verifyOfficialSignedApp(app);
 call("/usr/bin/ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", app, zip]);
 notarize(zip);
 xcrun("stapler", "staple", app);
