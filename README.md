@@ -24,7 +24,7 @@ brew install --cask arshiaghaf/tap/baseline
 
 ### GitHub Releases (DMG)
 
-Download the DMG from [GitHub Releases](https://github.com/arshiaghaf/baseline/releases), open it, and drag Baseline into Applications.
+[Download Baseline (.dmg)](https://github.com/arshiaghaf/baseline/releases/latest/download/Baseline.dmg), open it, and drag Baseline into Applications. See [GitHub Releases](https://github.com/arshiaghaf/baseline/releases) for version history and checksums.
 
 Starting with 0.13.1, use **Check for Updates** in Baseline for native Sparkle
 updates regardless of installation method. Homebrew users can also update
