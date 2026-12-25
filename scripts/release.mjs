@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
+  copyFileSync,
   createReadStream,
   lstatSync,
   mkdirSync,
@@ -26,6 +27,8 @@ import { releaseNotes } from "./release-notes.mjs";
 import { verifyReleaseMainCI } from "./release-ci-evidence.mts";
 import {
   releaseAssetNames,
+  publishedReleaseAssetNames,
+  stableDownloadAsset,
   verifyReleaseContract,
   waitForReleaseVisibility
 } from "./release-contract.mts";
@@ -50,6 +53,7 @@ const clean = () => assert.equal(git("status", "--porcelain"), "", "Use a clean 
 const tag = version && `v${version}`;
 const build = (value) => Number(buildNumberForAppVersion(value));
 const names = version && releaseAssetNames(version);
+const publishedNames = version && publishedReleaseAssetNames(version);
 const stage = version && path.resolve("dist", `signed-updates-${version}`);
 
 function requirePublisher() {
@@ -194,6 +198,7 @@ async function prepared() {
     `sha256:${provenance.dmgSha256}`,
     "DMG changed after distribution preparation"
   );
+  assets.set(stableDownloadAsset, assets.get(names[0]));
   return { notes, assets };
 }
 
@@ -250,10 +255,17 @@ async function verifyPublic(prepared) {
   // latest feed URL. Verify all bytes, not just API metadata.
   const directory = mkdtempSync(path.join(tmpdir(), "baseline-public-release-"));
   try {
-    for (const name of names) {
-      if (previouslyVerified && (name === names[0] || name === names[2])) continue;
+    for (const name of publishedNames) {
+      if (
+        previouslyVerified &&
+        (name === names[0] || name === names[2] || name === stableDownloadAsset)
+      )
+        continue;
       const file = path.join(directory, name);
-      const route = name === "appcast.xml" ? "latest/download" : `download/${tag}`;
+      const route =
+        name === "appcast.xml" || name === stableDownloadAsset
+          ? "latest/download"
+          : `download/${tag}`;
       execFileSync(
         "/usr/bin/curl",
         [
@@ -430,20 +442,28 @@ async function main() {
         });
       }
       const seen = verifyRelease(release, files, true, true);
-      for (const name of names) {
-        if (!seen.has(name))
-          gh(
-            "release",
-            "upload",
-            tag,
-            path.join(stage, name),
-            "--repo",
-            `github.com/${repository}`
-          );
+      const aliasDirectory = mkdtempSync(path.join(tmpdir(), "baseline-download-alias-"));
+      try {
+        for (const name of publishedNames) {
+          if (seen.has(name)) continue;
+          const file =
+            name === stableDownloadAsset ? path.join(aliasDirectory, name) : path.join(stage, name);
+          if (name === stableDownloadAsset) {
+            copyFileSync(path.join(stage, names[0]), file);
+            assert.equal(
+              `sha256:${await sha256(file)}`,
+              files.assets.get(name).digest,
+              "Stable DMG alias differs from the verified distribution"
+            );
+          }
+          gh("release", "upload", tag, file, "--repo", `github.com/${repository}`);
+        }
+      } finally {
+        rmSync(aliasDirectory, { recursive: true, force: true });
       }
       await waitForReleaseVisibility(
         findRelease,
-        (visible) => verifyRelease(visible, files, true, true).size === names.length
+        (visible) => verifyRelease(visible, files, true, true).size === publishedNames.length
       );
       console.log(`Verified complete draft ${tag}; nothing published.`);
     } else if (command === "publish") {

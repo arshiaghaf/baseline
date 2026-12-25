@@ -44,13 +44,13 @@ interface ReleaseFixture {
   isPrerelease: boolean;
   name: string;
   body: string;
-  assets: { name: string; size?: number; state?: string }[];
+  assets: { name: string; size?: number; state?: string; digest?: string }[];
 }
 
 const requiredAssets = ["Baseline-0.8.0-unsigned.dmg", "Baseline-0.8.0-unsigned.dmg.sha256"];
 
 function uploaded(name: string) {
-  return { name, size: 1024, state: "uploaded" };
+  return { name, size: 1024, state: "uploaded", digest: "sha256:" + "a".repeat(64) };
 }
 
 function checkRelease(overrides: Partial<ReleaseFixture> = {}, tag = "v0.8.0") {
@@ -86,6 +86,7 @@ function checkRelease(overrides: Partial<ReleaseFixture> = {}, tag = "v0.8.0") {
 
 describe("release asset and note contract", () => {
   function release(version: string) {
+    const [major, minor, patch] = version.split(".").map(Number) as [number, number, number];
     const dmg =
       version === "0.11.0" || version === "0.12.0" || version === "0.10.0"
         ? `Baseline-${version}-unsigned.dmg`
@@ -98,7 +99,8 @@ describe("release asset and note contract", () => {
         `${dmg}.sha256`,
         "appcast.xml",
         `Baseline-${version}-arm64.zip`,
-        `Baseline-${version}-arm64.md`
+        `Baseline-${version}-arm64.md`,
+        ...(major > 0 || minor > 13 || (minor === 13 && patch >= 2) ? ["Baseline.dmg"] : [])
       ].map(uploaded)
     };
   }
@@ -119,16 +121,29 @@ describe("release asset and note contract", () => {
     expect(checkRelease(fixture, fixture.tagName).status).toBe(0);
   });
 
-  it.each(["0.11.0", "0.12.1", "1.0.0"])("requires complete updater assets for %s", (version) => {
-    const fixture = release(version);
-    expect(checkRelease(fixture, fixture.tagName).status).toBe(0);
-    for (const missing of fixture.assets.slice(2)) {
-      const assets = fixture.assets.filter((asset) => asset !== missing);
-      assets.push(uploaded(missing.name + ".extra"));
-      const result = checkRelease({ ...fixture, assets }, fixture.tagName);
-      expect(result.status).toBe(1);
-      expect(result.stdout).toContain(`missing asset: ${missing.name}`);
+  it.each(["0.11.0", "0.12.1", "0.13.1", "0.13.2", "0.13.3", "0.14.0", "1.0.0"])(
+    "requires complete updater assets for %s",
+    (version) => {
+      const fixture = release(version);
+      expect(checkRelease(fixture, fixture.tagName).status).toBe(0);
+      for (const missing of fixture.assets.slice(2)) {
+        const assets = fixture.assets.filter((asset) => asset !== missing);
+        assets.push(uploaded(missing.name + ".extra"));
+        const result = checkRelease({ ...fixture, assets }, fixture.tagName);
+        expect(result.status).toBe(1);
+        expect(result.stdout).toContain(`missing asset: ${missing.name}`);
+      }
     }
+  );
+
+  it("rejects a stable download that does not match the original DMG", () => {
+    const fixture = release("0.13.2");
+    const assets = fixture.assets.map((asset) =>
+      asset.name === "Baseline.dmg" ? { ...asset, digest: "sha256:" + "b".repeat(64) } : asset
+    );
+    const result = checkRelease({ ...fixture, assets }, fixture.tagName);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("Stable download must match");
   });
 
   it.each([{ state: "starter" }, { size: 0 }])("rejects incomplete uploads: %j", (partial) => {

@@ -114,6 +114,11 @@ distribution assets plus local provenance:
 - `appcast.xml`
 - `provenance.json` (local only; not uploaded)
 
+The draft step also uploads `Baseline.dmg` as a byte-identical copy of the
+verified versioned DMG. The public verification checks the digest at the
+[permanent download URL](https://github.com/arshiaghaf/baseline/releases/latest/download/Baseline.dmg).
+The alias does not change the Sparkle feed or the Homebrew cask.
+
 Historical releases through 0.12.0 retain their original unsigned DMG
 filename and are never rewritten. Unsigned CI and local builds remain useful
 for validation, not the public delivery lane. A successful prepared directory

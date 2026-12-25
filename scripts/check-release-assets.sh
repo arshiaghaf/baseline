@@ -46,11 +46,24 @@ const required = [dmg, `${dmg}.sha256`];
 if (major > 0 || minor >= 11) {
   required.push("appcast.xml", `Baseline-${version}-arm64.zip`, `Baseline-${version}-arm64.md`);
 }
+// The permanent direct download was added to v0.13.2.
+const hasStableDownload = major > 0 || minor > 13 || (minor === 13 && patch >= 2);
+if (hasStableDownload) required.push("Baseline.dmg");
 for (const name of required) {
   const asset = assets.find((item) => item.name === name);
   if (!asset || asset.state !== "uploaded" || !Number.isSafeInteger(asset.size) || asset.size <= 0) {
     fail(`Release v${version} has ${asset ? "incomplete" : "missing"} asset: ${name}`);
   }
+}
+
+if (hasStableDownload) {
+  const original = assets.find((item) => item.name === dmg);
+  const alias = assets.find((item) => item.name === "Baseline.dmg");
+  if (original && alias && (
+    !/^sha256:[0-9a-f]{64}$/.test(original.digest) ||
+    original.digest !== alias.digest ||
+    original.size !== alias.size
+  )) fail("Stable download must match the versioned DMG digest and size.");
 }
 
 if (typeof body !== "string" || !/^### (Highlights|Added|Fixed)$/m.test(body)) {

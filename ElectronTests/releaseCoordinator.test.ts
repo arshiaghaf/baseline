@@ -4,14 +4,16 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   releaseAssetNames,
+  publishedReleaseAssetNames,
+  stableDownloadAsset,
   verifyReleaseContract,
   waitForReleaseVisibility,
   type PreparedAssets,
   type ReleaseMetadata
 } from "../scripts/release-contract.mjs";
 
-const version = "0.13.0";
-const names = releaseAssetNames(version);
+const version = "0.13.3";
+const names = publishedReleaseAssetNames(version);
 const notes = "### Fixed\n\n- Correct release preparation.\n";
 const prepared: PreparedAssets = {
   notes,
@@ -30,10 +32,12 @@ function release(overrides: Partial<ReleaseMetadata> = {}): ReleaseMetadata {
 }
 
 describe("release publication contract", () => {
-  it("accepts only all five byte-matched assets for publication", () => {
-    expect(verifyReleaseContract(version, release(), prepared, true).size).toBe(5);
-    expect(verifyReleaseContract(version, release({ draft: false }), prepared, false).size).toBe(5);
-    expect(names[0]).toBe("Baseline-0.13.0.dmg");
+  it("accepts all six byte-matched published assets, without duplicating the staged files", () => {
+    expect(verifyReleaseContract(version, release(), prepared, true).size).toBe(6);
+    expect(verifyReleaseContract(version, release({ draft: false }), prepared, false).size).toBe(6);
+    expect(names[0]).toBe("Baseline-0.13.3.dmg");
+    expect(releaseAssetNames(version)).toHaveLength(5);
+    expect(names.at(-1)).toBe(stableDownloadAsset);
   });
   it("allows completing a partial draft without overwriting existing assets", () => {
     const partial = release({ assets: release().assets.slice(0, 2) });
@@ -41,6 +45,35 @@ describe("release publication contract", () => {
     expect(() => verifyReleaseContract(version, partial, prepared, true)).toThrow(
       "Missing release assets"
     );
+  });
+  it("requires the alias and rejects independently changed aliases", () => {
+    const withoutAlias = release({
+      assets: release().assets.filter((asset) => asset.name !== stableDownloadAsset)
+    });
+    expect(() => verifyReleaseContract(version, withoutAlias, prepared, true)).toThrow(
+      "Missing release assets"
+    );
+    const wrongAlias = { size: 201, digest: "sha256:" + "b".repeat(64) };
+    const wrongPrepared = {
+      ...prepared,
+      assets: new Map(prepared.assets).set(stableDownloadAsset, wrongAlias)
+    };
+    expect(() => verifyReleaseContract(version, release(), wrongPrepared, true)).toThrow(
+      "Stable download must match"
+    );
+    expect(() =>
+      verifyReleaseContract(
+        version,
+        release({
+          assets: release().assets.map((asset) =>
+            asset.name === stableDownloadAsset ? { ...asset, ...wrongAlias } : asset
+          )
+        }),
+        prepared,
+        true,
+        true
+      )
+    ).toThrow("Size mismatch: Baseline.dmg");
   });
   it.each([
     { prerelease: true },

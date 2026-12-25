@@ -43,7 +43,9 @@ The check rejects drafts and prereleases, and requires completed, nonempty DMG
 and checksum uploads. Releases through 0.12.0 use the historical unsigned DMG
 filename; newer releases use the notarized DMG filename. From 0.11.0
 onward it also requires `appcast.xml`, `Baseline-<version>-arm64.zip` and
-`Baseline-<version>-arm64.md`. Upload metadata does not verify downloaded
+`Baseline-<version>-arm64.md`. From 0.13.2 onward it also requires
+`Baseline.dmg` with the same size and SHA-256 digest as the versioned DMG.
+Upload metadata does not verify downloaded
 bytes, checksums or signatures. See [Self-updates](SELF_UPDATES.md) for the
 separate signed-update validation steps.
 
