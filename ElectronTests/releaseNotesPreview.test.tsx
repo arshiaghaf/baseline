@@ -254,6 +254,23 @@ describe("release notes preview", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("keeps a compact preview focused and does not refetch when its panel grows", async () => {
+    const previous = window.innerHeight;
+    try {
+      render(<main className="app-shell compact">{preview()}</main>);
+      fireEvent.click(screen.getByRole("button", { name: "Release notes for Example" }));
+      await advance(0);
+      const close = screen.getByRole("button", { name: "Close release notes" });
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: previous + 60 });
+      fireEvent(window, new Event("resize"));
+      expect(close).toHaveFocus();
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+      expect(window.baseline.getReleaseNotes).toHaveBeenCalledOnce();
+    } finally {
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: previous });
+    }
+  });
+
   it.each(["source", "target", "scroll", "resize"])(
     "returns focus to the retained trigger when %s invalidates a focused panel",
     async (change) => {

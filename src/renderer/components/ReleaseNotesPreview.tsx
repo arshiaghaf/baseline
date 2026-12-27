@@ -152,6 +152,30 @@ function AvailableReleaseNotesPreview({
     [cancelRequest, dialogID, targetKey]
   );
 
+  const place = useCallback(() => {
+    const rect = anchor.current?.getBoundingClientRect();
+    const margin = 12;
+    const width = Math.min(390, window.innerWidth - margin * 2);
+    const below = window.innerHeight - (rect?.bottom ?? margin) - margin - 8;
+    const above = (rect?.top ?? margin) - margin - 8;
+    const useBelow = below >= 180 || below >= above;
+    const maxHeight = Math.max(
+      120,
+      Math.min(440, useBelow ? below : above, window.innerHeight - margin * 2)
+    );
+    setPosition({
+      width,
+      maxHeight,
+      left: Math.max(margin, Math.min(rect?.left ?? margin, window.innerWidth - width - margin)),
+      top: useBelow
+        ? Math.max(
+            margin,
+            Math.min((rect?.bottom ?? margin) + 8, window.innerHeight - maxHeight - margin)
+          )
+        : Math.max(margin, (rect?.top ?? margin) - maxHeight - 8)
+    });
+  }, []);
+
   const open = useCallback(
     (fromAction: boolean) => {
       clearTimers();
@@ -167,32 +191,12 @@ function AvailableReleaseNotesPreview({
         return;
       }
       document.dispatchEvent(new CustomEvent(openEvent, { detail: instanceID }));
-      const rect = anchor.current?.getBoundingClientRect();
-      const margin = 12;
-      const width = Math.min(390, window.innerWidth - margin * 2);
-      const below = window.innerHeight - (rect?.bottom ?? margin) - margin - 8;
-      const above = (rect?.top ?? margin) - margin - 8;
-      const useBelow = below >= 180 || below >= above;
-      const maxHeight = Math.max(
-        120,
-        Math.min(440, useBelow ? below : above, window.innerHeight - margin * 2)
-      );
-      setPosition({
-        width,
-        maxHeight,
-        left: Math.max(margin, Math.min(rect?.left ?? margin, window.innerWidth - width - margin)),
-        top: useBelow
-          ? Math.max(
-              margin,
-              Math.min((rect?.bottom ?? margin) + 8, window.innerHeight - maxHeight - margin)
-            )
-          : Math.max(margin, (rect?.top ?? margin) - maxHeight - 8)
-      });
+      place();
       active.current = true;
       explicit.current = fromAction;
       load();
     },
-    [clearTimers, instanceID, load, absentKey, targetKey]
+    [clearTimers, instanceID, load, absentKey, targetKey, place]
   );
 
   const scheduleClose = useCallback(() => {
@@ -235,20 +239,33 @@ function AvailableReleaseNotesPreview({
       if (!(event.target instanceof Node) || !panel.current?.contains(event.target))
         dismissFocusedPanel();
     };
+    let previousWidth = window.innerWidth;
+    let previousHeight = window.innerHeight;
+    const onResize = () => {
+      const adaptiveGrowth =
+        active.current &&
+        anchor.current?.closest(".app-shell.compact") &&
+        window.innerWidth === previousWidth &&
+        window.innerHeight > previousHeight;
+      previousWidth = window.innerWidth;
+      previousHeight = window.innerHeight;
+      if (adaptiveGrowth) place();
+      else dismissFocusedPanel();
+    };
     const onBlur = () => close();
     document.addEventListener(openEvent, onOtherOpen);
     window.addEventListener("scroll", onScroll, true);
-    window.addEventListener("resize", dismissFocusedPanel);
+    window.addEventListener("resize", onResize);
     window.addEventListener("blur", onBlur);
     window.addEventListener("hashchange", onBlur);
     return () => {
       document.removeEventListener(openEvent, onOtherOpen);
       window.removeEventListener("scroll", onScroll, true);
-      window.removeEventListener("resize", dismissFocusedPanel);
+      window.removeEventListener("resize", onResize);
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("hashchange", onBlur);
     };
-  }, [watching, close, dismissFocusedPanel, instanceID]);
+  }, [watching, close, dismissFocusedPanel, instanceID, place]);
 
   useEffect(() => {
     if (!state) return;
