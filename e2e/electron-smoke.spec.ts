@@ -889,9 +889,22 @@ test("fits menu panel content on opening, grows without focus loss, and shrinks 
   await closeApp(application);
 });
 
-test("fits the compact window to changing work areas and restores its preferred size", async () => {
+test("fits a full compact window to changing work areas and restores its maximum size", async () => {
   const userData = await mkdtemp(path.join(os.tmpdir(), "baseline-e2e-"));
-  await writeFile(path.join(userData, "baseline-snapshot.json"), JSON.stringify(visualSnapshot()));
+  const snapshot = visualSnapshot();
+  // Guarantee the natural content exceeds the panel maximum, independently
+  // of typography, density, or the shared visual fixture's ordinary inventory.
+  for (let index = 0; index < 24; index++) {
+    const id = `display-fixture-${index}`;
+    snapshot.apps.push({
+      ...snapshot.apps[0]!,
+      id,
+      displayName: `Display Fixture ${index}`,
+      bundlePath: `/synthetic/Display Fixture ${index}.app`
+    });
+    snapshot.updates.push({ ...snapshot.updates[0]!, id, appID: id });
+  }
+  await writeFile(path.join(userData, "baseline-snapshot.json"), JSON.stringify(snapshot));
   const application = await launchBaseline({ packaged: true, userData });
   const main = await application.firstWindow();
   await expect(main.locator("h1")).toContainText("All");

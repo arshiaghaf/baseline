@@ -18,7 +18,8 @@ async function withKeyboardFixture(
   run: (
     page: Page,
     intents: () => Promise<string[]>,
-    publish: (patch: Partial<BaselineSnapshot>) => Promise<void>
+    publish: (patch: Partial<BaselineSnapshot>) => Promise<void>,
+    panelHeights: () => Promise<number[]>
   ) => Promise<void>,
   options: {
     liveIgnore?: boolean;
@@ -108,6 +109,7 @@ async function withKeyboardFixture(
     const record = (name) => ipcRenderer.invoke('fixture:intent', name);
     contextBridge.exposeInMainWorld('baseline', {
       getSnapshot: async () => snapshot,
+      setMenuPanelHeight: (height) => ipcRenderer.invoke('fixture:menu-height', height),
       getAppMetadata: async () => ({ version: '0.0.0', displayVersion: 'Fixture' }),
       onSnapshotChanged: (listener) => { receive = listener; return () => {}; },
       onSnapshotProgress: () => () => {},
@@ -147,6 +149,8 @@ async function withKeyboardFixture(
     app.disableHardwareAcceleration();
     app.dock?.hide();
     global.fixtureIntents = [];
+    global.fixtureMenuHeights = [];
+    ipcMain.handle('fixture:menu-height', (_event, height) => { global.fixtureMenuHeights.push(height); });
     ipcMain.handle('fixture:intent', (_event, name) => { global.fixtureIntents.push(name); });
     app.whenReady().then(async () => {
       session.defaultSession.webRequest.onBeforeRequest((request, done) =>
@@ -186,7 +190,13 @@ async function withKeyboardFixture(
         (patch) =>
           application!.evaluate(({ BrowserWindow }, state) => {
             BrowserWindow.getAllWindows()[0]!.webContents.send("fixture:snapshot-patch", state);
-          }, patch)
+          }, patch),
+        () =>
+          application!.evaluate(
+            () =>
+              (globalThis as typeof globalThis & { fixtureMenuHeights: number[] })
+                .fixtureMenuHeights
+          )
       );
       expect(errors).toEqual([]);
     },
@@ -248,6 +258,57 @@ test("desktop search returns focus after an update disappears while the palette 
     await expect(previous).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name: "Search", exact: true })).toBeFocused();
+  });
+});
+
+test("compact reports intrinsic panel height regardless of viewport size", async () => {
+  await withKeyboardFixture("menubar", async (page, _intents, publish, panelHeights) => {
+    const latestHeight = async () => (await panelHeights()).at(-1);
+    await expect.poll(latestHeight).toBeGreaterThan(0);
+    await expect.poll(latestHeight).toBeLessThan(560);
+    const one = (await latestHeight())!;
+    const initial = await page.evaluate(() => window.baseline.getSnapshot());
+    await page.setViewportSize({ width: 400, height: 180 });
+    await expect.poll(() => page.evaluate(() => innerHeight)).toBe(180);
+    await expect.poll(latestHeight).toBe(one);
+    await publish({ apps: [], updates: [], homebrewItems: [] });
+    await expect(page.getByText("Example", { exact: true })).toHaveCount(0);
+    await expect.poll(latestHeight).toBeLessThan(one);
+    await publish(initial);
+    await expect(page.getByText("Example", { exact: true })).toBeVisible();
+    await expect.poll(latestHeight).toBe(one);
+    const actions = page.getByRole("button", { name: "Actions" });
+    await actions.focus();
+    await page.keyboard.press("ArrowDown");
+    await page.getByRole("menuitem", { name: "Uninstall", exact: true }).press("Enter");
+    const confirmation = page.getByRole("dialog", { name: "Uninstall Example?", exact: true });
+    await expect(confirmation).toBeVisible();
+    await expect.poll(latestHeight).toBe(560);
+    await page.keyboard.press("Escape");
+    await expect(confirmation).toHaveCount(0);
+    await expect.poll(latestHeight).toBe(one);
+    const apps = Array.from({ length: 24 }, (_, index) => ({
+      id: `fixture-${index}`,
+      displayName: `Fixture Example ${index}`,
+      bundlePath: `/synthetic/Fixture Example ${index}.app`,
+      sourceHint: "sparkle" as const,
+      localVersion: version("1.0")
+    }));
+    const updates = apps.map((app) => ({
+      id: app.id,
+      appID: app.id,
+      source: "sparkle" as const,
+      supportLevel: "supported" as const,
+      localVersion: version("1.0"),
+      remoteVersion: version("2.0"),
+      checkedAt: "2026-10-22T12:00:00.000Z"
+    }));
+    await publish({ apps, updates });
+    await expect(page.getByText("Fixture Example 23", { exact: true })).toBeVisible();
+    await expect.poll(latestHeight).toBe(560);
+    await publish({ apps: [], updates: [] });
+    await expect(page.getByText("Fixture Example 23", { exact: true })).toHaveCount(0);
+    await expect.poll(latestHeight).toBeLessThan(560);
   });
 });
 
