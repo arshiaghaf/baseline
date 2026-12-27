@@ -1371,19 +1371,8 @@ export class HomebrewOperationsService {
     if (event.type !== "outputLine") {
       return;
     }
-    // A cask command may also install formula dependencies with the same
-    // short token. Explicit output kind evidence outranks the command's kind.
-    const outputKind = /\/Cellar\//iu.test(event.line)
-      ? "formula"
-      : /\/Caskroom\//iu.test(event.line) ||
-          /\bcask\s/iu.test(event.line) ||
-          /was successfully installed/iu.test(event.line)
-        ? "cask"
-        : /\bformula\s/iu.test(event.line)
-          ? "formula"
-          : undefined;
     for (const parsed of parser.parse(event.line, event.command)) {
-      const kindHint = outputKind ?? parsed.kindHint;
+      const kindHint = parsed.kindHint;
       if (parsed.token !== token || (kindHint && kindHint !== kind)) continue;
       if (parsed.kind.type === "completed") {
         // A generic summary may mention the target while reporting dependency

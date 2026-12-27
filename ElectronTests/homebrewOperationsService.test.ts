@@ -251,6 +251,36 @@ describe("HomebrewOperationsService", () => {
     }
   );
 
+  it.each(["single", "batch"] as const)(
+    "does not credit a same-name formula dependency when a %s cask upgrade fails",
+    async (scenario) => {
+      const item = formula({
+        id: "cask:example",
+        kind: "cask",
+        fullToken: "example",
+        formulaIdentity: undefined,
+        tap: "homebrew/cask"
+      });
+      const h = harness(async (args, onLine) => {
+        if (args[0] !== "upgrade") return { success: true, status: 0, output: "" };
+        const dependency = "🍺 /opt/homebrew/Cellar/example/2.0: 10 files, 1MB";
+        if (scenario === "single") onLine?.(dependency);
+        return { success: false, status: 1, output: scenario === "batch" ? dependency : "" };
+      });
+      h.setState({ homebrewItems: [item] });
+      try {
+        if (scenario === "single") await h.service.performHomebrewUpdate(item.id);
+        else await h.service.performHomebrewUpdateAll();
+        expect(h.stats).not.toHaveBeenCalled();
+        expect(h.state.homebrewUpdatedPendingRefreshItemIDs).toEqual([]);
+        expect(h.state.homebrewBatchFailedItemIDs).toEqual([item.id]);
+        expect(h.refresh).toHaveBeenCalledOnce();
+      } finally {
+        h.service.dispose();
+      }
+    }
+  );
+
   it.each([false, true])(
     "does not treat no-op output as partial completion when cancelled=%s",
     async (cancelled) => {

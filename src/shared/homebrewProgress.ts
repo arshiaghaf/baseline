@@ -41,7 +41,18 @@ export class HomebrewMaintenanceOutputParser {
       return [];
     }
 
-    const kindHint = homebrewUpgradeKindForCommand(command);
+    const commandKind = homebrewUpgradeKindForCommand(command);
+    const outputKind = /\/cellar\//u.test(normalizedLine)
+      ? "formula"
+      : /\/caskroom\/|\bcask\s|was successfully installed/u.test(normalizedLine)
+        ? "cask"
+        : /\bformula\s/u.test(normalizedLine)
+          ? "formula"
+          : undefined;
+    // An upgrade may install a dependency with the same short token. Its output
+    // establishes neither success nor a no-op for the requested package.
+    if (commandKind && outputKind && outputKind !== commandKind) return [];
+    const kindHint = outputKind ?? commandKind;
 
     if (this.isFailureLine(normalizedLine)) {
       return matchedTokens.map((token) => ({ token, kindHint, kind: { type: "failed" } }));
