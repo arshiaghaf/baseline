@@ -2236,6 +2236,36 @@ describe("renderer button parity", () => {
     expect(screen.getByRole("textbox", { name: "Search" })).toHaveValue("app");
   });
 
+  it("does not reopen dismissed search for an older external query while a local edit is pending", () => {
+    const view = (state: BaselineSnapshot) => (
+      <Dashboard compact snapshot={state} onOpenSettings={() => undefined} />
+    );
+    const { rerender } = render(view(snapshot({ snapshotRevision: 0 })));
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Search" }), {
+      target: { value: "my newer query" }
+    });
+    const localID = vi.mocked(window.baseline.setSearchText).mock.calls.at(-1)![1];
+    fireEvent.click(screen.getByRole("button", { name: "Close Search" }));
+
+    rerender(
+      view(snapshot({ searchText: "older", searchTextRequestID: "other:1", snapshotRevision: 1 }))
+    );
+    expect(screen.queryByRole("textbox", { name: "Search" })).not.toBeInTheDocument();
+    rerender(
+      view(
+        snapshot({
+          searchText: "my newer query",
+          searchTextRequestID: localID,
+          snapshotRevision: 2
+        })
+      )
+    );
+    expect(screen.queryByRole("textbox", { name: "Search" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(screen.getByRole("textbox", { name: "Search" })).toHaveValue("my newer query");
+  });
+
   it("still opens compact search for an external empty-to-nonempty query", () => {
     const view = (state: BaselineSnapshot) => (
       <Dashboard compact snapshot={state} onOpenSettings={() => undefined} />

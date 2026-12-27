@@ -6,7 +6,7 @@ import type { BaselineSnapshot } from "../../shared/domain";
 import { baseline } from "../ipc";
 
 /** Keep edits synchronous; snapshots acknowledge edits without rolling the caret backwards. */
-export function useSearchDraft(snapshot: BaselineSnapshot) {
+export function useSearchDraft(snapshot: BaselineSnapshot, onExternalSearchStarted?: () => void) {
   const [text, setText] = useState(snapshot.searchText);
   const [error, setError] = useState(false);
   const clientID = useRef<string>(undefined);
@@ -54,6 +54,15 @@ export function useSearchDraft(snapshot: BaselineSnapshot) {
       lastSynchronizedQuery.current.requestID === requestID
     )
       return;
+    // Reveal compact search only for an accepted external transition, never a
+    // delayed snapshot that was older than the user's pending edit or dismissal.
+    if (
+      !isOwnRequestID(requestID) &&
+      !lastSynchronizedQuery.current.text.trim() &&
+      incoming.searchText.trim()
+    ) {
+      onExternalSearchStarted?.();
+    }
     lastSynchronizedQuery.current = { text: incoming.searchText, requestID };
     errorOwner.current = requestID;
     setText(incoming.searchText);
@@ -100,7 +109,6 @@ export function useSearchDraft(snapshot: BaselineSnapshot) {
   return {
     text,
     error,
-    isOwnRequestID,
     retry() {
       submit(text);
     },

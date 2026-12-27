@@ -73,7 +73,15 @@ export function Dashboard({
   searchActive?: boolean;
   onOpenSettings: () => void;
 }) {
-  const searchDraft = useSearchDraft(backendSnapshot);
+  const [uncontrolledSearchActive, setUncontrolledSearchActive] = useState(
+    compact && Boolean(backendSnapshot.searchText)
+  );
+  const searchDraft = useSearchDraft(
+    backendSnapshot,
+    compact && controlledSearchActive === undefined
+      ? () => setUncontrolledSearchActive(true)
+      : undefined
+  );
   const snapshot = {
     ...backendSnapshot,
     searchText: searchDraft.text,
@@ -81,15 +89,11 @@ export function Dashboard({
       searchDraft.text === backendSnapshot.searchText ? backendSnapshot.homebrewDiscoverItems : []
   };
   const selectedTab = snapshot.selectedTab;
-  const [uncontrolledSearchActive, setUncontrolledSearchActive] = useState(
-    compact && Boolean(snapshot.searchText)
-  );
   const searchActive = controlledSearchActive ?? uncontrolledSearchActive;
   const setSearchActive = (active: boolean) => {
     if (!active) searchDraft.finishComposition();
     setUncontrolledSearchActive(active);
   };
-  const previousSearchTextRef = useRef(backendSnapshot.searchText);
   const sectionInputs = useMemo(
     () => ({
       apps: snapshot.apps,
@@ -187,28 +191,6 @@ export function Dashboard({
     }
     openSearchPalette();
   };
-
-  useEffect(() => {
-    if (!compact || controlledSearchActive !== undefined) {
-      return;
-    }
-    const previousSearchText = previousSearchTextRef.current;
-    previousSearchTextRef.current = backendSnapshot.searchText;
-    // A delayed echo from a locally typed query must not undo the user's
-    // explicit close. A new query from the other window may still reveal search.
-    if (
-      !previousSearchText.trim() &&
-      backendSnapshot.searchText.trim() &&
-      !searchDraft.isOwnRequestID(backendSnapshot.searchTextRequestID)
-    ) {
-      setSearchActive(true);
-    }
-  }, [
-    compact,
-    controlledSearchActive,
-    backendSnapshot.searchText,
-    backendSnapshot.searchTextRequestID
-  ]);
 
   useEffect(() => {
     if (compact) {
