@@ -93,11 +93,16 @@ export function useMenuPanelHeight(compact: boolean, ref: RefObject<HTMLElement 
         measure();
     });
     overlays.observe(document.body, { childList: true, subtree: true, characterData: true });
+    // A hidden Chromium window can deliver a native resize before any
+    // observer notification (or skip the latter entirely). In particular,
+    // a width-only change must refresh the width-keyed native cache.
+    window.addEventListener("resize", measure);
     document.addEventListener("visibilitychange", measure);
     measure();
     return () => {
       layout.disconnect();
       overlays.disconnect();
+      window.removeEventListener("resize", measure);
       document.removeEventListener("visibilitychange", measure);
     };
   }, [compact, ref]);
