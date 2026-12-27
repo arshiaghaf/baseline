@@ -86,18 +86,37 @@ export function preservePreviousHomebrewInventoryMembership(
     homebrewItems: previousItems,
     homebrewFormulaIdentityContinuity: continuity
   });
+  const byToken = new Map<string, HomebrewManagedItem[]>();
+  const byFullName = new Map<string, HomebrewManagedItem[]>();
+  const byName = new Map<string, HomebrewManagedItem[]>();
+  const observationsByToken = new Map<string, HomebrewManagedItem[]>();
+  const add = (
+    index: Map<string, HomebrewManagedItem[]>,
+    key: string,
+    item: HomebrewManagedItem
+  ) => {
+    const entries = index.get(key);
+    if (entries) entries.push(item);
+    else index.set(key, [item]);
+  };
+  for (const previous of identityItems) {
+    if (!formulaHasContinuityIdentity(previous)) continue;
+    const identity = previous.formulaIdentity!;
+    add(byToken, previous.token, previous);
+    add(byFullName, `${identity.tap}:${identity.fullName}`, previous);
+    add(byName, `${identity.tap}/${identity.name}`, previous);
+  }
+  for (const previous of previousItems) {
+    if (previous.kind === "formula" && typeof previous.unverifiedPinObservation === "boolean")
+      add(observationsByToken, previous.token, previous);
+  }
   // Retain saved Ignore/history IDs when installed metadata proves a same-tap rename.
   // Ambiguous aliases or a tap switch cannot inherit another package's identity.
   const occupiedIDs = new Set(currentItems.map((item) => item.id));
   currentItems = currentItems.map((item) => {
     if (item.kind !== "formula") return item;
     if (!homebrewCommandToken(item)) {
-      const matches = identityItems.filter(
-        (previous) =>
-          previous.kind === "formula" &&
-          previous.token === item.token &&
-          formulaHasContinuityIdentity(previous)
-      );
+      const matches = byToken.get(item.token) ?? [];
       const previous = matches.length === 1 ? matches[0] : undefined;
       if (!previous || (previous.id !== item.id && occupiedIDs.has(previous.id))) return item;
       occupiedIDs.add(previous.id);
@@ -114,24 +133,16 @@ export function preservePreviousHomebrewInventoryMembership(
       };
     }
     const identity = item.formulaIdentity!;
-    const matches = identityItems.filter(
-      (previous) =>
-        previous.kind === "formula" &&
-        formulaHasContinuityIdentity(previous) &&
-        previous.formulaIdentity?.tap === identity.tap &&
-        (previous.formulaIdentity.fullName === identity.fullName ||
-          identity.oldNames.includes(previous.formulaIdentity.name) ||
-          identity.oldNames.includes(`${identity.tap}/${previous.formulaIdentity.name}`))
-    );
-    const previous = matches.length === 1 ? matches[0] : undefined;
+    const matches = new Set(byFullName.get(`${identity.tap}:${identity.fullName}`));
+    for (const alias of identity.oldNames) {
+      const name = alias.startsWith(`${identity.tap}/`) ? alias : `${identity.tap}/${alias}`;
+      for (const previous of byName.get(name) ?? []) matches.add(previous);
+    }
+    const previous = matches.size === 1 ? matches.values().next().value : undefined;
     if (!previous || (previous.id !== item.id && occupiedIDs.has(previous.id))) return item;
     occupiedIDs.add(previous.id);
-    const observations = previousItems.filter(
-      (candidate) =>
-        candidate.kind === "formula" &&
-        candidate.token === item.token &&
-        typeof candidate.unverifiedPinObservation === "boolean" &&
-        (!candidate.tap || candidate.tap === identity.tap)
+    const observations = (observationsByToken.get(item.token) ?? []).filter(
+      (candidate) => !candidate.tap || candidate.tap === identity.tap
     );
     const observation = observations.length === 1 ? observations[0] : undefined;
     // Apply a raw rack's observation only after fresh unique same-tap identity
