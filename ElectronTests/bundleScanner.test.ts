@@ -1427,3 +1427,23 @@ async function writeExtensionPlist(
 `
   );
 }
+
+it("does not invent installed apps from valid plists whose roots are not dictionaries", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "baseline-plist-root-"));
+  tempDirs.push(root);
+  for (const [name, value] of [
+    ["Array", "<array><string>not an app</string></array>"],
+    ["String", "<string>not an app</string>"]
+  ]) {
+    const contents = path.join(root, name + ".app", "Contents");
+    await mkdir(contents, { recursive: true });
+    await writeFile(path.join(contents, "Info.plist"), `<plist version="1.0">${value}</plist>`);
+  }
+  const good = path.join(root, "Good.app");
+  await writeAppPlist(good, { displayName: "Good", bundleIdentifier: "test.good", version: "1" });
+  const scanner = new BundleScannerClient();
+  const health = vi.fn();
+  const records = await scanner.scanApplications([root], { onRootRead: health });
+  expect(records.map((record) => record.displayName)).toEqual(["Good"]);
+  expect(health).toHaveBeenCalledWith({ directory: root, complete: true });
+});

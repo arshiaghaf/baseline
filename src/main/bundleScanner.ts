@@ -561,7 +561,11 @@ async function readInfoPlistAtPath(
       return undefined;
     }
     const output = result.stdout ?? "";
-    const info = JSON.parse(output) as InfoPlist;
+    const decoded: unknown = JSON.parse(output);
+    // Property lists can contain arrays and scalars; a bundle Info.plist must
+    // be a dictionary. A readable unsupported entry does not make a root fail.
+    if (!decoded || typeof decoded !== "object" || Array.isArray(decoded)) return undefined;
+    const info = decoded as InfoPlist;
     if (
       digest &&
       output.length <= 16 * 1024 &&
