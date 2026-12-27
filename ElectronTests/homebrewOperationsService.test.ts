@@ -1059,7 +1059,11 @@ describe("single Homebrew completion followed by command failure", () => {
       const cleanup =
         !completed && kind === "cask" ? "==> Purging files for version 2 of Cask example\n" : "";
       const output = `${completed ? completion + "\n" : cleanup}Error: later step failed`;
-      const result: CommandResult = { success: false, status: 1, output: streamed ? "" : output };
+      const result: CommandResult = {
+        success: false,
+        status: 1,
+        output: streamed ? "" : output.replaceAll("\n", "\r")
+      };
       const h = harness(async (_args, onLine) => {
         if (streamed) output.split("\n").forEach((line) => onLine?.(line));
         return result;

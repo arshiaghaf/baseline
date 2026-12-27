@@ -32,6 +32,8 @@ import {
   homebrewInstallProfileStatsEvent
 } from "./profileStatsService";
 
+const outputLineBreak = /[\r\n]+/u;
+
 export type HomebrewOperationsState = Pick<
   BaselineSnapshot,
   | "homebrewItems"
@@ -858,7 +860,7 @@ export class HomebrewOperationsService {
         const commandResult = await this.runBrewWithResultEvents(command, applyInstallEvent);
         // Streamed evidence survives output truncation; returned output also covers
         // runners that do not stream every line. Replaying evidence is idempotent.
-        for (const line of commandResult.output.split(/\r?\n/u)) {
+        for (const line of commandResult.output.split(outputLineBreak)) {
           applyInstallEvent({ type: "outputLine", command, line });
         }
         if (await this.reconcileStoppedOperation(commandResult, [itemID])) return;
@@ -1290,7 +1292,7 @@ export class HomebrewOperationsService {
   ): void {
     // Streamed evidence survives output truncation. Also inspect returned output
     // for runners that do not stream every line; sets make duplicate evidence safe.
-    for (const line of result.output.split(/\r?\n/u)) {
+    for (const line of result.output.split(outputLineBreak)) {
       this.applyHomebrewProgressEvent(
         { type: "outputLine", command, line },
         parser,
