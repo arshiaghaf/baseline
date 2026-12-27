@@ -234,6 +234,20 @@ for (const route of ["main", "menubar"] as const) {
   });
 }
 
+test("desktop search returns focus after an update disappears while the palette is open", async () => {
+  await withKeyboardFixture("main", async (page, _intents, publish) => {
+    const previous = page.getByRole("button", { name: "Update", exact: true });
+    await previous.focus();
+    await page.keyboard.press("Meta+k");
+    await expect(page.getByRole("textbox")).toBeFocused();
+    await publish({ updates: [], homebrewItems: [] });
+    // The app remains installed, but its prior update action is no longer mounted.
+    await expect(previous).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "Search", exact: true })).toBeFocused();
+  });
+});
+
 test("compact tray keeps keyboard focus through toolbar and row actions", async () => {
   await withKeyboardFixture("menubar", async (page, intents) => {
     await page.keyboard.press("Tab");
