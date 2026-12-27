@@ -281,6 +281,50 @@ describe("HomebrewOperationsService", () => {
     }
   });
 
+  it("retains completed formula history if the following cask command streams a failure then rejects", async () => {
+    vi.useFakeTimers();
+    const cask = formula({
+      id: "cask:viewer",
+      token: "viewer",
+      kind: "cask",
+      fullToken: "viewer",
+      tap: "homebrew/cask",
+      formulaIdentity: undefined
+    });
+    const h = harness(async (args, onLine) => {
+      if (args.includes("--cask")) {
+        onLine?.("Error: failed to upgrade Cask viewer");
+        throw new Error("fixture cask runner stopped");
+      }
+      return { success: true, status: 0, output: "" };
+    });
+    h.setState({ homebrewItems: [formula(), cask] });
+    try {
+      h.refresh.mockImplementation(async () => {
+        expect(h.lock.activeCommandCount).toBe(1);
+        expect(h.state.homebrewUpdatedPendingRefreshItemIDs).toEqual(["formula:example"]);
+      });
+      await expect(h.service.performHomebrewUpdateAll()).rejects.toThrow(
+        "fixture cask runner stopped"
+      );
+      expect(h.stats).toHaveBeenCalledExactlyOnceWith([
+        expect.objectContaining({ targetID: "formula:example" })
+      ]);
+      expect(h.failures).toHaveBeenCalledExactlyOnceWith([
+        expect.objectContaining({ entityID: "homebrew:maintenance" }),
+        expect.objectContaining({ entityID: "cask:viewer", reason: undefined })
+      ]);
+      expect(h.state.homebrewBatchFailedItemIDs).toEqual([cask.id]);
+      expect(h.lock.activeCommandCount).toBe(0);
+      await vi.advanceTimersByTimeAsync(4_001);
+      expect(h.state.homebrewBatchFailedItemIDs).toEqual([]);
+      expect(h.refresh).toHaveBeenCalledOnce();
+    } finally {
+      h.service.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it("reports both a rejected command and failed recovery scan without stranding its lock", async () => {
     const h = harness();
     const commandError = new Error("fixture command stopped");
@@ -314,7 +358,7 @@ describe("HomebrewOperationsService", () => {
       expect(h.refresh).toHaveBeenCalledOnce();
       expect(h.lock.isCommandActive).toBe(false);
       expect(h.state.homebrewOperation).toBeUndefined();
-      expect(h.state.homebrewBatchProgressByItemID).toEqual({});
+      expect(h.state.homebrewBatchFailedItemIDs).toEqual(["formula:example"]);
       expect(h.stats).not.toHaveBeenCalled();
       await h.service.performHomebrewUpdateAll();
       expect(h.runCommand.mock.calls.map(([args]) => args[0])).toEqual([

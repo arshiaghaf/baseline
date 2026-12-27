@@ -564,6 +564,7 @@ export class HomebrewOperationsService {
       return;
     }
 
+    let runnerRejection: { error: unknown } | undefined;
     try {
       const formulaTokens = affected
         .filter((item) => item.kind === "formula")
@@ -616,16 +617,25 @@ export class HomebrewOperationsService {
       let failedResult: CommandResult | undefined;
       let failedCommand: string[] = [];
       for (const command of sequence) {
-        const commandResult = await this.runBrewWithResultEvents(command, (event) => {
-          this.applyHomebrewProgressEvent(
-            event,
-            parser,
-            affectedByToken,
-            affectedKindByID,
-            completedItemIDs,
-            unchangedItemIDs
-          );
-        });
+        let commandResult: CommandResult;
+        try {
+          commandResult = await this.runBrewWithResultEvents(command, (event) => {
+            this.applyHomebrewProgressEvent(
+              event,
+              parser,
+              affectedByToken,
+              affectedKindByID,
+              completedItemIDs,
+              unchangedItemIDs
+            );
+          });
+        } catch (error) {
+          // A runner may reject after earlier groups or streamed completions.
+          // Reconcile those through the same outcome path as a nonzero exit;
+          // never put arbitrary runner error text into published support data.
+          runnerRejection = { error };
+          commandResult = { success: false, status: null, output: "" };
+        }
         this.applyHomebrewResultOutput(
           commandResult,
           command,
@@ -702,7 +712,7 @@ export class HomebrewOperationsService {
           ? this.state.homebrewBatchFailedItemIDs.filter((id) => !affectedIDs.includes(id))
           : [
               ...new Set([
-                ...this.state.homebrewBatchFailedItemIDs,
+                ...this.state.homebrewBatchFailedItemIDs.filter((id) => !affectedIDs.includes(id)),
                 ...failedIDs.filter(
                   (id) => !this.state.homebrewUpdatedPendingRefreshItemIDs.includes(id)
                 )
@@ -736,7 +746,7 @@ export class HomebrewOperationsService {
       }
     } catch (error) {
       if (this.state.isRunningHomebrewMaintenance) {
-        // A runner or callback can reject instead of returning a CommandResult.
+        // A bookkeeping callback may still fail before settlement.
         // Drop only this batch's transient state and reconcile potential changes
         // under the command reservation before allowing queued work to start.
         const ids = new Set(affected.map((item) => item.id));
@@ -751,16 +761,24 @@ export class HomebrewOperationsService {
           await this.refresh(true);
         } catch (refreshError) {
           throw new AggregateError(
-            [error, refreshError],
+            [...(runnerRejection ? [runnerRejection.error] : []), error, refreshError],
             "Homebrew maintenance and refresh failed.",
             { cause: refreshError }
           );
         }
       }
+      if (runnerRejection) {
+        throw new AggregateError(
+          [runnerRejection.error, error],
+          "Homebrew maintenance and refresh failed.",
+          { cause: error }
+        );
+      }
       throw error;
     } finally {
       this.releaseOperation(releaseHomebrewCommandLock);
     }
+    if (runnerRejection) throw runnerRejection.error;
   }
 
   private homebrewBatchUpdateItems(itemIDs?: string[]): HomebrewManagedItem[] {
