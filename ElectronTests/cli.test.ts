@@ -737,6 +737,19 @@ describe("private local IPC", () => {
     cleanups.push(close);
     return { ...f, profile, endpoint, close };
   }
+  it("does not remove a restarted CLI endpoint when an old shutdown completes again", async () => {
+    const first = await setup();
+    await first.close();
+    const replacement = fixture().service;
+    const close = await startCLIServer(first.profile, replacement);
+    cleanups.push(close);
+    await first.close();
+    expect(await sendCLIRequest(first.profile, req("status"))).toMatchObject({
+      ok: true,
+      sessionID: replacement.sessionID
+    });
+  });
+
   it("admits a 64 KiB frame but rejects one extra byte before dispatch", async () => {
     const f = await setup();
     const ids = Array.from({ length: 42 }, (_, i) => "app:/" + i + "/é".repeat(510));

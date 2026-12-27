@@ -89,13 +89,24 @@ export async function startCLIServer(
       resolve();
     });
   });
-  await chmod(endpoint.socket, 0o600);
+  // Node owns the bound Unix socket and unlinks it during server.close().
+  // A second pathname unlink after close can delete a replacement listener.
+  let closing: Promise<void> | undefined;
+  const close = () => {
+    if (closing) return closing;
+    service.close();
+    closing = new Promise<void>((resolve) => server.close(() => resolve()));
+    for (const client of clients) client.destroy();
+    return closing;
+  };
   // Runtime listener errors must not crash GUI state or produce uncaught events.
   server.on("error", () => undefined);
-  return async () => {
-    service.close();
-    for (const client of clients) client.destroy();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    await unlink(endpoint.socket).catch(() => undefined);
-  };
+  try {
+    await chmod(endpoint.socket, 0o600);
+  } catch (error) {
+    // Startup did not return a closer, so it must release its own listener.
+    await close();
+    throw error;
+  }
+  return close;
 }
