@@ -332,6 +332,40 @@ describe("release notes preview", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("keeps an error retry reachable and focused even when the notes opened by hovering", async () => {
+    vi.mocked(window.baseline.getReleaseNotes)
+      .mockResolvedValueOnce({ ...available, status: "error" })
+      .mockResolvedValueOnce(available);
+    render(preview());
+    fireEvent.pointerEnter(hoverArea(), { pointerType: "mouse" });
+    await advance(600);
+    const retry = screen.getByRole("button", { name: "Try again" });
+    retry.focus();
+    fireEvent.click(retry);
+    expect(screen.getByRole("button", { name: "Close release notes" })).toHaveFocus();
+    await advance(0);
+    expect(screen.getByText("A faster search.")).toBeInTheDocument();
+  });
+
+  it("does not consume Escape while an input method is composing beside hovered release notes", async () => {
+    render(
+      <>
+        <input aria-label="Search" />
+        {preview()}
+      </>
+    );
+    const field = screen.getByRole("textbox");
+    field.focus();
+    fireEvent.pointerEnter(hoverArea(), { pointerType: "mouse" });
+    await advance(600);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(fireEvent.keyDown(field, { key: "Escape", isComposing: true })).toBe(true);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(field).toHaveFocus();
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
   it("renders unavailable and rejected reads honestly, then retries through the same target", async () => {
     vi.mocked(window.baseline.getReleaseNotes)
       .mockResolvedValueOnce({

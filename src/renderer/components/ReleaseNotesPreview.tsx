@@ -107,7 +107,9 @@ function AvailableReleaseNotesPreview({
     (force = false) => {
       const { target: requestedTarget, title: requestedTitle } = current.current;
       if (!requestedTarget) return;
-      if (force && explicit.current) closeButton.current?.focus({ preventScroll: true });
+      if (force && (explicit.current || panel.current?.contains(document.activeElement))) {
+        closeButton.current?.focus({ preventScroll: true });
+      }
       cancelRequest();
       const token = generation.current;
       const id = `${dialogID}-${token}`;
@@ -251,7 +253,7 @@ function AvailableReleaseNotesPreview({
   useEffect(() => {
     if (!state) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !event.isComposing) {
         event.preventDefault();
         event.stopPropagation();
         close(true);
