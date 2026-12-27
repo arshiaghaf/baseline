@@ -94,6 +94,61 @@ describe("bundle scanner", () => {
     expect((await scanner.scanApplications([root]))[0]?.localVersion.raw).toEqual("2");
   });
 
+  it("keeps spare read slots working when one bundle is slow", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "baseline-scan-slots-"));
+    tempDirs.push(root);
+    for (const name of ["A", "B", "C", "D", "E", "F"]) {
+      await writeAppPlist(path.join(root, `${name}.app`), {
+        displayName: name,
+        bundleIdentifier: `test.${name}`,
+        version: "1"
+      });
+    }
+    const paths = (await readdir(root, { withFileTypes: true })).map((entry) =>
+      path.join(root, entry.name)
+    );
+    let releaseSlow!: () => void;
+    const slow = new Promise<void>((resolve) => {
+      releaseSlow = resolve;
+    });
+    let releaseFirstWave!: () => void;
+    const firstWave = new Promise<void>((resolve) => {
+      releaseFirstWave = resolve;
+    });
+    const access = testingExports.directoryRuntime.access;
+    const started = new Set<string>();
+    let active = 0,
+      peak = 0;
+    vi.spyOn(testingExports.directoryRuntime, "access").mockImplementation(async (file, mode) => {
+      const bundle = path.dirname(path.dirname(String(file)));
+      started.add(bundle);
+      peak = Math.max(peak, ++active);
+      try {
+        await firstWave;
+        if (bundle === paths[0]) await slow;
+        return await access(file, mode);
+      } finally {
+        active--;
+      }
+    });
+    const reads: string[] = [];
+    const scan = new BundleScannerClient().scanApplications([root], {
+      onAppRead: (bundle) => reads.push(bundle)
+    });
+    try {
+      await vi.waitFor(() => expect(active).toBe(4));
+      releaseFirstWave();
+      await vi.waitFor(() => expect(started.size).toBe(paths.length));
+      expect(peak).toBeLessThanOrEqual(4);
+    } finally {
+      releaseFirstWave();
+      releaseSlow();
+      await scan;
+    }
+    expect(reads).toEqual(paths);
+    expect((await scan).map((app) => app.displayName)).toEqual(["A", "B", "C", "D", "E", "F"]);
+  });
+
   it("retains traversal-order alias ownership when the first read is delayed", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "baseline-alias-order-"));
     tempDirs.push(root);
