@@ -3860,6 +3860,63 @@ describe("renderer button parity", () => {
     expect(reads).toBeLessThanOrEqual(apps.length);
   });
 
+  it.each(["all", "apps", "homebrew"] as const)(
+    "skips recent-history row construction while its %s section is collapsed",
+    (selectedTab) => {
+      let dateReads = 0;
+      const state = snapshot({
+        selectedTab,
+        updates: [],
+        homebrewItems: [{ ...cask, isOutdated: false }],
+        collapsedAppSectionIDs: ["recentlyUpdated"],
+        collapsedHomebrewSectionIDs: ["recentlyUpdated"],
+        recentlyUpdated: [
+          {
+            id: "app-history",
+            appID: app.id,
+            displayName: app.displayName,
+            fromVersion: version("1"),
+            toVersion: version("2"),
+            get updatedAt() {
+              dateReads++;
+              return "2026-10-18T10:00:00Z";
+            }
+          }
+        ],
+        homebrewRecentlyUpdated: [
+          {
+            id: "cask-history",
+            itemID: cask.id,
+            token: cask.token,
+            kind: cask.kind,
+            displayName: cask.name,
+            fromVersion: version("1"),
+            toVersion: version("2"),
+            get updatedAt() {
+              dateReads++;
+              return "2026-10-18T10:00:00Z";
+            }
+          }
+        ]
+      });
+      const { container, rerender } = render(
+        <Dashboard compact={false} snapshot={state} onOpenSettings={() => {}} />
+      );
+      expect(screen.getByRole("button", { name: "Recently Updated" })).toBeVisible();
+      expect(container.querySelector(".recent-grid")).toBeNull();
+      expect(dateReads).toBe(0);
+      rerender(
+        <Dashboard
+          compact={false}
+          snapshot={{ ...state, collapsedAppSectionIDs: [], collapsedHomebrewSectionIDs: [] }}
+          onOpenSettings={() => {}}
+        />
+      );
+      expect(container.querySelector(".recent-grid")).toBeInTheDocument();
+      expect(dateReads).toBeGreaterThan(0);
+    }
+  );
+
   it("starts each Settings pane at the top without losing position during a snapshot update", () => {
     const { container, rerender } = render(<SettingsView snapshot={snapshot()} />);
     const pane = container.querySelector<HTMLElement>(".settings-content")!;
