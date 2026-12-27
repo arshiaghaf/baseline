@@ -37,6 +37,10 @@ import {
 // A failed group signal is an uncertainty boundary shared by direct inventory
 // callers and operation wrappers. Only restarting the process clears quarantine.
 let homebrewCleanupUnconfirmed = false;
+let masCleanupUnconfirmed = false;
+
+export const masCleanupUnconfirmedMessage =
+  "App Store update process cleanup could not be confirmed. Check running update processes, then restart Baseline before retrying.";
 
 /** Also covers direct inventory callers that do not retain CommandResult.failure. */
 export function homebrewCleanupIsUnconfirmed(): boolean {
@@ -518,14 +522,33 @@ export async function runMasCommand(
   args: string[],
   options: CommandOptions = {}
 ): Promise<CommandResult> {
+  if (masCleanupUnconfirmed) return blockedMasCommand();
   const executable = await resolvedMasExecutablePath();
+  if (masCleanupUnconfirmed) return blockedMasCommand();
   if (!executable) return missingExecutable("mas");
-  return runCommand(executable, args, undefined, {
-    collectOutputTail: args[0] === "upgrade",
-    timeoutMs: args[0] === "version" ? commandReadTimeoutMs : 0,
-    capture: args[0] === "version" ? "complete" : "tail",
-    ...options
-  });
+  return executeCommand(
+    executable,
+    args,
+    undefined,
+    {
+      collectOutputTail: args[0] === "upgrade",
+      timeoutMs: args[0] === "version" ? commandReadTimeoutMs : 0,
+      capture: args[0] === "version" ? "complete" : "tail",
+      ...options
+    },
+    () => {
+      masCleanupUnconfirmed = true;
+    }
+  );
+}
+
+function blockedMasCommand(): CommandResult {
+  return {
+    success: false,
+    status: null,
+    output: "",
+    failure: { kind: "cleanup", message: masCleanupUnconfirmedMessage }
+  };
 }
 
 function missingExecutable(name: string): CommandResult {

@@ -4346,6 +4346,66 @@ describe("update store helpers", () => {
     expect(fallbackStore.getSnapshot().profileStats.events).toEqual([]);
   });
 
+  it("does not start another App Store update or external route after uncertain mas teardown", async () => {
+    const app = appRecord({
+      bundlePath: "/Applications/Fixture.app",
+      displayName: "Fixture",
+      bundleIdentifier: "com.example.fixture",
+      sourceHint: "appStore",
+      localVersion: version("1.0")
+    });
+    const persisted = {
+      ...defaultPersistedSnapshot(),
+      apps: [app],
+      updates: [
+        {
+          id: app.id,
+          appID: app.id,
+          source: "appStore" as const,
+          supportLevel: "supported" as const,
+          localVersion: version("1.0"),
+          remoteVersion: version("2.0"),
+          updateURL: "https://apps.apple.com/app/example",
+          appStoreItemID: 123,
+          checkedAt: "2026-05-20T12:00:00.000Z"
+        }
+      ]
+    };
+    const runMasCommand = vi.fn(async () => ({
+      success: false,
+      status: null,
+      output: "",
+      failure: { kind: "cleanup" as const, message: "fixture" }
+    }));
+    const openExternalURL = vi.fn(async () => true);
+    const scanApplications = vi.fn(async () => [app]);
+    const store = await makeStore({
+      persisted,
+      runMasCommand,
+      openExternalURL,
+      clients: {
+        scanner: { scanApplications },
+        appStore: {
+          lookupOutcome: async () => ({ type: "completed", value: { ...persisted.updates[0]! } })
+        }
+      }
+    });
+    await store.performAppUpdate(app.id);
+    expect(openExternalURL).not.toHaveBeenCalled();
+    expect(scanApplications).toHaveBeenCalledOnce();
+    expect(store.getSnapshot().lastRefreshNoticeMessage).toContain("restart Baseline");
+    expect(store.getSnapshot().updates).toContainEqual(
+      expect.objectContaining({ appID: app.id, source: "appStore" })
+    );
+    await store.performAppUpdate(app.id);
+    await expect(store.performCLIAppHandoff(app.id)).rejects.toThrow("restart Baseline");
+    await store.updatePreferences({ useMasForAppStoreUpdates: false });
+    await store.performAppUpdate(app.id);
+    expect(runMasCommand.mock.calls).toEqual([[["upgrade", "123"]]]);
+    expect(openExternalURL).not.toHaveBeenCalled();
+    expect(store.getSnapshot().profileStats.events).toEqual([]);
+  });
+
   it("blocks unsafe external URLs before invoking the platform opener", async () => {
     const openExternalURL = vi.fn(async () => true);
     const store = await makeStore({ openExternalURL });

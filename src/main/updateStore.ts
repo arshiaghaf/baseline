@@ -40,6 +40,7 @@ import {
   runBrewCommand as defaultRunBrewCommand,
   commandWasCancelled,
   runMasCommand as defaultRunMasCommand,
+  masCleanupUnconfirmedMessage,
   homebrewCleanupIsUnconfirmed,
   type CommandResult
 } from "./commandRunner";
@@ -144,6 +145,7 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
   private readonly profileStatsService: ProfileStatsService;
   private readonly successRefreshDelayMS: number;
   private homebrewCleanupRequiresInventory = false;
+  private masCleanupUnconfirmed = false;
   private hasCheckedHomebrewAvailability = false;
   private readonly homebrewWorkLock: HomebrewWorkLock<HomebrewInventoryResult>;
   private readonly homebrewOperations: HomebrewOperationsService;
@@ -256,6 +258,7 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
     this.runMasCommand = async (...args) => {
       const generation = this.mutationGeneration;
       const result = { ...(await runMas(...args)) };
+      if (result.failure?.kind === "cleanup") this.masCleanupUnconfirmed = true;
       this.resultGenerations.set(result, generation);
       return result;
     };
@@ -1085,6 +1088,11 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
       return;
     }
 
+    if (update.source === "appStore" && this.masCleanupUnconfirmed) {
+      this.patch({ lastRefreshNoticeMessage: masCleanupUnconfirmedMessage });
+      return;
+    }
+
     if (
       this.state.useMasForAppStoreUpdates &&
       this.state.masAvailability !== "missing" &&
@@ -1131,6 +1139,16 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
                   .join(" ")
               });
             }
+          }
+        } else if (result.failure?.kind === "cleanup") {
+          // A surviving command may still be mutating this installation. A
+          // read-only scan can reflect any observed change, but cannot prove
+          // the process group exited. Do not automatically hand off or retry.
+          try {
+            await this.recordOperationFailure(appID, "update", result);
+            await this.refresh(false, { forceMetadata: false });
+          } finally {
+            this.patch({ lastRefreshNoticeMessage: masCleanupUnconfirmedMessage });
           }
         } else {
           if (!(result.failure?.kind === "spawn" && result.failure.code === "ENOENT")) {
@@ -1185,6 +1203,9 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
       this.state.ignoredIDs.includes(appID)
     ) {
       throw new Error("The app handoff is no longer available.");
+    }
+    if (update.source === "appStore" && this.masCleanupUnconfirmed) {
+      throw new Error(masCleanupUnconfirmedMessage);
     }
     const action = externalAppUpdateAction(update);
     if (action.kind !== "app" && (await this.openExternal(action.url))) return;
