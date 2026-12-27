@@ -110,8 +110,8 @@ export function Dashboard({
     ]
   );
   const sidebarDerived = useMemo(
-    () => deriveSections({ ...sectionInputs, searchText: "" }),
-    [sectionInputs]
+    () => deriveSections({ ...sectionInputs, searchText: "" }, compact ? "menuPanel" : "desktop"),
+    [sectionInputs, compact]
   );
   const searchDerived = useMemo(
     () =>

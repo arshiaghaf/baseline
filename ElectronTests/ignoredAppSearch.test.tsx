@@ -147,6 +147,36 @@ describe("ignored app search", () => {
     expect(result.homebrewInstalled.map((item) => item.name)).toEqual(expected);
   });
 
+  it("keeps the same actionable rows in the resting menu panel and full inventory in search", () => {
+    const state = fixture();
+    const app = state.apps[0]!;
+    const pkg = state.homebrewItems[0]!;
+    state.apps.push(
+      { ...app, id: "available", displayName: "Available" },
+      { ...app, id: "installed", displayName: "Installed" }
+    );
+    state.updates.push({ ...state.updates[0]!, appID: "available", source: "sparkle" });
+    state.homebrewItems.push(
+      { ...pkg, id: "orphan", appID: "absent" },
+      { ...pkg, id: "linked", appID: "available" },
+      { ...pkg, id: "pinned", pinned: true, appID: undefined },
+      { ...pkg, id: "installed-cask", isOutdated: false, appID: "installed" }
+    );
+    state.searchText = "";
+    const menu = deriveSections(state, "menuPanel");
+    const desktop = deriveSections(state);
+    expect(menu.availableApps).toEqual(desktop.availableApps);
+    expect(menu.availableApps.map((item) => item.id)).toEqual(["available"]);
+    expect(menu.allHomebrewOutdated).toEqual(desktop.allHomebrewOutdated);
+    expect(menu.allHomebrewOutdated.map((item) => item.id)).toEqual(["orphan"]);
+    expect(desktop.homebrewInstalled.length).toBeGreaterThan(0);
+    expect(menu.homebrewInstalled).toEqual([]);
+    state.searchText = "installed";
+    const matches = deriveSections(state, "menuPanel");
+    expect(matches).toEqual(deriveSections(state));
+    expect(matches.homebrewInstalled.map((item) => item.id)).toEqual(["installed-cask"]);
+  });
+
   it("preserves ignored-update suppression without search and rejects unrelated token matches", () => {
     const state = fixture();
     expect(deriveSections({ ...state, searchText: "" }).allHomebrewOutdated).toEqual([]);
