@@ -30,19 +30,14 @@ export function useMenuPanelHeight(compact: boolean, ref: RefObject<HTMLElement 
     const overlaySelector = '[role="dialog"],[role="menu"]';
     let lastHeight = 0;
     let lastWidth = 0;
-    const measure = () => {
-      // Measure the intrinsic children, not their scroll viewports: those would
-      // echo the current native window height back as new content.
-      const cssWidth = shell.getBoundingClientRect().width;
-      const width = window.outerWidth;
-      if (!cssWidth || !width) return;
-      // The native, frameless panel uses screen points, not zoomed CSS pixels.
-      const scale = width / cssWidth;
+    const naturalHeight = (maximum: number) => {
+      const bodyHeight = body.getBoundingClientRect().height;
+      // All remaining contributions are nonnegative. A long list already
+      // fills the panel, so its progress updates need no subtree or style scan.
+      if (bodyHeight >= maximum) return maximum;
       const frame = verticalInsets(shell);
-      const rows =
-        header.getBoundingClientRect().height +
-        body.getBoundingClientRect().height +
-        verticalInsets(content);
+      const headerHeight = header.getBoundingClientRect().height;
+      const rows = headerHeight + bodyHeight + verticalInsets(content);
       const feedback = notices.getBoundingClientRect().height;
       // The feedback scroller can use at most half the inner panel.
       let natural = frame + Math.max(rows + feedback, feedback * 2);
@@ -53,18 +48,26 @@ export function useMenuPanelHeight(compact: boolean, ref: RefObject<HTMLElement 
           )
         ) {
           // Detailed overlays have their own viewport-constrained scrolling.
-          natural = menuPanelMaximumHeight / scale;
+          natural = maximum;
           break;
         }
         if (overlay.getAttribute("aria-modal") === "true" && overlay.parentElement) {
           natural = Math.max(natural, overlay.scrollHeight + verticalInsets(overlay.parentElement));
           continue;
         }
-        natural = Math.max(
-          natural,
-          frame + header.getBoundingClientRect().height + overlay.scrollHeight + 12
-        );
+        natural = Math.max(natural, frame + headerHeight + overlay.scrollHeight + 12);
       }
+      return natural;
+    };
+    const measure = () => {
+      // Measure the intrinsic children, not their scroll viewports: those would
+      // echo the current native window height back as new content.
+      const cssWidth = shell.getBoundingClientRect().width;
+      const width = window.outerWidth;
+      if (!cssWidth || !width) return;
+      // The native, frameless panel uses screen points, not zoomed CSS pixels.
+      const scale = width / cssWidth;
+      const natural = naturalHeight(menuPanelMaximumHeight / scale);
       const height = Math.min(menuPanelMaximumHeight, Math.ceil(natural * scale));
       if (height > 0 && (height !== lastHeight || width !== lastWidth)) {
         lastHeight = height;
