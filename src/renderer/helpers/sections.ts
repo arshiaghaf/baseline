@@ -9,7 +9,11 @@ import type {
   UpdateRecord
 } from "../../shared/domain";
 import { compareNames, sortByName } from "../../shared/nameOrder";
-import { homebrewItemForAppUpdate, isCask } from "../../shared/homebrewAppLinking";
+import {
+  homebrewItemForAppUpdate,
+  indexHomebrewCasksByToken,
+  isCask
+} from "../../shared/homebrewAppLinking";
 
 export function compareRecentRows(
   lhs: { updatedAt: string; id: string },
@@ -45,17 +49,17 @@ export function deriveSections(
   >
 ) {
   const term = snapshot.searchText.trim().toLowerCase();
-  const updatesByAppID = new Map(
-    snapshot.updates
-      .filter(
-        (update) =>
-          !(
-            update.source === "homebrew" &&
-            homebrewItemForAppUpdate(update, snapshot.homebrewItems)?.pinned
-          )
-      )
-      .map((update) => [update.appID, update])
-  );
+  const ignoredAppIDs = new Set(snapshot.ignoredIDs);
+  const ignoredHomebrewIDs = new Set(snapshot.ignoredHomebrewItemIDs);
+  let casksByToken: ReadonlyMap<string, HomebrewManagedItem> | undefined;
+  const updatesByAppID = new Map<string, UpdateRecord>();
+  for (const update of snapshot.updates) {
+    if (update.source === "homebrew" && update.homebrewToken) {
+      casksByToken ??= indexHomebrewCasksByToken(snapshot.homebrewItems);
+      if (homebrewItemForAppUpdate(update, casksByToken)?.pinned) continue;
+    }
+    updatesByAppID.set(update.appID, update);
+  }
   const appByID = new Map(snapshot.apps.map((app) => [app.id, app]));
   const uninstallableAppIDs = new Set(
     snapshot.homebrewItems
@@ -72,7 +76,7 @@ export function deriveSections(
   const matchesRepresentedApp = (item: HomebrewManagedItem) => {
     if (!isCask(item.kind) || !item.appID || updatesByAppID.has(item.appID)) return false;
     const app = appByID.get(item.appID);
-    return app && !snapshot.ignoredIDs.includes(app.id) && appFilter(app);
+    return app && !ignoredAppIDs.has(app.id) && appFilter(app);
   };
   const homebrewFilter = (item: HomebrewManagedItem) =>
     !term ||
@@ -88,16 +92,16 @@ export function deriveSections(
   );
 
   const availableApps = snapshot.apps
-    .filter((app) => updatesByAppID.has(app.id) && !snapshot.ignoredIDs.includes(app.id))
+    .filter((app) => updatesByAppID.has(app.id) && !ignoredAppIDs.has(app.id))
     .filter(appFilter)
     .sort((lhs, rhs) => sortByUpdateDate(lhs, rhs, updatesByAppID));
   const installedApps = snapshot.apps
-    .filter((app) => !updatesByAppID.has(app.id) && !snapshot.ignoredIDs.includes(app.id))
+    .filter((app) => !updatesByAppID.has(app.id) && !ignoredAppIDs.has(app.id))
     .filter((app) => !uninstallableAppIDs.has(app.id))
     .filter(appFilter)
     .sort(sortByName);
   const ignoredApps = snapshot.apps
-    .filter((app) => snapshot.ignoredIDs.includes(app.id))
+    .filter((app) => ignoredAppIDs.has(app.id))
     .filter((app) => appFilter(app) || matchingCaskAppIDs.has(app.id))
     .sort(sortByName);
   const recentlyUpdatedApps = snapshot.recentlyUpdated
@@ -106,35 +110,27 @@ export function deriveSections(
       if (!app) {
         return false;
       }
-      return !snapshot.ignoredIDs.includes(app.id) && !updatesByAppID.has(app.id);
+      return !ignoredAppIDs.has(app.id) && !updatesByAppID.has(app.id);
     })
     .filter(appFilter);
 
   const homebrewOutdated = snapshot.homebrewItems
-    .filter(
-      (item) =>
-        item.isOutdated && !item.pinned && !snapshot.ignoredHomebrewItemIDs.includes(item.id)
-    )
+    .filter((item) => item.isOutdated && !item.pinned && !ignoredHomebrewIDs.has(item.id))
     .filter(homebrewFilter)
     .sort(sortHomebrewOutdated);
   const appsRepresentedOutsideHomebrew = term
     ? [...availableApps, ...ignoredApps]
-    : snapshot.apps.filter(
-        (app) => updatesByAppID.has(app.id) || snapshot.ignoredIDs.includes(app.id)
-      );
+    : snapshot.apps.filter((app) => updatesByAppID.has(app.id) || ignoredAppIDs.has(app.id));
   const representedAppIDs = new Set(appsRepresentedOutsideHomebrew.map((app) => app.id));
   const allHomebrewOutdated = homebrewOutdated.filter(
     (item) => !(isCask(item.kind) && item.appID && representedAppIDs.has(item.appID))
   );
   const homebrewInstalled = snapshot.homebrewItems
-    .filter(
-      (item) =>
-        (!item.isOutdated || item.pinned) && !snapshot.ignoredHomebrewItemIDs.includes(item.id)
-    )
+    .filter((item) => (!item.isOutdated || item.pinned) && !ignoredHomebrewIDs.has(item.id))
     .filter(homebrewFilter)
     .sort(sortHomebrewInstalled);
   const homebrewIgnored = snapshot.homebrewItems
-    .filter((item) => snapshot.ignoredHomebrewItemIDs.includes(item.id))
+    .filter((item) => ignoredHomebrewIDs.has(item.id))
     .filter(homebrewFilter)
     .sort(sortHomebrewInstalled);
   const recentlyIDs = new Set(snapshot.homebrewRecentlyUpdated.map((record) => record.itemID));

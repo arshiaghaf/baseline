@@ -6,6 +6,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Dashboard } from "../src/renderer/components/Dashboard";
 import { deriveSections } from "../src/renderer/helpers/sections";
 import { defaultPersistedSnapshot, type BaselineSnapshot } from "../src/shared/domain";
+import {
+  homebrewItemForAppUpdate,
+  homebrewItemHasAppRepresentation,
+  indexHomebrewCasksByToken
+} from "../src/shared/homebrewAppLinking";
 import { version } from "../src/shared/version";
 
 function fixture(): BaselineSnapshot {
@@ -93,6 +98,34 @@ describe("ignored app search", () => {
     expect(sections.ignoredApps.map((app) => app.id)).toEqual(["app:example"]);
     expect(sections.availableApps).toEqual([]);
     expect(sections.allHomebrewOutdated).toEqual([]);
+  });
+
+  it("resolves pinned updates from the same first case-insensitive cask as a single lookup", () => {
+    const state = fixture();
+    const first = { ...state.homebrewItems[0]!, token: "ALTERNATE-TOKEN", pinned: true };
+    const duplicate = { ...first, id: "duplicate-cask", pinned: false };
+    const formula = { ...duplicate, kind: "formula" as const, id: "not-a-cask" };
+    const items = [formula, first, duplicate];
+    const index = indexHomebrewCasksByToken(items);
+    const update = state.updates[0]!;
+    expect(homebrewItemForAppUpdate(update, items)).toBe(first);
+    expect(homebrewItemForAppUpdate(update, index)).toBe(first);
+    expect(homebrewItemForAppUpdate({ ...update, source: "sparkle" }, index)).toBeUndefined();
+    expect(
+      homebrewItemForAppUpdate({ ...update, homebrewToken: "unknown" }, index)
+    ).toBeUndefined();
+    expect(
+      deriveSections({ ...state, homebrewItems: items, ignoredIDs: [], searchText: "" })
+        .availableApps
+    ).toEqual([]);
+    const appIDs = new Set(state.apps.map((app) => app.id));
+    for (const inventory of [state.apps, appIDs]) {
+      expect(homebrewItemHasAppRepresentation(first, inventory)).toBe(true);
+      expect(homebrewItemHasAppRepresentation(formula, inventory)).toBe(false);
+      expect(homebrewItemHasAppRepresentation({ ...first, appID: undefined }, inventory)).toBe(
+        false
+      );
+    }
   });
 
   it("preserves locale order and stable ties for installed app and package names", () => {
