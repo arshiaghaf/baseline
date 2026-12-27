@@ -8,6 +8,7 @@ import type {
   HomebrewManagedItem,
   UpdateRecord
 } from "../../shared/domain";
+import { compareNames, sortByName } from "../../shared/nameOrder";
 import { homebrewItemForAppUpdate, isCask } from "../../shared/homebrewAppLinking";
 
 export function compareRecentRows(
@@ -173,12 +174,6 @@ export function uninstallableHomebrewItemForApp(
   return snapshot.homebrewItems.find(
     (item) => item.kind === "cask" && item.appID === app.id && item.caskMembershipVerified !== false
   );
-}
-
-const compareNames = new Intl.Collator(undefined, { sensitivity: "base" }).compare;
-
-export function sortByName(lhs: AppRecord, rhs: AppRecord): number {
-  return compareNames(lhs.displayName, rhs.displayName);
 }
 
 export function sortByUpdateDate(

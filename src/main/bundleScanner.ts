@@ -13,6 +13,7 @@ import { promisify } from "node:util";
 import { constants } from "node:fs";
 import type { AppRecord, UpdateSource } from "../shared/domain";
 import { isAllowedFeedURL } from "../shared/security";
+import { sortByName } from "../shared/nameOrder";
 import { version } from "../shared/version";
 import { IconCache, type IconLoadResult } from "./iconCache";
 import { cancellableRead, readSignal, rethrowCancelledRead } from "./readCancellation";
@@ -129,9 +130,7 @@ class BundleScan {
       });
     }
     this.options.signal?.throwIfAborted();
-    return records.sort((lhs, rhs) =>
-      lhs.displayName.localeCompare(rhs.displayName, undefined, { sensitivity: "base" })
-    );
+    return records.sort(sortByName);
   }
 
   private async readApps(apps: string[], seen: ReadonlySet<string>) {
