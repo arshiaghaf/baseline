@@ -4371,12 +4371,19 @@ describe("update store helpers", () => {
         }
       ]
     };
-    const runMasCommand = vi.fn(async () => ({
-      success: false,
-      status: null,
-      output: "",
-      failure: { kind: "cleanup" as const, message: "fixture" }
-    }));
+    let finishMas!: () => void;
+    const masGate = new Promise<void>((resolve) => {
+      finishMas = resolve;
+    });
+    const runMasCommand = vi.fn(async () => {
+      await masGate;
+      return {
+        success: false,
+        status: null,
+        output: "",
+        failure: { kind: "cleanup" as const, message: "fixture" }
+      };
+    });
     const openExternalURL = vi.fn(async () => true);
     const scanApplications = vi.fn(async () => [app]);
     const store = await makeStore({
@@ -4390,7 +4397,18 @@ describe("update store helpers", () => {
         }
       }
     });
-    await store.performAppUpdate(app.id);
+    const pending = store.performAppUpdate(app.id);
+    try {
+      expect(runMasCommand).toHaveBeenCalledOnce();
+      await store.updatePreferences({ useMasForAppStoreUpdates: false });
+      await store.performAppUpdate(app.id);
+      await expect(store.performCLIAppHandoff(app.id)).rejects.toThrow("already in progress");
+      expect(openExternalURL).not.toHaveBeenCalled();
+      await store.updatePreferences({ useMasForAppStoreUpdates: true });
+    } finally {
+      finishMas();
+      await pending;
+    }
     expect(openExternalURL).not.toHaveBeenCalled();
     expect(scanApplications).toHaveBeenCalledOnce();
     expect(store.getSnapshot().lastRefreshNoticeMessage).toContain("restart Baseline");
@@ -4404,6 +4422,82 @@ describe("update store helpers", () => {
     expect(runMasCommand.mock.calls).toEqual([[["upgrade", "123"]]]);
     expect(openExternalURL).not.toHaveBeenCalled();
     expect(store.getSnapshot().profileStats.events).toEqual([]);
+  });
+
+  it("protects a mas target even when reconciliation switches its update provider", async () => {
+    const app = appRecord({
+      bundlePath: "/Applications/Fixture.app",
+      bundleIdentifier: "com.example.fixture",
+      displayName: "Fixture",
+      sourceHint: "appStore",
+      localVersion: version("1.0")
+    });
+    const other = appRecord({
+      bundlePath: "/Applications/Other.app",
+      bundleIdentifier: "com.example.other",
+      displayName: "Other",
+      sparkleFeedURL: "https://updates.example.com/other.xml",
+      localVersion: version("1.0")
+    });
+    const persisted = {
+      ...defaultPersistedSnapshot(),
+      apps: [app, other],
+      updates: [
+        {
+          id: app.id,
+          appID: app.id,
+          source: "appStore" as const,
+          supportLevel: "supported" as const,
+          localVersion: app.localVersion,
+          remoteVersion: version("2"),
+          updateURL: "https://apps.apple.com/app/example",
+          appStoreItemID: 123,
+          checkedAt: "2026-05-20T12:00:00.000Z"
+        }
+      ]
+    };
+    const openExternalURL = vi.fn(async () => true);
+    const store = await makeStore({
+      persisted,
+      openExternalURL,
+      runMasCommand: async () => ({
+        success: false,
+        status: null,
+        output: "",
+        failure: { kind: "cleanup", message: "fixture" }
+      }),
+      clients: {
+        scanner: {
+          scanApplications: async () => [
+            {
+              ...app,
+              sourceHint: "unknown",
+              sparkleFeedURL: "https://updates.example.com/fixture.xml"
+            },
+            other
+          ]
+        },
+        appStore: { lookupOutcome: async () => ({ type: "completed" }) },
+        sparkle: {
+          lookupOutcome: async () => ({
+            type: "completed",
+            value: {
+              remoteVersion: version("2"),
+              updateURL: "https://updates.example.com/download"
+            }
+          })
+        }
+      }
+    });
+    await store.performAppUpdate(app.id);
+    expect(store.getSnapshot().updates).toContainEqual(
+      expect.objectContaining({ appID: app.id, source: "sparkle" })
+    );
+    await store.performAppUpdate(app.id);
+    await expect(store.performCLIAppHandoff(app.id)).rejects.toThrow("restart Baseline");
+    expect(openExternalURL).not.toHaveBeenCalled();
+    await store.performCLIAppHandoff(other.id);
+    expect(openExternalURL).toHaveBeenCalledOnce();
   });
 
   it("blocks unsafe external URLs before invoking the platform opener", async () => {

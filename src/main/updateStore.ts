@@ -146,6 +146,7 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
   private readonly successRefreshDelayMS: number;
   private homebrewCleanupRequiresInventory = false;
   private masCleanupUnconfirmed = false;
+  private readonly uncertainMasAppIDs = new Set<string>();
   private hasCheckedHomebrewAvailability = false;
   private readonly homebrewWorkLock: HomebrewWorkLock<HomebrewInventoryResult>;
   private readonly homebrewOperations: HomebrewOperationsService;
@@ -1075,8 +1076,14 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
   }
 
   async performAppUpdate(appID: string): Promise<void> {
-    this.beginUserMutation();
+    this.requireOpen();
     this.assertUnambiguousAppID(appID);
+    if (this.state.appUpdatingIDs.includes(appID)) return;
+    if (this.uncertainMasAppIDs.has(appID)) {
+      this.patch({ lastRefreshNoticeMessage: masCleanupUnconfirmedMessage });
+      return;
+    }
+    this.beginUserMutation();
     const appRecord = this.state.apps.find((app) => app.id === appID);
     if (!appRecord) {
       return;
@@ -1141,6 +1148,7 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
             }
           }
         } else if (result.failure?.kind === "cleanup") {
+          this.uncertainMasAppIDs.add(appID);
           // A surviving command may still be mutating this installation. A
           // read-only scan can reflect any observed change, but cannot prove
           // the process group exited. Do not automatically hand off or retry.
@@ -1193,6 +1201,9 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
   async performCLIAppHandoff(appID: string): Promise<void> {
     this.requireOpen();
     this.assertUnambiguousAppID(appID);
+    if (this.uncertainMasAppIDs.has(appID)) throw new Error(masCleanupUnconfirmedMessage);
+    if (this.state.appUpdatingIDs.includes(appID))
+      throw new Error("An app update is already in progress.");
     const app = this.state.apps.find((candidate) => candidate.id === appID);
     const update = this.state.updates.find((candidate) => candidate.appID === appID);
     if (
