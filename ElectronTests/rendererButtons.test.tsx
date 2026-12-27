@@ -3,6 +3,7 @@
 
 import { useSearchDraft } from "../src/renderer/hooks/useSearchDraft";
 import { SearchField, ToolbarSearch } from "../src/renderer/components/Search";
+import { UpdateCheckStatus } from "../src/renderer/components/RefreshFeedback";
 import { RefreshIntervalInput } from "../src/renderer/components/SettingsView";
 import { PermissionGuide } from "../src/renderer/components/PermissionGuide";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -3830,6 +3831,33 @@ describe("renderer button parity", () => {
     expect(installedHomebrew).not.toBeNull();
     expect(within(installedApps as HTMLElement).getByText("Managed")).toBeInTheDocument();
     expect(within(installedHomebrew as HTMLElement).getByText("managed")).toBeInTheDocument();
+  });
+
+  it("looks up update-check names in a single inventory pass only when details open", () => {
+    let reads = 0;
+    const apps = Array.from({ length: 64 }, (_, i) => ({
+      ...app,
+      get id() {
+        reads++;
+        return `app:${i}`;
+      },
+      displayName: `Installed ${i}`
+    }));
+    const state = snapshot({
+      apps,
+      appProviderChecks: Object.fromEntries(
+        Array.from({ length: 65 }, (_, i) => [
+          `app:${i}`,
+          { fingerprint: "test", status: "failed" }
+        ])
+      )
+    });
+    render(<UpdateCheckStatus snapshot={state} />);
+    expect(reads).toBe(0);
+    fireEvent.click(screen.getByRole("button", { name: "Update check details" }));
+    expect(screen.getByText("Installed 63")).toBeVisible();
+    expect(screen.getByText("Unavailable app")).toBeVisible();
+    expect(reads).toBeLessThanOrEqual(apps.length);
   });
 
   it("starts each Settings pane at the top without losing position during a snapshot update", () => {
