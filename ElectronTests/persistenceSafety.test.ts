@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -54,6 +54,36 @@ describe("snapshot write safety", () => {
     expect(JSON.parse(await readFile(primary, "utf8")).ignoredIDs).toEqual(["newer"]);
     expect(JSON.parse(await readFile(backup, "utf8")).ignoredIDs).toEqual(older.ignoredIDs);
   });
+
+  it("keeps the previous distinct recovery generation across repeated saves and restarts", async () => {
+    const { directory, persistence, primary, backup } = await fixture();
+    const before = { ...defaultPersistedSnapshot(), ignoredIDs: ["before"] };
+    const current = { ...before, ignoredIDs: ["after"] };
+    await persistence.save(before);
+    await persistence.save(current);
+    const original = await Promise.all([stat(primary), stat(backup)]);
+    const restarted = new SnapshotPersistence(directory);
+    await Promise.all([restarted.save(current), restarted.save({ ...current })]);
+    const unchanged = await Promise.all([stat(primary), stat(backup)]);
+    // Atomic renames replace the inode, even if both files contain the same JSON.
+    expect(unchanged.map((file) => file.ino)).toEqual(original.map((file) => file.ino));
+    await writeFile(primary, "{incomplete");
+    expect((await restarted.load()).ignoredIDs).toEqual(["before"]);
+  });
+
+  it.each(["missing", "broken"])(
+    "repairs a %s backup even when the primary has not changed",
+    async (damage) => {
+      const { persistence, primary, backup } = await fixture();
+      const current = { ...defaultPersistedSnapshot(), ignoredIDs: ["current"] };
+      await persistence.save(current);
+      if (damage === "missing") await rm(backup);
+      else await writeFile(backup, "[]");
+      await persistence.save(current);
+      await writeFile(primary, "{incomplete");
+      expect((await persistence.load()).ignoredIDs).toEqual(["current"]);
+    }
+  );
 
   it("captures mutable snapshot input at call time", async () => {
     const { persistence } = await fixture();
