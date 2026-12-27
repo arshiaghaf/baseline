@@ -430,6 +430,26 @@ describe("source fidelity", () => {
     }
   );
 
+  it("shows notes from a duplicate eligible entry for the same exact release", async () => {
+    const item = (notes: string) =>
+      `<item><sparkle:shortVersionString>2.0</sparkle:shortVersionString><sparkle:version>20</sparkle:version>${notes}</item>`;
+    const feed = `<rss><channel>${item("")}${item("<description>Exact release notes</description>")}</channel></rss>`;
+    const fetch = vi.fn<ReleaseNotesFetcher>(async (url) =>
+      response(url, feed, 200, "application/rss+xml")
+    );
+    const result = await new ReleaseNotesService({
+      getSnapshot: () => snapshot({ updates: [{ ...update, releaseNotesURL: undefined }] }),
+      fetch,
+      host: { platform: "darwin", systemVersion: "26.0" }
+    }).getNotes(target);
+    expect(result).toMatchObject({
+      status: "available",
+      source: "Sparkle",
+      blocks: [{ type: "paragraph", text: "Exact release notes" }]
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("preserves inline Sparkle formats without promoting notes-only items into update actions", () => {
     const xml =
       '<rss><channel><item><sparkle:version>2.0</sparkle:version><description sparkle:format="plain-text">New &amp; improved</description></item></channel></rss>';

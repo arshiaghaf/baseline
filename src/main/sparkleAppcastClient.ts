@@ -370,14 +370,13 @@ export function exactSparkleReleaseNotes(
   );
   // Distinct machine builds sharing one marketing version are ambiguous without a build target.
   if (new Set(matches.map((item) => item.buildVersion)).size > 1) return undefined;
-  const match = matches[0];
-  return match
-    ? {
-        content: match.releaseNotesContent,
-        format: match.releaseNotesFormat,
-        url: sanitizeExternalURL(match.releaseNotesURL)
-      }
-    : undefined;
+  // Duplicate entries for one build need not all carry the publisher's notes.
+  for (const item of matches) {
+    const url = sanitizeExternalURL(item.releaseNotesURL);
+    const content = item.releaseNotesContent?.trim() ? item.releaseNotesContent : undefined;
+    if (content || url) return { content, format: item.releaseNotesFormat, url };
+  }
+  return undefined;
 }
 
 function firstVersionText(...values: unknown[]): string | undefined {
