@@ -16,6 +16,7 @@ import { CommandCapture, CommandOutputStream } from "./commandOutput";
 import { terminateCommandGroup } from "./commandProcessGroup";
 import { CommandPreflight, PreflightInterrupted } from "./commandPreflight";
 import { CommandCleanup } from "./commandCleanup";
+import { masCleanupUnconfirmedMessage } from "./commandSafetyNotices";
 import {
   createAdminAskpassSession,
   releaseAdminAskpassSession,
@@ -38,9 +39,6 @@ import {
 // callers and operation wrappers. Only restarting the process clears quarantine.
 let homebrewCleanupUnconfirmed = false;
 let masCleanupUnconfirmed = false;
-
-export const masCleanupUnconfirmedMessage =
-  "App Store update process cleanup could not be confirmed. Check running update processes, then restart Baseline before retrying.";
 
 /** Also covers direct inventory callers that do not retain CommandResult.failure. */
 export function homebrewCleanupIsUnconfirmed(): boolean {

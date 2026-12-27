@@ -40,10 +40,10 @@ import {
   runBrewCommand as defaultRunBrewCommand,
   commandWasCancelled,
   runMasCommand as defaultRunMasCommand,
-  masCleanupUnconfirmedMessage,
   homebrewCleanupIsUnconfirmed,
   type CommandResult
 } from "./commandRunner";
+import { masCleanupUnconfirmedMessage } from "./commandSafetyNotices";
 import { HomebrewCaskClient } from "./homebrewCaskClient";
 import { HomebrewFormulaClient } from "./homebrewFormulaClient";
 import { FileCatalogueStorage } from "./catalogueStorage";
