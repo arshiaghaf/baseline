@@ -258,7 +258,10 @@ describe("command lifecycle", () => {
       await writeFile(
         grandchild,
         `process.on('SIGTERM', () => {});
-        require('node:fs').writeFileSync(${JSON.stringify(ready)}, String(process.pid));
+        const fs = require('node:fs');
+        const readyPath = ${JSON.stringify(ready)};
+        fs.writeFileSync(readyPath + '.tmp', String(process.pid));
+        fs.renameSync(readyPath + '.tmp', readyPath);
         setInterval(() => {}, 1000);`
       );
       await writeFile(
@@ -296,7 +299,10 @@ describe("command lifecycle", () => {
           terminationGraceMs: 40
         }
       );
+      // The marker is published atomically: the reader never interprets an empty
+      // file as PID 0 (the test runner's process group).
       const grandchildPid = Number(await waitForFile(ready));
+      expect(grandchildPid).toBeGreaterThan(0);
       if (mode === "cancelled") controller.abort();
       const result = await resultPromise;
       expect(result.failure?.kind, JSON.stringify(result.failure)).toBe(
