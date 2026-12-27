@@ -28,11 +28,16 @@ export function useMenuPanelHeight(compact: boolean, ref: RefObject<HTMLElement 
     const notices = shell.querySelector(".compact-feedback-body");
     if (!header || !content || !body || !notices) return;
     const overlaySelector = '[role="dialog"],[role="menu"]';
-    let last = 0;
+    let lastHeight = 0;
+    let lastWidth = 0;
     const measure = () => {
       // Measure the intrinsic children, not their scroll viewports: those would
       // echo the current native window height back as new content.
-      if (!shell.getBoundingClientRect().width) return;
+      const cssWidth = shell.getBoundingClientRect().width;
+      const width = window.outerWidth;
+      if (!cssWidth || !width) return;
+      // The native, frameless panel uses screen points, not zoomed CSS pixels.
+      const scale = width / cssWidth;
       const frame = verticalInsets(shell);
       const rows =
         header.getBoundingClientRect().height +
@@ -43,22 +48,28 @@ export function useMenuPanelHeight(compact: boolean, ref: RefObject<HTMLElement 
       let natural = frame + Math.max(rows + feedback, feedback * 2);
       for (const overlay of document.querySelectorAll<HTMLElement>(overlaySelector)) {
         if (
-          overlay.getAttribute("aria-modal") === "true" ||
-          overlay.matches(".release-notes-panel")
+          overlay.matches(
+            ".release-notes-panel, .operation-report-preview, .toolbar-popover-panel[role=dialog]"
+          )
         ) {
           // Detailed overlays have their own viewport-constrained scrolling.
-          natural = menuPanelMaximumHeight;
+          natural = menuPanelMaximumHeight / scale;
           break;
+        }
+        if (overlay.getAttribute("aria-modal") === "true" && overlay.parentElement) {
+          natural = Math.max(natural, overlay.scrollHeight + verticalInsets(overlay.parentElement));
+          continue;
         }
         natural = Math.max(
           natural,
           frame + header.getBoundingClientRect().height + overlay.scrollHeight + 12
         );
       }
-      const height = Math.min(menuPanelMaximumHeight, Math.ceil(natural));
-      if (height > 0 && height !== last) {
-        last = height;
-        void window.baseline.setMenuPanelHeight(height).catch(() => {
+      const height = Math.min(menuPanelMaximumHeight, Math.ceil(natural * scale));
+      if (height > 0 && (height !== lastHeight || width !== lastWidth)) {
+        lastHeight = height;
+        lastWidth = width;
+        void window.baseline.setMenuPanelHeight(height, width).catch(() => {
           // The native panel may already have been destroyed during teardown.
         });
       }

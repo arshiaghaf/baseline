@@ -86,7 +86,7 @@ describe("main startup activation", () => {
         show() {
           this.visible = true;
         }
-        bounds = { x: 0, y: 0, width: 440, height: 160 };
+        bounds = { x: 0, y: 0, width: 440, height: 72 };
         getBounds() {
           return { ...this.bounds };
         }
@@ -146,6 +146,7 @@ describe("main startup activation", () => {
         }
       }
       const showErrorBox = vi.fn();
+      let workWidth = 800;
       const modules: Record<string, unknown> = {
         electron: {
           app: electronApp,
@@ -154,7 +155,7 @@ describe("main startup activation", () => {
           nativeTheme: {},
           powerMonitor,
           screen: Object.assign(new EventEmitter(), {
-            getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 800, height: 500 } })
+            getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: workWidth, height: 500 } })
           })
         },
         "node:path": path,
@@ -342,17 +343,28 @@ describe("main startup activation", () => {
           "tray = {getBounds: () => ({x: 380,y: 0,width: 20,height: 24})}; toggleMenuWindow()",
           context
         );
-        expect(replacement.getBounds()).toEqual({ x: 170, y: 24, width: 440, height: 160 });
-        replacement.setBounds({ x: 98, y: 65, width: 440, height: 160 });
-        runInContext("updateMenuPanelHeight(320); updateMenuPanelHeight(188)", context);
+        expect(replacement.getBounds()).toEqual({ x: 170, y: 24, width: 440, height: 72 });
+        replacement.setBounds({ x: 98, y: 65, width: 440, height: 72 });
+        runInContext("updateMenuPanelHeight(320,440); updateMenuPanelHeight(188,440)", context);
         expect(replacement.getBounds()).toEqual({ x: 98, y: 65, width: 440, height: 320 });
-        runInContext("updateMenuPanelHeight(560)", context);
+        runInContext("updateMenuPanelHeight(560,440)", context);
         expect(replacement.getBounds()).toEqual({ x: 98, y: 0, width: 440, height: 500 });
         runInContext(
-          "toggleMenuWindow(); updateMenuPanelHeight(177); toggleMenuWindow(); tray = undefined",
+          "toggleMenuWindow(); updateMenuPanelHeight(177,440); toggleMenuWindow()",
           context
         );
         expect(replacement.getBounds()).toEqual({ x: 170, y: 24, width: 440, height: 177 });
+        runInContext("toggleMenuWindow()", context);
+        workWidth = 350;
+        runInContext(
+          "toggleMenuWindow(); updateMenuPanelHeight(460,350); toggleMenuWindow()",
+          context
+        );
+        workWidth = 800;
+        runInContext("toggleMenuWindow(); updateMenuPanelHeight(460,350)", context);
+        expect(replacement.getBounds().height).toBe(72);
+        runInContext("updateMenuPanelHeight(142,440); tray = undefined", context);
+        expect(replacement.getBounds().height).toBe(142);
         // The initial load succeeded; losing the renderer later must also let
         // the next tray click create a usable window without restarting Baseline.
         replacement.webContents.emit("render-process-gone", {}, { reason: "crashed", exitCode: 1 });

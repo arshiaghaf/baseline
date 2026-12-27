@@ -79,9 +79,11 @@ let closeCLI: (() => Promise<void>) | undefined;
 let cliBackground = process.argv.includes("--baseline-cli-background");
 let backgroundChecksStarted = false;
 let profileStatsVerificationStarted = false;
-const menuWindowLoadingSize = { width: 440, height: 160 };
-let latestMenuHeight = menuWindowLoadingSize.height;
-let openMenuHeight = latestMenuHeight;
+// Enough for the initial status / Retry button, but smaller than the populated
+// shell even with both lists collapsed. A cold opening therefore only grows.
+const menuWindowLoadingSize = { width: 440, height: 72 };
+let latestMenuMeasurement: { width: number; height: number } | undefined;
+let openMenuHeight = menuWindowLoadingSize.height;
 
 const trayRefreshIconDataURL =
   "data:image/png;base64," +
@@ -469,8 +471,8 @@ function createMenuWindow(): BrowserWindow {
     screen.removeListener("display-metrics-changed", fitMenuWindow);
     screen.removeListener("display-removed", fitMenuWindow);
     menuWindow = undefined;
-    latestMenuHeight = menuWindowLoadingSize.height;
-    openMenuHeight = latestMenuHeight;
+    latestMenuMeasurement = undefined;
+    openMenuHeight = menuWindowLoadingSize.height;
   });
 
   const window = menuWindow;
@@ -605,17 +607,27 @@ function toggleMenuWindow(): void {
     window.hide();
     return;
   }
-  openMenuHeight = latestMenuHeight;
-  fitMenuWindow();
+  positionMenuWindow(true);
   window.setAlwaysOnTop(true, "pop-up-menu");
   window.show();
   focusCurrentAdminPrompt();
 }
 
 function fitMenuWindow(): void {
+  positionMenuWindow(false);
+}
+
+function positionMenuWindow(opening: boolean): void {
   if (!tray || !menuWindow || menuWindow.isDestroyed()) return;
   const bounds = tray.getBounds();
   const display = screen.getDisplayMatching(bounds);
+  if (opening) {
+    const width = Math.min(menuWindowLoadingSize.width, display.workArea.width);
+    openMenuHeight =
+      latestMenuMeasurement?.width === width
+        ? latestMenuMeasurement.height
+        : menuWindowLoadingSize.height;
+  }
   // Start from the preferred size so a previously constrained popover can grow again.
   menuWindow.setBounds(
     calculateTrayWindowBounds(
@@ -627,12 +639,14 @@ function fitMenuWindow(): void {
   );
 }
 
-function updateMenuPanelHeight(height: number): void {
+function updateMenuPanelHeight(height: number, width: number): void {
   if (!menuWindow || menuWindow.isDestroyed()) return;
-  latestMenuHeight = height;
+  const bounds = menuWindow.getBounds();
+  // A previous monitor's wrapped content can arrive after a display switch.
+  if (bounds.width !== width) return;
+  latestMenuMeasurement = { height, width };
   if (!menuWindow.isVisible() || height <= openMenuHeight) return;
   openMenuHeight = height;
-  const bounds = menuWindow.getBounds();
   const area = screen.getDisplayMatching(bounds).workArea;
   const fitted = Math.min(area.height, height);
   if (fitted <= bounds.height) return;
@@ -891,8 +905,8 @@ function wireIpc(): void {
         store.getCatalogueDiagnostics()
     );
   });
-  handle("setMenuPanelHeight", (event, height) => {
-    if (event.sender === menuWindow?.webContents) updateMenuPanelHeight(height);
+  handle("setMenuPanelHeight", (event, height, width) => {
+    if (event.sender === menuWindow?.webContents) updateMenuPanelHeight(height, width);
   });
   handle("showMainWindow", () => showMainWindow("main"));
   handle("showSettings", () => showMainWindow("settings"));

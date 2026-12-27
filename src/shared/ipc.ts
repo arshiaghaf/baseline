@@ -115,7 +115,7 @@ export type BaselineAPI = {
   removeDirectory(path: string): Promise<void>;
   copyOperationFailure(id: string, attemptID: string): Promise<boolean>;
   copyDiagnostics(): Promise<void>;
-  setMenuPanelHeight(height: number): Promise<void>;
+  setMenuPanelHeight(height: number, width: number): Promise<void>;
   showMainWindow(): Promise<void>;
   showSettings(): Promise<void>;
   onSnapshotChanged(callback: (snapshot: BaselineSnapshot) => void): () => void;

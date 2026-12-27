@@ -104,7 +104,9 @@ const argumentValidators: Record<InvokeMethod, ValueValidator[]> = {
       typeof value === "number" &&
       Number.isSafeInteger(value) &&
       value > 0 &&
-      value <= menuPanelMaximumHeight
+      value <= menuPanelMaximumHeight,
+    (value) =>
+      typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= 16384
   ],
   showMainWindow: [],
   showSettings: []

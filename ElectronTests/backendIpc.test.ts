@@ -52,7 +52,7 @@ const validArguments = {
   removeDirectory: ["/Applications/Extra"],
   copyOperationFailure: ["failure", "attempt"],
   copyDiagnostics: [],
-  setMenuPanelHeight: [212],
+  setMenuPanelHeight: [212, 440],
   showMainWindow: [],
   showSettings: []
 } satisfies Record<string, unknown[]>;
@@ -233,7 +233,7 @@ it.each(Object.keys(validArguments) as Method[])(
     for (const window of windows) await invoke(method, event(window), validArguments[method]);
     if (method === "setMenuPanelHeight") {
       expect(store[method]).toHaveBeenCalledTimes(1);
-      expect(store[method]).toHaveBeenCalledWith(212);
+      expect(store[method]).toHaveBeenCalledWith(212, 440);
       return;
     }
     if (
@@ -261,7 +261,9 @@ it.each(Object.keys(validArguments) as Method[])(
 );
 
 it.each([
-  ...[-1, 0, 561, 1.2, Infinity, NaN, "560"].map((height) => ["setMenuPanelHeight", [height]]),
+  ...[-1, 0, 561, 1.2, Infinity, NaN, "560"].map((height) => ["setMenuPanelHeight", [height, 440]]),
+  ["setMenuPanelHeight", [182, 0]],
+  ["setMenuPanelHeight", [182, 2.4]],
   ["refresh", ["false"]],
   [
     "getReleaseNotes",
