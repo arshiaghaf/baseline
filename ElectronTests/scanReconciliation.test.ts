@@ -26,7 +26,7 @@ it.each(["caller", "deadline"] as const)(
       reject = fail;
     });
     const resolve = vi.spyOn(testingExports.identityRuntime, "realpath").mockReturnValue(blocked);
-    const old = [app("/old/Utility.app"), app("/another/Utility.app")];
+    const old = Array.from({ length: 6 }, (_, i) => app(`/old/${i}.app`));
     const fresh = app("/alias/Utility.app");
     const task = reconcileScannedApps(
       [fresh],
@@ -54,7 +54,7 @@ it.each(["caller", "deadline"] as const)(
       });
       if (cause === "caller") expect(failure).toBe(reason);
       else expect(result).toEqual({ scannedApps: [fresh], retainedApps: old });
-      expect(resolve).toHaveBeenCalledTimes(1);
+      expect(resolve).toHaveBeenCalledTimes(4);
     } finally {
       reject(new Error("late IO failure"));
       await blocked.catch(() => {});
@@ -154,4 +154,76 @@ it("does not give a new installation an orphaned ignored ID", async () => {
     new AbortController().signal
   );
   expect(result.scannedApps[0]!.id).not.toBe(fresh.id);
+});
+
+it("recovers a reachable ignored alias while another retained path is stalled", async () => {
+  const deadline = new AbortController();
+  vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+  const stalled = app("/offline/Utility.app");
+  const alias = app("/earlier/Found.app");
+  const fresh = app("/available/Found.app");
+  let reject!: (reason: Error) => void;
+  const blocked = new Promise<string>((_, fail) => {
+    reject = fail;
+  });
+  let reached = false;
+  vi.spyOn(testingExports.identityRuntime, "realpath").mockImplementation(async (file) => {
+    if (file === stalled.bundlePath) return blocked;
+    reached = true;
+    return fresh.bundlePath;
+  });
+  const work = reconcileScannedApps(
+    [fresh],
+    [stalled, alias],
+    [stalled, alias],
+    new Map([[fresh.bundlePath, fresh.bundlePath]]),
+    [alias.id],
+    new AbortController().signal
+  );
+  try {
+    await vi.waitFor(
+      () => {
+        expect(reached).toBe(true);
+      },
+      { timeout: 200 }
+    );
+  } finally {
+    deadline.abort();
+    reject(new Error("late unavailable volume"));
+  }
+  await expect(work).resolves.toEqual({
+    scannedApps: [{ ...fresh, id: alias.id }],
+    retainedApps: [stalled]
+  });
+});
+
+it("keeps saved alias priority even when the later alias resolves first", async () => {
+  const first = app("/first/Utility.app");
+  const second = app("/second/Utility.app");
+  const fresh = app("/new/Utility.app");
+  let finish!: (value: string) => void;
+  const pending = new Promise<string>((resolve) => {
+    finish = resolve;
+  });
+  const lookup = vi
+    .spyOn(testingExports.identityRuntime, "realpath")
+    .mockImplementation(async (file) => (file === first.bundlePath ? pending : fresh.bundlePath));
+  const work = reconcileScannedApps(
+    [fresh],
+    [first, second],
+    [first, second],
+    new Map([[fresh.bundlePath, fresh.bundlePath]]),
+    [first.id, second.id],
+    new AbortController().signal
+  );
+  try {
+    expect(lookup).toHaveBeenCalledTimes(2);
+    await Promise.resolve();
+  } finally {
+    finish(fresh.bundlePath);
+  }
+  await expect(work).resolves.toEqual({
+    scannedApps: [{ ...fresh, id: first.id }],
+    retainedApps: []
+  });
 });

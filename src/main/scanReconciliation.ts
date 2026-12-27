@@ -42,17 +42,32 @@ export async function reconcileScannedApps(
     const canonical = canonicalPaths.get(app.bundlePath);
     if (canonical) addIdentity(app, canonical);
   }
-  const deadline = retained.length && canonicalPaths.size ? readSignal(signal) : undefined;
-  for (const app of retained) {
+  if (retained.length && canonicalPaths.size) {
+    const deadline = readSignal(signal);
+    const identities: (string | undefined)[] = [];
+    let next = 0;
+    const work = async () => {
+      while (next < retained.length && !deadline.aborted) {
+        const index = next++;
+        const app = retained[index]!;
+        if (canonicalPaths.has(app.bundlePath)) continue;
+        try {
+          identities[index] = await cancellableRead(
+            identityRuntime.realpath(app.bundlePath),
+            deadline
+          );
+        } catch {
+          signal.throwIfAborted();
+        }
+      }
+    };
+    // A stalled prior volume must not prevent another worker from recovering
+    // an ignored alias. Admit evidence in saved order, not completion order.
+    await Promise.all(Array.from({ length: Math.min(4, retained.length) }, work));
     signal.throwIfAborted();
-    if (canonicalPaths.has(app.bundlePath)) continue;
-    if (!deadline || deadline.aborted) break;
-    try {
-      const canonical = await cancellableRead(identityRuntime.realpath(app.bundlePath), deadline);
-      addIdentity(app, canonical);
-    } catch {
-      signal.throwIfAborted();
-    }
+    identities.forEach((canonical, i) => {
+      if (canonical !== undefined) addIdentity(retained[i]!, canonical);
+    });
   }
   // Historical IDs need not be the current path after alias collapse. Reserve
   // every saved/ignored ID before admitting new paths, including unavailable apps.
