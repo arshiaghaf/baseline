@@ -2332,7 +2332,7 @@ describe("renderer button parity", () => {
     expect(screen.getByRole("textbox", { name: "Search" })).toHaveFocus();
   });
 
-  it("cancels a deferred outside dismissal when compact search is explicitly reopened", () => {
+  it("cancels a deferred outside dismissal when compact search is explicitly reopened", async () => {
     vi.useFakeTimers();
     try {
       render(
@@ -2345,7 +2345,9 @@ describe("renderer button parity", () => {
       fireEvent.click(document.body);
       fireEvent.click(screen.getByRole("button", { name: "Close Search" }));
       fireEvent.click(screen.getByRole("button", { name: "Search" }));
-      act(() => vi.runOnlyPendingTimers());
+      await act(async () => {
+        vi.runOnlyPendingTimers();
+      });
       expect(screen.getByRole("textbox", { name: "Search" })).toHaveValue("query");
     } finally {
       vi.useRealTimers();
