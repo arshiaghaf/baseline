@@ -4,23 +4,20 @@
 import { useSearchDraft } from "../src/renderer/hooks/useSearchDraft";
 import { SearchField, ToolbarSearch } from "../src/renderer/components/Search";
 import { UpdateCheckStatus } from "../src/renderer/components/RefreshFeedback";
-import { RefreshIntervalInput } from "../src/renderer/components/SettingsView";
+import { RefreshIntervalInput, SettingsView } from "../src/renderer/components/SettingsView";
 import { PermissionGuide } from "../src/renderer/components/PermissionGuide";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "../src/renderer/main";
+import { ActionConfirmationContext } from "../src/renderer/components/ActionConfirmation";
+import { Dashboard } from "../src/renderer/components/Dashboard";
+import { HomebrewSection } from "../src/renderer/components/DashboardContent";
+import { OperationFailures } from "../src/renderer/components/OperationFailures";
+import { UpdateActionButton } from "../src/renderer/components/CommonControls";
 import {
-  ActionConfirmationContext,
-  App,
   AppRow,
-  Dashboard,
   DiscoverRow,
   HomebrewRow,
-  HomebrewSection,
-  OperationFailures,
-  SettingsView,
-  UpdateActionButton
-} from "../src/renderer/main";
-import {
   AppUpdateCard,
   HomebrewUpdateCard,
   RecentAppCard,
