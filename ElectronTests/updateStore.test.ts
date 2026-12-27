@@ -1282,6 +1282,30 @@ describe("update store helpers", () => {
     }
   });
 
+  it("handles failed native tray actions without leaking a detached promise rejection", async () => {
+    const failure = new Error("Volume is read-only");
+    const report = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const entries = trayMenuTemplate({
+        store: { isRefreshing: false, refresh: vi.fn().mockRejectedValue(failure) },
+        showMainWindow: vi.fn(),
+        showSettings: vi.fn(),
+        checkForUpdates: vi.fn().mockRejectedValue(failure),
+        isCheckingForUpdates: false,
+        quit: vi.fn()
+      });
+      for (const label of ["Refresh", "Check for Updates"]) {
+        entries
+          .find((item) => item.label === label)
+          ?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+      }
+      await vi.waitFor(() => expect(report).toHaveBeenCalledTimes(2));
+      expect(report.mock.calls.every((args) => args[1] === failure)).toBe(true);
+    } finally {
+      report.mockRestore();
+    }
+  });
+
   it("keeps tray window actions usable during refresh and routes each update command to its own check", async () => {
     let finishScan!: (apps: AppRecord[]) => void;
     const scan = new Promise<AppRecord[]>((resolve) => {
@@ -1314,6 +1338,7 @@ describe("update store helpers", () => {
       },
       isCheckingForUpdates: false
     };
+    const getSnapshot = vi.spyOn(store, "getSnapshot");
     expect(trayMenuTemplate(options).map((item) => item.label ?? item.type)).toEqual([
       "Refresh",
       "separator",
@@ -1324,6 +1349,7 @@ describe("update store helpers", () => {
       "separator",
       "Quit"
     ]);
+    expect(getSnapshot).not.toHaveBeenCalled();
     function click(label: string) {
       const item = trayMenuTemplate(options).find((item) => item.label === label);
       if (!item?.click) throw new Error(`Expected an action for ${label}.`);

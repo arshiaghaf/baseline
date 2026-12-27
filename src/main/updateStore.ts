@@ -586,6 +586,10 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
     void this.refresh(lightweight, options).catch(() => undefined);
   }
 
+  get isRefreshing(): boolean {
+    return this.state.isRefreshing;
+  }
+
   getSnapshot(): BaselineSnapshot {
     return structuredClone({ ...this.state, snapshotRevision: this.snapshotRevision });
   }
