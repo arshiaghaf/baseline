@@ -381,8 +381,33 @@ describe("main startup activation", () => {
         expect(runInContext("menuWindow", context)).toBeUndefined();
         const recovered = runInContext("createMenuWindow()", context);
         expect(recovered).not.toBe(replacement);
-        recovered.destroy();
+        // Rapid toggling while the renderer is still loading reuses one panel.
+        runInContext(
+          "tray = {getBounds: () => ({x: 380,y: 0,width: 20,height: 24}), destroy: () => {}}; toggleMenuWindow()",
+          context
+        );
+        expect(recovered.getBounds().height).toBe(72);
+        expect(recovered.isVisible()).toBe(true);
+        runInContext("toggleMenuWindow()", context);
+        expect(recovered.isVisible()).toBe(false);
+        runInContext("toggleMenuWindow()", context);
+        expect(recovered.isVisible()).toBe(true);
+        expect(runInContext("menuWindow", context)).toBe(recovered);
+        expect(loads).toHaveLength(7);
+        // Dev builds intentionally keep the panel open to permit inspection.
+        recovered.emit("blur");
+        expect(recovered.isVisible()).toBe(true);
+        // A tray removed while loading must not let its late rejection close
+        // the replacement created by the next tray or log a misleading error.
+        runInContext("destroyTray()", context);
+        expect(recovered.isDestroyed()).toBe(true);
+        const next = runInContext("createMenuWindow()", context);
+        expect(next).not.toBe(recovered);
         loads[6]!.fail();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(runInContext("menuWindow", context)).toBe(next);
+        expect(next.isDestroyed()).toBe(false);
+        loads[7]!.finish();
         await vi.advanceTimersByTimeAsync(0);
         expect(errors).toHaveBeenCalledTimes(outcome === "reject" ? 2 : 1);
       } finally {
