@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { lstatSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 
 export type PreparedAssets = {
@@ -88,4 +90,40 @@ export async function waitForReleaseVisibility<T>(
     if (attempt < 5) await wait(1_000 * 2 ** attempt);
   }
   throw new Error("Release is not yet visible after the upload; retry draft to resume safely");
+}
+
+/** Only a complete public byte check may start a fresh 24-hour reuse window. */
+export async function verifyPublicReleaseDownloads(
+  version: string,
+  fingerprint: { tag: string; head: string; releaseId: number; assets: unknown[] },
+  receiptPath: string,
+  verify: (name: string) => Promise<void>
+): Promise<void> {
+  let reuseBinaries = false;
+  if (lstatSync(receiptPath, { throwIfNoEntry: false })?.isFile()) {
+    try {
+      const receipt = JSON.parse(readFileSync(receiptPath, "utf8"));
+      // Historic checkedAt receipts could have been renewed by a partial check.
+      const age = Date.now() - Date.parse(receipt.fullyVerifiedAt);
+      reuseBinaries =
+        age >= 0 &&
+        age < 24 * 60 * 60 * 1000 &&
+        JSON.stringify(receipt.fingerprint) === JSON.stringify(fingerprint);
+    } catch {
+      // A missing or corrupt receipt is not evidence of verified bytes.
+    }
+  }
+  const [dmg, , zip] = releaseAssetNames(version);
+  for (const name of publishedReleaseAssetNames(version)) {
+    if (reuseBinaries && (name === dmg || name === zip || name === stableDownloadAsset)) continue;
+    await verify(name);
+  }
+  if (reuseBinaries) return;
+  const temporary = receiptPath + "." + randomUUID();
+  writeFileSync(
+    temporary,
+    JSON.stringify({ fingerprint, fullyVerifiedAt: new Date().toISOString() }) + "\n",
+    { flag: "wx", mode: 0o600 }
+  );
+  renameSync(temporary, receiptPath);
 }

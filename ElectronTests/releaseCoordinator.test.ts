@@ -1,12 +1,16 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   releaseAssetNames,
   publishedReleaseAssetNames,
   stableDownloadAsset,
   verifyReleaseContract,
+  verifyPublicReleaseDownloads,
   waitForReleaseVisibility,
   type PreparedAssets,
   type ReleaseMetadata
@@ -143,5 +147,41 @@ describe("draft visibility retry", () => {
     );
     expect(read).toHaveBeenCalledTimes(6);
     expect(wait.mock.calls).toEqual([[1000], [2000], [4000], [8000], [16000]]);
+  });
+});
+
+describe("public download verification", () => {
+  it("rechecks every byte on expiry, without renewing the window on partial checks", async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "public-release-receipt-"));
+    const receipt = path.join(directory, "receipt.json");
+    const fingerprint = { tag: `v${version}`, head: "release", releaseId: 54, assets: [] };
+    const verify = vi.fn<(name: string) => Promise<void>>().mockResolvedValue(undefined);
+    const run = async () => {
+      verify.mockClear();
+      await verifyPublicReleaseDownloads(version, fingerprint, receipt, verify);
+      return verify.mock.calls.map(([name]) => name);
+    };
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-20T01:00:00Z"));
+      // The old format is untrustworthy even with matching IDs and a fresh timestamp.
+      writeFileSync(receipt, JSON.stringify({ fingerprint, checkedAt: new Date().toISOString() }));
+      expect(await run()).toEqual(names);
+      const initialReceipt = readFileSync(receipt, "utf8");
+      vi.setSystemTime(new Date("2026-12-21T00:59:59Z"));
+      expect(await run()).toEqual([names[1], names[3], "appcast.xml"]);
+      expect(readFileSync(receipt, "utf8")).toBe(initialReceipt);
+      vi.setSystemTime(new Date("2026-12-21T01:00:00Z"));
+      verify.mockRejectedValueOnce(new Error("public artifact unavailable"));
+      await expect(run()).rejects.toThrow("public artifact unavailable");
+      expect(readFileSync(receipt, "utf8")).toBe(initialReceipt);
+      expect(await run()).toEqual(names);
+      // Replacing a release invalidates the evidence even within the new window.
+      fingerprint.releaseId++;
+      expect(await run()).toEqual(names);
+    } finally {
+      vi.useRealTimers();
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });
