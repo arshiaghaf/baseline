@@ -469,8 +469,14 @@ function createMenuWindow(): BrowserWindow {
     menuWindow = undefined;
   });
 
-  void loadRenderer(menuWindow, "menubar");
-  return menuWindow;
+  const window = menuWindow;
+  void loadRenderer(window, "menubar").catch((error: unknown) => {
+    if (menuWindow !== window) return;
+    console.error("Could not open the Baseline menu bar:", error);
+    // Do not retain a broken renderer. The next tray click can retry.
+    window.destroy();
+  });
+  return window;
 }
 
 async function loadRenderer(

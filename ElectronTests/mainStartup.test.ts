@@ -88,6 +88,10 @@ describe("main startup activation", () => {
         hide() {
           this.visible = false;
         }
+        destroy() {
+          this.webContents.emit("destroyed");
+          this.emit("closed");
+        }
         close() {
           const preventDefault = vi.fn();
           this.emit("close", { preventDefault });
@@ -130,7 +134,8 @@ describe("main startup activation", () => {
           dialog: { showErrorBox },
           BrowserWindow: FakeWindow,
           nativeTheme: {},
-          powerMonitor
+          powerMonitor,
+          screen: new EventEmitter()
         },
         "node:path": path,
         "node:fs/promises": {},
@@ -139,7 +144,11 @@ describe("main startup activation", () => {
         "./appOpener": {},
         "./cliService": { CLIService: class {} },
         "./releaseNotesService": { ReleaseNotesService: class {} },
-        "./releaseNotesRequests": { ReleaseNotesRequests: class {} },
+        "./releaseNotesRequests": {
+          ReleaseNotesRequests: class {
+            close() {}
+          }
+        },
         "./cliServer": {
           startCLIServer: async () => {
             cliStarting();
@@ -297,6 +306,18 @@ describe("main startup activation", () => {
         expect(windows).toHaveLength(2);
         windows[1]!.emit("ready-to-show");
         expect(windows[1]!.visible).toBe(true);
+        // Failed tray renderer loads must not leave a blank popover cached forever.
+        deferredNavigation = true;
+        const trayWindow = runInContext("createMenuWindow()", context);
+        loads[4]!.fail();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(runInContext("menuWindow", context)).toBeUndefined();
+        const replacement = runInContext("createMenuWindow()", context);
+        expect(replacement).not.toBe(trayWindow);
+        replacement.destroy();
+        loads[5]!.fail();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(errors).toHaveBeenCalledTimes(outcome === "reject" ? 2 : 1);
       } finally {
         lifecycle.stop();
         vi.useRealTimers();
