@@ -465,10 +465,10 @@ function createMenuWindow(): BrowserWindow {
   menuWindow.on("blur", hideMenuWindowForNativeDismissal);
   const notesSenderID = menuWindow.webContents.id;
   menuWindow.webContents.once("destroyed", () => releaseNotesRequests.close(notesSenderID));
-  screen.on("display-metrics-changed", fitMenuWindow);
+  screen.on("display-metrics-changed", handleMenuDisplayMetrics);
   screen.on("display-removed", fitMenuWindow);
   menuWindow.on("closed", () => {
-    screen.removeListener("display-metrics-changed", fitMenuWindow);
+    screen.removeListener("display-metrics-changed", handleMenuDisplayMetrics);
     screen.removeListener("display-removed", fitMenuWindow);
     menuWindow = undefined;
     latestMenuMeasurement = undefined;
@@ -611,6 +611,17 @@ function toggleMenuWindow(): void {
   window.setAlwaysOnTop(true, "pop-up-menu");
   window.show();
   focusCurrentAdminPrompt();
+}
+
+function handleMenuDisplayMetrics(_event: Electron.Event, changed: Electron.Display): void {
+  if (!tray || !menuWindow || menuWindow.isDestroyed() || !menuWindow.isVisible()) return;
+  // A change on an unrelated screen is not a reason to move a dragged panel.
+  if (
+    screen.getDisplayMatching(menuWindow.getBounds()).id !== changed.id &&
+    screen.getDisplayMatching(tray.getBounds()).id !== changed.id
+  )
+    return;
+  fitMenuWindow();
 }
 
 function fitMenuWindow(): void {

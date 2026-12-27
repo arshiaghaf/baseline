@@ -155,7 +155,10 @@ describe("main startup activation", () => {
           nativeTheme: {},
           powerMonitor,
           screen: Object.assign(new EventEmitter(), {
-            getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: workWidth, height: 500 } })
+            getDisplayMatching: () => ({
+              id: 1,
+              workArea: { x: 0, y: 0, width: workWidth, height: 500 }
+            })
           })
         },
         "node:path": path,
@@ -345,6 +348,13 @@ describe("main startup activation", () => {
         );
         expect(replacement.getBounds()).toEqual({ x: 170, y: 24, width: 440, height: 72 });
         replacement.setBounds({ x: 98, y: 65, width: 440, height: 72 });
+        // Adjusting an unrelated monitor must not pull a dragged panel back to its tray.
+        const nativeScreen = (modules.electron as { screen: EventEmitter }).screen;
+        nativeScreen.emit("display-metrics-changed", {}, { id: 1 }, ["workArea"]);
+        expect(replacement.getBounds()).toEqual({ x: 170, y: 24, width: 440, height: 72 });
+        replacement.setBounds({ x: 98, y: 65, width: 440, height: 72 });
+        nativeScreen.emit("display-metrics-changed", {}, { id: 2 }, ["scaleFactor"]);
+        expect(replacement.getBounds()).toEqual({ x: 98, y: 65, width: 440, height: 72 });
         runInContext("updateMenuPanelHeight(320,440); updateMenuPanelHeight(188,440)", context);
         expect(replacement.getBounds()).toEqual({ x: 98, y: 65, width: 440, height: 320 });
         runInContext("updateMenuPanelHeight(560,440)", context);
