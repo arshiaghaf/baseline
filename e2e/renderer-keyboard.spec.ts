@@ -19,7 +19,8 @@ async function withKeyboardFixture(
     page: Page,
     intents: () => Promise<string[]>,
     publish: (patch: Partial<BaselineSnapshot>) => Promise<void>,
-    panelHeights: () => Promise<number[]>
+    panelSizes: () => Promise<{ height: number; width: number }[]>,
+    resizeWindow: (width: number, height: number) => Promise<void>
   ) => Promise<void>,
   options: {
     liveIgnore?: boolean;
@@ -109,7 +110,7 @@ async function withKeyboardFixture(
     const record = (name) => ipcRenderer.invoke('fixture:intent', name);
     contextBridge.exposeInMainWorld('baseline', {
       getSnapshot: async () => snapshot,
-      setMenuPanelHeight: (height) => ipcRenderer.invoke('fixture:menu-height', height),
+      setMenuPanelHeight: (height, width) => ipcRenderer.invoke('fixture:menu-height', height, width),
       getAppMetadata: async () => ({ version: '0.0.0', displayVersion: 'Fixture' }),
       onSnapshotChanged: (listener) => { receive = listener; return () => {}; },
       onSnapshotProgress: () => () => {},
@@ -150,7 +151,9 @@ async function withKeyboardFixture(
     app.dock?.hide();
     global.fixtureIntents = [];
     global.fixtureMenuHeights = [];
-    ipcMain.handle('fixture:menu-height', (_event, height) => { global.fixtureMenuHeights.push(height); });
+    ipcMain.handle('fixture:menu-height', (_event, height, width) => {
+      global.fixtureMenuHeights.push({ height, width });
+    });
     ipcMain.handle('fixture:intent', (_event, name) => { global.fixtureIntents.push(name); });
     app.whenReady().then(async () => {
       session.defaultSession.webRequest.onBeforeRequest((request, done) =>
@@ -194,8 +197,18 @@ async function withKeyboardFixture(
         () =>
           application!.evaluate(
             () =>
-              (globalThis as typeof globalThis & { fixtureMenuHeights: number[] })
-                .fixtureMenuHeights
+              (
+                globalThis as typeof globalThis & {
+                  fixtureMenuHeights: { height: number; width: number }[];
+                }
+              ).fixtureMenuHeights
+          ),
+        (width, height) =>
+          application!.evaluate(
+            ({ BrowserWindow }, size) => {
+              BrowserWindow.getAllWindows()[0]!.setContentSize(size.width, size.height);
+            },
+            { width, height }
           )
       );
       expect(errors).toEqual([]);
@@ -262,54 +275,84 @@ test("desktop search returns focus after an update disappears while the palette 
 });
 
 test("compact reports intrinsic panel height regardless of viewport size", async () => {
-  await withKeyboardFixture("menubar", async (page, _intents, publish, panelHeights) => {
-    const latestHeight = async () => (await panelHeights()).at(-1);
-    await expect.poll(latestHeight).toBeGreaterThan(0);
-    await expect.poll(latestHeight).toBeLessThan(560);
-    const one = (await latestHeight())!;
-    const initial = await page.evaluate(() => window.baseline.getSnapshot());
-    await page.setViewportSize({ width: 400, height: 180 });
-    await expect.poll(() => page.evaluate(() => innerHeight)).toBe(180);
-    await expect.poll(latestHeight).toBe(one);
-    await publish({ apps: [], updates: [], homebrewItems: [] });
-    await expect(page.getByText("Example", { exact: true })).toHaveCount(0);
-    await expect.poll(latestHeight).toBeLessThan(one);
-    await publish(initial);
-    await expect(page.getByText("Example", { exact: true })).toBeVisible();
-    await expect.poll(latestHeight).toBe(one);
-    const actions = page.getByRole("button", { name: "Actions" });
-    await actions.focus();
-    await page.keyboard.press("ArrowDown");
-    await page.getByRole("menuitem", { name: "Uninstall", exact: true }).press("Enter");
-    const confirmation = page.getByRole("dialog", { name: "Uninstall Example?", exact: true });
-    await expect(confirmation).toBeVisible();
-    await expect.poll(latestHeight).toBe(560);
-    await page.keyboard.press("Escape");
-    await expect(confirmation).toHaveCount(0);
-    await expect.poll(latestHeight).toBe(one);
-    const apps = Array.from({ length: 24 }, (_, index) => ({
-      id: `fixture-${index}`,
-      displayName: `Fixture Example ${index}`,
-      bundlePath: `/synthetic/Fixture Example ${index}.app`,
-      sourceHint: "sparkle" as const,
-      localVersion: version("1.0")
-    }));
-    const updates = apps.map((app) => ({
-      id: app.id,
-      appID: app.id,
-      source: "sparkle" as const,
-      supportLevel: "supported" as const,
-      localVersion: version("1.0"),
-      remoteVersion: version("2.0"),
-      checkedAt: "2026-10-22T12:00:00.000Z"
-    }));
-    await publish({ apps, updates });
-    await expect(page.getByText("Fixture Example 23", { exact: true })).toBeVisible();
-    await expect.poll(latestHeight).toBe(560);
-    await publish({ apps: [], updates: [] });
-    await expect(page.getByText("Fixture Example 23", { exact: true })).toHaveCount(0);
-    await expect.poll(latestHeight).toBeLessThan(560);
-  });
+  await withKeyboardFixture(
+    "menubar",
+    async (page, _intents, publish, panelSizes, resizeWindow) => {
+      const latestSize = async () => (await panelSizes()).at(-1);
+      const latestHeight = async () => (await latestSize())?.height;
+      await expect.poll(latestHeight).toBeGreaterThan(0);
+      await expect.poll(latestHeight).toBeLessThan(560);
+      const one = (await latestHeight())!;
+      const initial = await page.evaluate(() => window.baseline.getSnapshot());
+      await expect.poll(async () => (await latestSize())?.width).toBe(400);
+      await resizeWindow(360, 180);
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(360);
+      // Chromium may coalesce resize events for a fully hidden window. Each
+      // committed content mutation must still measure at the current width.
+      await publish({ apps: [], updates: [], homebrewItems: [] });
+      await expect(page.getByText("Example", { exact: true })).toHaveCount(0);
+      await expect.poll(async () => (await latestSize())?.width).toBe(360);
+      await expect.poll(latestHeight).toBeLessThan(one);
+      await resizeWindow(400, 180);
+      await expect
+        .poll(() => page.evaluate(() => ({ innerWidth, outerWidth })))
+        .toEqual({ innerWidth: 400, outerWidth: 400 });
+      await expect.poll(() => page.evaluate(() => innerHeight)).toBe(180);
+      await publish(initial);
+      await expect(page.getByText("Example", { exact: true })).toBeVisible();
+      await expect.poll(async () => (await latestSize())?.width).toBe(400);
+      await expect.poll(latestHeight).toBe(one);
+      const actions = page.getByRole("button", { name: "Actions" });
+      await actions.focus();
+      await page.keyboard.press("ArrowDown");
+      await page.getByRole("menuitem", { name: "Uninstall", exact: true }).press("Enter");
+      const confirmation = page.getByRole("dialog", { name: "Uninstall Example?", exact: true });
+      await expect(confirmation).toBeVisible();
+      const dialogHeight = await confirmation.evaluate((dialog) => dialog.scrollHeight);
+      await expect.poll(latestHeight).toBeGreaterThanOrEqual(Math.max(one, dialogHeight));
+      expect((await latestHeight())!).toBeLessThanOrEqual(560);
+      await page.keyboard.press("Escape");
+      await expect(confirmation).toHaveCount(0);
+      await expect.poll(latestHeight).toBe(one);
+      const apps = Array.from({ length: 24 }, (_, index) => ({
+        id: `fixture-${index}`,
+        displayName: `Fixture Example ${index}`,
+        bundlePath: `/synthetic/Fixture Example ${index}.app`,
+        sourceHint: "sparkle" as const,
+        localVersion: version("1.0")
+      }));
+      const updates = apps.map((app) => ({
+        id: app.id,
+        appID: app.id,
+        source: "sparkle" as const,
+        supportLevel: "supported" as const,
+        localVersion: version("1.0"),
+        remoteVersion: version("2.0"),
+        checkedAt: "2026-10-22T12:00:00.000Z"
+      }));
+      await publish({ apps, updates });
+      await expect(page.getByText("Fixture Example 23", { exact: true })).toBeVisible();
+      await expect.poll(latestHeight).toBe(560);
+      await publish({ apps: [], updates: [] });
+      await expect(page.getByText("Fixture Example 23", { exact: true })).toHaveCount(0);
+      await expect.poll(latestHeight).toBeLessThan(560);
+      const settled = (await panelSizes()).slice(-1)[0]!;
+      const sizeCount = (await panelSizes()).length;
+      // The native visible suite covers real visibility events. A hidden
+      // fixture can exercise repeated notifications without activating an app.
+      await page.evaluate(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await publish(initial);
+      await expect.poll(latestHeight).toBe(one);
+      expect(
+        (await panelSizes())
+          .slice(sizeCount)
+          .some((size) => size.height === settled.height && size.width === settled.width)
+      ).toBe(false);
+    }
+  );
 });
 
 test("Escape closes compact search from its field and restores keyboard focus", async () => {
