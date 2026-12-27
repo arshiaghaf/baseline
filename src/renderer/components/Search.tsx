@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import type { SearchDraft } from "../hooks/useSearchDraft";
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useId, useRef } from "react";
 import { Search, X } from "lucide-react";
 import type { BaselineSnapshot } from "../../shared/domain";
 import { toolbarIconStrokeWidth } from "../constants";
@@ -21,6 +21,7 @@ export function ToolbarSearch({
   onClose: () => void;
   searchDraft: SearchDraft;
 }) {
+  const fieldID = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -58,7 +59,7 @@ export function ToolbarSearch({
       className={open ? "toolbar-search open" : "toolbar-search"}
       onClick={(event) => event.stopPropagation()}
     >
-      <div className="toolbar-search-field">
+      <div id={fieldID} className="toolbar-search-field" inert={!open} aria-hidden={!open}>
         <input
           ref={inputRef}
           value={searchDraft.text}
@@ -71,7 +72,7 @@ export function ToolbarSearch({
           onCompositionEnd={(event) => searchDraft.compositionEnd(event.currentTarget.value)}
           placeholder="Search"
           tabIndex={open ? 0 : -1}
-          aria-hidden={!open}
+          aria-label="Search"
         />
         {searchDraft.error && (
           <span role="alert">Could not update search. Press Enter to try again.</span>
@@ -92,6 +93,8 @@ export function ToolbarSearch({
       <button
         className="toolbar-button"
         onClick={onToggle}
+        aria-expanded={open}
+        aria-controls={fieldID}
         title={open ? "Close Search" : "Search"}
       >
         <Search size={16} strokeWidth={toolbarIconStrokeWidth} />

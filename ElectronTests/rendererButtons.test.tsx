@@ -2131,6 +2131,35 @@ describe("renderer button parity", () => {
     expect(screen.getByText("Diagnostic report")).toBeInTheDocument();
   });
 
+  it("keeps a collapsed tray search out of the accessibility tree without losing its query", () => {
+    render(
+      <Dashboard
+        compact
+        onOpenSettings={() => undefined}
+        snapshot={snapshot({ searchText: "obsidian" })}
+      />
+    );
+    const toggle = screen.getByRole("button", { name: "Close Search" });
+    const input = screen.getByPlaceholderText("Search");
+    expect(input).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Clear Search" })).toBeInTheDocument();
+
+    fireEvent.mouseDown(toggle);
+    fireEvent.click(toggle, { detail: 1 });
+
+    expect(screen.queryByRole("button", { name: "Clear Search" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    const field = document.getElementById(toggle.getAttribute("aria-controls")!);
+    expect(field).toHaveAttribute("inert");
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("textbox", { name: "Search" })).toHaveFocus();
+    expect(input).toHaveValue("obsidian");
+    expect(window.baseline.setSearchText).not.toHaveBeenCalled();
+  });
+
   it("opens compact toolbar search and collapses it on outside click without clearing text", async () => {
     render(
       <Dashboard
