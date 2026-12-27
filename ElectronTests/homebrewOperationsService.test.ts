@@ -251,6 +251,35 @@ describe("HomebrewOperationsService", () => {
     }
   );
 
+  it("reconciles a rejected batch command before unlocking and permits a retry", async () => {
+    const h = harness();
+    h.runCommand.mockResolvedValueOnce({ success: true, status: 0, output: "" });
+    h.runCommand.mockRejectedValueOnce(new Error("fixture runner stopped"));
+    try {
+      h.refresh.mockImplementation(async () => {
+        expect(h.lock.activeCommandCount).toBe(1);
+        expect(h.state.isRunningHomebrewMaintenance).toBe(false);
+        expect(h.state.homebrewUpdatingItemIDs).toEqual([]);
+      });
+      await expect(h.service.performHomebrewUpdateAll()).rejects.toThrow("fixture runner stopped");
+      expect(h.refresh).toHaveBeenCalledOnce();
+      expect(h.lock.isCommandActive).toBe(false);
+      expect(h.state.homebrewOperation).toBeUndefined();
+      expect(h.state.homebrewBatchProgressByItemID).toEqual({});
+      expect(h.stats).not.toHaveBeenCalled();
+      await h.service.performHomebrewUpdateAll();
+      expect(h.runCommand.mock.calls.map(([args]) => args[0])).toEqual([
+        "update",
+        "upgrade",
+        "update",
+        "upgrade"
+      ]);
+      expect(h.stats).toHaveBeenCalledOnce();
+    } finally {
+      h.service.dispose();
+    }
+  });
+
   it.each(["single", "batch"] as const)(
     "does not credit a same-name formula dependency when a %s cask upgrade fails",
     async (scenario) => {

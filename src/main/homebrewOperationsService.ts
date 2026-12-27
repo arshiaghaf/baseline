@@ -730,6 +730,29 @@ export class HomebrewOperationsService {
       } finally {
         this.applyOperationNotice(statsNotice);
       }
+    } catch (error) {
+      if (this.state.isRunningHomebrewMaintenance) {
+        // A runner or callback can reject instead of returning a CommandResult.
+        // Drop only this batch's transient state and reconcile potential changes
+        // under the command reservation before allowing queued work to start.
+        const ids = new Set(affected.map((item) => item.id));
+        this.patch({
+          isRunningHomebrewMaintenance: false,
+          homebrewUpdatingItemIDs: this.state.homebrewUpdatingItemIDs.filter((id) => !ids.has(id)),
+          homebrewBatchProgressByItemID: Object.fromEntries(
+            Object.entries(this.state.homebrewBatchProgressByItemID).filter(([id]) => !ids.has(id))
+          )
+        });
+        try {
+          await this.refresh(true);
+        } catch (refreshError) {
+          throw new AggregateError(
+            [error, refreshError],
+            "Homebrew maintenance and refresh failed."
+          );
+        }
+      }
+      throw error;
     } finally {
       this.releaseOperation(releaseHomebrewCommandLock);
     }
