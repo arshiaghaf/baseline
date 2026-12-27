@@ -54,14 +54,14 @@
     "@electron/asar": "^4.3.4",
     "@electron/osx-sign": "^2.7.2",
     "@eslint/js": "^10.0.1",
-    "@playwright/test": "^1.65.2",
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/postcss": "^4.3.5",
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^24.19.2",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.3.1",
+    "@vitejs/plugin-react": "^6.4.0",
     "autoprefixer": "^10.7.1",
     "electron": "^45.8.2",
     "electron-installer-dmg": "^5.0.1",
@@ -73,9 +73,9 @@
     "tailwindcss": "^4.3.5",
     "tsrs": "7.1.0",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.75.0",
+    "typescript-eslint": "^8.77.0",
     "undici": "^7.30.5",
-    "vite": "^8.4.2",
+    "vite": "^8.4.6",
     "vitest": "^5.0.0"
   }
 }
