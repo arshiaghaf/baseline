@@ -149,6 +149,38 @@ describe("bundle scanner", () => {
     expect((await scan).map((app) => app.displayName)).toEqual(["A", "B", "C", "D", "E", "F"]);
   });
 
+  it("does not start queued bundles or publish partial results after cancellation", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "baseline-scan-cancel-"));
+    tempDirs.push(root);
+    for (const name of ["A", "B", "C", "D", "E"]) await mkdir(path.join(root, `${name}.app`));
+    const controller = new AbortController();
+    const onAppRead = vi.fn();
+    const onRootRead = vi.fn();
+    let rejectLate!: (error: Error) => void;
+    const blocked = new Promise<never>((_, reject) => {
+      rejectLate = reject;
+    });
+    const read = vi.spyOn(testingExports.directoryRuntime, "access").mockReturnValue(blocked);
+    const scan = new BundleScannerClient().scanApplications([root], {
+      signal: controller.signal,
+      onRootRead,
+      onAppRead
+    });
+    try {
+      await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(4));
+      const reason = new Error("refresh superseded");
+      controller.abort(reason);
+      await expect(scan).rejects.toBe(reason);
+      expect(onAppRead).not.toHaveBeenCalled();
+      expect(onRootRead).not.toHaveBeenCalled();
+      expect(read).toHaveBeenCalledTimes(4);
+    } finally {
+      controller.abort();
+      rejectLate(new Error("late file read failure"));
+      await Promise.allSettled([scan, blocked]);
+    }
+  });
+
   it("retains traversal-order alias ownership when the first read is delayed", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "baseline-alias-order-"));
     tempDirs.push(root);
