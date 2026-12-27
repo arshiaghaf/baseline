@@ -748,8 +748,8 @@ for (const [surface, standaloneCask, arrival] of [
 }
 
 test("compact uninstall confirmation keeps long names and actions inside the panel", async () => {
-  await withKeyboardFixture("menubar", async (page, intents, publish) => {
-    const name = "AnUnbrokenApplicationName".repeat(8);
+  await withKeyboardFixture("menubar", async (page, intents, publish, panelSizes, resizeWindow) => {
+    const name = "AnUnbrokenApplicationName".repeat(10);
     await publish({
       apps: [],
       updates: [],
@@ -766,16 +766,38 @@ test("compact uninstall confirmation keeps long names and actions inside the pan
       ]
     });
     const actions = page.getByRole("button", { name: "Actions" });
-    await actions.focus();
-    await page.keyboard.press("ArrowUp");
-    await page.getByRole("menuitem", { name: "Uninstall", exact: true }).press("Enter");
-    const dialog = page.getByRole("dialog", { name: "Uninstall " + name + "?" });
-    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
-    expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-    await page.keyboard.press("Escape");
-    await expect(dialog).toHaveCount(0);
-    await expect(actions).toBeFocused();
-    expect(await intents()).toEqual([]);
+    await resizeWindow(360, 160);
+    await expect.poll(() => page.evaluate(() => innerHeight)).toBe(160);
+    const initialHeight = (await panelSizes()).at(-1)!.height;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await actions.focus();
+      await page.keyboard.press("ArrowUp");
+      await page.getByRole("menuitem", { name: "Uninstall", exact: true }).press("Enter");
+      const dialog = page.getByRole("dialog", { name: "Uninstall " + name + "?" });
+      await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+      expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      await expect
+        .poll(async () => (await panelSizes()).at(-1)!.height)
+        .toBeGreaterThan(initialHeight);
+      await resizeWindow(360, (await panelSizes()).at(-1)!.height);
+      const cancel = dialog.getByRole("button", { name: "Cancel" });
+      // Use native focus scrolling rather than Playwright's click auto-scroll.
+      for (const button of [cancel, dialog.getByRole("button", { name: "Uninstall " + name })]) {
+        await button.focus();
+        expect(
+          await button.evaluate((el) => {
+            const r = el.getBoundingClientRect();
+            return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+          })
+        ).toBe(true);
+      }
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      await expect(actions).toBeFocused();
+      expect(await intents()).toEqual([]);
+      await expect.poll(async () => (await panelSizes()).at(-1)!.height).toBe(initialHeight);
+      await resizeWindow(360, initialHeight);
+    }
   });
 });
 
