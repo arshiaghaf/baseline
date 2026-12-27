@@ -316,6 +316,41 @@ test("compact tray keeps keyboard focus through toolbar and row actions", async 
   });
 });
 
+test("compact last-row actions stay inside the panel without another scroll", async () => {
+  await withKeyboardFixture("menubar", async (page, intents, publish) => {
+    const items = Array.from({ length: 15 }, (_, index) => ({
+      id: `cask:title-${index}`,
+      token: `title-${index}`,
+      name: `Title ${String(index).padStart(2, "0")}`,
+      kind: "cask" as const,
+      installedVersion: version("1.0"),
+      latestVersion: version("2.0"),
+      isOutdated: true
+    }));
+    await publish({ apps: [], updates: [], homebrewItems: items });
+    const lastRow = page.getByRole("article").filter({ hasText: items.at(-1)!.name });
+    const actions = lastRow.getByRole("button", { name: "Actions" });
+    await expect(actions).toBeAttached();
+    await page.locator(".content.single").evaluate((content) => {
+      content.scrollTop = content.scrollHeight;
+    });
+    await actions.click();
+
+    // Do not let Playwright auto-scroll the menu into view and mask clipping.
+    const menu = lastRow.getByRole("menu");
+    await expect(menu.getByRole("menuitem", { name: "Uninstall" })).toBeAttached();
+    expect(
+      await menu.evaluate((element) => {
+        const bounds = element.closest(".content.single")!.getBoundingClientRect();
+        const rect = element.getBoundingClientRect();
+        return rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+      })
+    ).toBe(true);
+    await menu.getByRole("menuitem", { name: "Ignore" }).click();
+    await expect.poll(intents).toEqual(["ignore"]);
+  });
+});
+
 for (const placement of ["inline", "floating"] as const) {
   test(`${placement} Search row menu supports keyboard traversal and activation`, async () => {
     await withKeyboardFixture("main", async (page, intents) => {
