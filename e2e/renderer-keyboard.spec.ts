@@ -351,6 +351,35 @@ test("compact last-row actions stay inside the panel without another scroll", as
   });
 });
 
+test("compact long errors remain readable without hiding the update rows", async () => {
+  await withKeyboardFixture("menubar", async (page, _intents, publish) => {
+    const message = `Homebrew uninstall failed. /usr/local/Caskroom/${"X".repeat(260)} ${"Could not complete the operation. ".repeat(8)}`;
+    const failures = Array.from({ length: 13 }, (_, index) => ({
+      id: `uninstall:cask:error-${index}`,
+      entityID: `cask:error-${index}`,
+      operation: "uninstall" as const,
+      reason: "command" as const,
+      status: 1,
+      occurredAt: "2026-10-22T12:00:00.000Z"
+    }));
+    await publish({ refreshErrorMessage: message, operationFailures: failures });
+    const notice = page.locator(".notice");
+    await expect(notice).toHaveText(message.trim());
+    expect(await notice.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    const content = page.locator(".content.single");
+    const usableHeight = await content.evaluate((el) => el.clientHeight);
+    const row = page.getByRole("article").filter({ hasText: "Example" }).first();
+    expect(usableHeight).toBeGreaterThan((await row.boundingBox())!.height);
+    // All failures are reachable inside the same panel, including expanded details.
+    const lastFailure = page.locator(".operation-failure").last();
+    await lastFailure.locator("summary").click();
+    const copy = lastFailure.getByRole("button", { name: "Copy", exact: true });
+    await copy.scrollIntoViewIfNeeded();
+    await expect(copy).toBeInViewport();
+    await expect(row).toBeInViewport();
+  });
+});
+
 for (const placement of ["inline", "floating"] as const) {
   test(`${placement} Search row menu supports keyboard traversal and activation`, async () => {
     await withKeyboardFixture("main", async (page, intents) => {

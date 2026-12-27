@@ -260,6 +260,27 @@
   font-size: 14px;
 }
 
+/* Bound the whole notice area, not each error separately: the compact panel
+   must still leave room to reach the update rows after several failures. */
+.compact-feedback {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 50%;
+  overflow: auto;
+}
+
+.compact-feedback > .notice {
+  flex: none;
+  overflow-wrap: anywhere;
+}
+
+.compact-feedback > .operation-failures {
+  max-height: none;
+  overflow: visible;
+}
+
 .app-shell:not(.compact):not(.settings-shell) .content > .operation-failures {
   width: min(calc(100% - 28px), var(--main-content-max-width));
   margin-inline: auto;

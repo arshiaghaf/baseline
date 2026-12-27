@@ -325,8 +325,10 @@ export function Dashboard({
             </button>
           </div>
         </header>
-        <RefreshFeedback snapshot={snapshot} />
-        <OperationFailures snapshot={snapshot} />
+        <div className="compact-feedback">
+          <RefreshFeedback snapshot={snapshot} />
+          <OperationFailures snapshot={snapshot} />
+        </div>
         <section
           className="content single"
           onClick={(event) => {
