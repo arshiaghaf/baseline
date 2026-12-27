@@ -258,6 +258,10 @@ export class CatalogueCache<T> {
       if (response.status !== 304 && !response.ok) {
         const retryAfter = response.headers.get("retry-after");
         if (response.status === 429 || (response.status === 503 && retryAfter !== null)) {
+          // The refusal is established already, even if the last subscriber
+          // cancels while the provider response body is being discarded.
+          this.lastRequestFailed = true;
+          this.uncachedResponse = undefined;
           const delay = /^\d+$/u.test(retryAfter ?? "")
             ? Number(retryAfter) * 1000
             : Date.parse(retryAfter ?? "") - Date.now();

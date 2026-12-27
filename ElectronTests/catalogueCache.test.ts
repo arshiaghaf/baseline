@@ -218,6 +218,43 @@ describe("catalogue freshness and last-good indexes", () => {
     }
   );
 
+  it("marks publisher refusal before the final refresh subscriber cancels", async () => {
+    const { cache, fetchMock, response } = fixture();
+    const initial = response();
+    initial.headers.set("cache-control", "max-age=30, must-revalidate");
+    fetchMock.mockResolvedValueOnce(initial);
+    const first = await cache.fetch();
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const cancel = vi.fn(() => gate);
+    fetchMock.mockResolvedValueOnce(
+      new Response(new ReadableStream({ cancel }), {
+        status: 429,
+        headers: { "retry-after": "120" }
+      })
+    );
+    const controller = new AbortController();
+    const request = cache.fetch({ force: true, signal: controller.signal });
+    const observed = request.catch(() => undefined);
+    try {
+      await vi.waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
+      controller.abort();
+      await observed;
+      expect(cache.status).toMatchObject({ stale: true, unavailable: false });
+      finish();
+      expect(await cache.fetch({ force: true })).toBe(first);
+      vi.advanceTimersByTime(30_000);
+      expect(await cache.fetch({ force: true })).toEqual([]);
+      expect(cache.status.unavailable).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      finish();
+      await observed;
+    }
+  });
+
   it("retains a publisher retry deadline through a system-clock correction without cached data", async () => {
     const { cache, fetchMock, response } = fixture();
     fetchMock
