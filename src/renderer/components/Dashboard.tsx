@@ -307,7 +307,7 @@ export function Dashboard({
               }}
             />
             <UpdateCheckStatus snapshot={snapshot} />
-            <RefreshControl snapshot={snapshot} />
+            <RefreshControl compact snapshot={snapshot} />
             <button
               className="toolbar-button"
               onClick={() => {

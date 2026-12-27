@@ -778,3 +778,27 @@ test("compact uninstall confirmation keeps long names and actions inside the pan
     expect(await intents()).toEqual([]);
   });
 });
+
+test("compact refresh respects Reduce Motion without hiding its busy state", async () => {
+  await withKeyboardFixture("menubar", async (page, _intents, publish) => {
+    await publish({ isRefreshing: true });
+    const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+    const glyph = refresh.locator(".spin");
+    const staticBusy = refresh.locator(".refresh-static-busy");
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme, reducedMotion: "no-preference" });
+      await expect(glyph).toBeVisible();
+      await expect(staticBusy).toBeHidden();
+      await expect(glyph).toHaveCSS("animation-name", "spin");
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await expect(glyph).toHaveCSS("animation-name", "none");
+      await expect(refresh).toHaveAttribute("aria-busy", "true");
+      await expect(staticBusy).toBeVisible();
+      await expect(glyph).toBeHidden();
+    }
+    await publish({ isRefreshing: false });
+    await expect(staticBusy).toHaveCount(0);
+    await expect(refresh.locator("svg")).toBeVisible();
+    await expect(refresh).not.toHaveAttribute("aria-busy", "true");
+  });
+});
