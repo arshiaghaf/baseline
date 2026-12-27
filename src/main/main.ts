@@ -679,10 +679,8 @@ function showWindow(window?: BrowserWindow): void {
 }
 
 function focusCurrentAdminPrompt(): boolean {
-  const operation = store?.getSnapshot().homebrewOperation;
-  return operation?.phase === "waiting" && operation.waitingPromptID
-    ? focusAdminAskpass(operation.id, operation.waitingPromptID)
-    : false;
+  const prompt = store?.waitingAdminPrompt();
+  return prompt ? focusAdminAskpass(prompt.operationID, prompt.promptID) : false;
 }
 
 function wireStoreEvents(): void {

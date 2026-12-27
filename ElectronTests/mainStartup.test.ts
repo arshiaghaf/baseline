@@ -122,6 +122,7 @@ describe("main startup activation", () => {
       const snapshot = { ...defaultPersistedSnapshot(), showMenuBarIcon: false };
       class FakeStore extends EventEmitter {
         catchUpAutoRefresh = catchUpAutoRefresh;
+        waitingAdminPrompt = () => undefined;
         getSnapshot() {
           return snapshot;
         }
