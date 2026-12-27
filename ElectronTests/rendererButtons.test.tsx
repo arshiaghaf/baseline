@@ -3,23 +3,21 @@
 
 import { useSearchDraft } from "../src/renderer/hooks/useSearchDraft";
 import { SearchField, ToolbarSearch } from "../src/renderer/components/Search";
-import { RefreshIntervalInput } from "../src/renderer/components/SettingsView";
+import { UpdateCheckStatus } from "../src/renderer/components/RefreshFeedback";
+import { RefreshIntervalInput, SettingsView } from "../src/renderer/components/SettingsView";
 import { PermissionGuide } from "../src/renderer/components/PermissionGuide";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "../src/renderer/main";
+import { ActionConfirmationContext } from "../src/renderer/components/ActionConfirmation";
+import { Dashboard } from "../src/renderer/components/Dashboard";
+import { HomebrewSection } from "../src/renderer/components/DashboardContent";
+import { OperationFailures } from "../src/renderer/components/OperationFailures";
+import { UpdateActionButton } from "../src/renderer/components/CommonControls";
 import {
-  ActionConfirmationContext,
-  App,
   AppRow,
-  Dashboard,
   DiscoverRow,
   HomebrewRow,
-  HomebrewSection,
-  OperationFailures,
-  SettingsView,
-  UpdateActionButton
-} from "../src/renderer/main";
-import {
   AppUpdateCard,
   HomebrewUpdateCard,
   RecentAppCard,
@@ -1169,6 +1167,33 @@ describe("renderer button parity", () => {
     expect(appSurface).not.toHaveAttribute("inert");
     expect(screen.getByRole("heading", { level: 1, name: "Apps" })).toBeInTheDocument();
   });
+
+  it.each(["removed", "disabled"] as const)(
+    "restores Search focus if its shortcut opener is %s during a refresh",
+    (transition) => {
+      const view = (state: BaselineSnapshot) => (
+        <Dashboard compact={false} onOpenSettings={() => {}} snapshot={state} />
+      );
+      const { rerender } = render(view(snapshot({ selectedTab: "apps" })));
+      const previous = screen.getByRole("button", { name: "Update" });
+      previous.focus();
+      fireEvent.keyDown(document, { key: "k", metaKey: true });
+      expect(screen.getByRole("textbox")).toHaveFocus();
+      rerender(
+        view(
+          snapshot(
+            transition === "removed"
+              ? { selectedTab: "apps", updates: [], homebrewItems: [] }
+              : { selectedTab: "apps", appUpdatingIDs: [app.id] }
+          )
+        )
+      );
+      if (transition === "removed") expect(previous).not.toBeInTheDocument();
+      else expect(previous).toHaveAttribute("tabindex", "-1");
+      fireEvent.keyDown(document, { key: "Escape" });
+      expect(screen.getByRole("button", { name: "Search" })).toHaveFocus();
+    }
+  );
 
   it("skips non-tabbable status glyphs when trapping search palette focus", () => {
     const item: HomebrewCaskDiscoveryItem = {
@@ -3832,6 +3857,119 @@ describe("renderer button parity", () => {
     expect(within(installedHomebrew as HTMLElement).getByText("managed")).toBeInTheDocument();
   });
 
+  it("looks up update-check names in a single inventory pass only when details open", () => {
+    let reads = 0;
+    const apps = Array.from({ length: 64 }, (_, i) => ({
+      ...app,
+      get id() {
+        reads++;
+        return `app:${i}`;
+      },
+      displayName: `Installed ${i}`
+    }));
+    const state = snapshot({
+      apps,
+      appProviderChecks: Object.fromEntries(
+        Array.from({ length: 65 }, (_, i) => [
+          `app:${i}`,
+          { fingerprint: "test", status: "failed" }
+        ])
+      )
+    });
+    render(<UpdateCheckStatus snapshot={state} />);
+    expect(reads).toBe(0);
+    fireEvent.click(screen.getByRole("button", { name: "Update check details" }));
+    expect(screen.getByText("Installed 63")).toBeVisible();
+    expect(screen.getByText("Unavailable app")).toBeVisible();
+    expect(reads).toBeLessThanOrEqual(apps.length);
+  });
+
+  it("preserves the first installed app name for duplicate inventory IDs in check details", () => {
+    render(
+      <UpdateCheckStatus
+        snapshot={snapshot({
+          apps: [app, { ...app, displayName: "Stale duplicate" }],
+          appProviderChecks: { [app.id]: { fingerprint: "test", status: "failed" } }
+        })}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Update check details" }));
+    expect(screen.getByText(app.displayName)).toBeVisible();
+    expect(screen.queryByText("Stale duplicate")).not.toBeInTheDocument();
+  });
+
+  it.each(["all", "apps", "homebrew"] as const)(
+    "skips recent-history row construction while its %s section is collapsed",
+    (selectedTab) => {
+      let dateReads = 0;
+      const state = snapshot({
+        selectedTab,
+        updates: [],
+        homebrewItems: [{ ...cask, isOutdated: false }],
+        collapsedAppSectionIDs: ["recentlyUpdated"],
+        collapsedHomebrewSectionIDs: ["recentlyUpdated"],
+        recentlyUpdated: [
+          {
+            id: "app-history",
+            appID: app.id,
+            displayName: app.displayName,
+            fromVersion: version("1"),
+            toVersion: version("2"),
+            get updatedAt() {
+              dateReads++;
+              return "2026-10-18T10:00:00Z";
+            }
+          }
+        ],
+        homebrewRecentlyUpdated: [
+          {
+            id: "cask-history",
+            itemID: cask.id,
+            token: cask.token,
+            kind: cask.kind,
+            displayName: cask.name,
+            fromVersion: version("1"),
+            toVersion: version("2"),
+            get updatedAt() {
+              dateReads++;
+              return "2026-10-18T10:00:00Z";
+            }
+          }
+        ]
+      });
+      const { container, rerender } = render(
+        <Dashboard compact={false} snapshot={state} onOpenSettings={() => {}} />
+      );
+      expect(screen.getByRole("button", { name: "Recently Updated" })).toBeVisible();
+      expect(container.querySelector(".recent-grid")).toBeNull();
+      expect(dateReads).toBe(0);
+      rerender(
+        <Dashboard
+          compact={false}
+          snapshot={{ ...state, collapsedAppSectionIDs: [], collapsedHomebrewSectionIDs: [] }}
+          onOpenSettings={() => {}}
+        />
+      );
+      expect(container.querySelector(".recent-grid")).toBeInTheDocument();
+      expect(dateReads).toBeGreaterThan(0);
+    }
+  );
+
+  it("starts each Settings pane at the top without losing position during a snapshot update", () => {
+    const { container, rerender } = render(<SettingsView snapshot={snapshot()} />);
+    const pane = container.querySelector<HTMLElement>(".settings-content")!;
+    pane.scrollTop = 140;
+    fireEvent.click(screen.getByRole("button", { name: "Profile" }));
+    expect(pane.scrollTop).toBe(0);
+    expect(screen.getByRole("button", { name: "Profile", current: "page" })).toBeVisible();
+    pane.scrollTop = 80;
+    rerender(<SettingsView snapshot={snapshot({ isRefreshing: true })} />);
+    expect(pane.scrollTop).toBe(80);
+    fireEvent.click(screen.getByRole("button", { name: "Diagnostics" }));
+    expect(pane.scrollTop).toBe(0);
+    expect(screen.getByRole("button", { name: "Diagnostics", current: "page" })).toBeVisible();
+  });
+
   it("clears stale diagnostic copy success on failure and announces retry success", async () => {
     const copy = vi.mocked(window.baseline.copyDiagnostics);
     copy
@@ -5345,6 +5483,22 @@ it("ignores search failures after an authoritative edit from another renderer", 
   await act(async () => reject(new Error("Old request failed")));
   expect(screen.getByPlaceholderText("Search")).toHaveValue("external");
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("lets the input method handle Escape and Tab before applying palette shortcuts", () => {
+  render(<Dashboard compact={false} onOpenSettings={() => {}} snapshot={snapshot()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  const input = screen.getByRole("textbox");
+  fireEvent.compositionStart(input);
+  fireEvent.change(input, { target: { value: "に" } });
+  for (const key of ["Tab", "Escape"]) {
+    expect(fireEvent.keyDown(input, { key, isComposing: true })).toBe(true);
+    expect(screen.getByRole("dialog", { name: "Search" })).toBeVisible();
+    expect(window.baseline.setSearchText).not.toHaveBeenCalled();
+  }
+  fireEvent.compositionEnd(input, { data: "日", target: { value: "日" } });
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(screen.queryByRole("dialog", { name: "Search" })).not.toBeInTheDocument();
 });
 
 it("finishes a composing query before closing the palette and can edit after reopening", () => {

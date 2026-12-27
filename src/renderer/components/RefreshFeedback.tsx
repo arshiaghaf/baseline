@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { AlertTriangle, ChevronDown, Info, RefreshCcw } from "lucide-react";
-import type { BaselineSnapshot } from "../../shared/domain";
+import { useMemo } from "react";
+import type { AppProviderCheck, BaselineSnapshot } from "../../shared/domain";
 import { baseline } from "../ipc";
 import { toolbarIconStrokeWidth } from "../constants";
 import { appCheckLabel } from "../helpers/appChecks";
@@ -66,19 +67,7 @@ export function UpdateCheckStatus({ snapshot }: { snapshot: BaselineSnapshot }) 
                 </p>
               )}
             </div>
-            <ul className="update-check-list">
-              {checks.map(([id, check]) => (
-                <li key={id}>
-                  <strong>
-                    {snapshot.apps.find((app) => app.id === id)?.displayName ?? "Unavailable app"}
-                  </strong>
-                  <span>{appCheckLabel(check)}</span>
-                  {check.checkedAt && check.status === "failed" && (
-                    <span>Last successful check: {new Date(check.checkedAt).toLocaleString()}</span>
-                  )}
-                </li>
-              ))}
-            </ul>
+            <UpdateCheckList apps={snapshot.apps} checks={checks} />
             <div className="update-check-footer">
               <p>Refresh retries failed checks and searches apps without a verified source.</p>
               <button
@@ -96,6 +85,35 @@ export function UpdateCheckStatus({ snapshot }: { snapshot: BaselineSnapshot }) 
         )}
       </ToolbarPopover>
     </>
+  );
+}
+
+function UpdateCheckList({
+  apps,
+  checks
+}: {
+  apps: BaselineSnapshot["apps"];
+  checks: [string, AppProviderCheck][];
+}) {
+  const names = useMemo(() => {
+    const byID = new Map<string, string>();
+    for (const { id, displayName } of apps) {
+      if (!byID.has(id)) byID.set(id, displayName);
+    }
+    return byID;
+  }, [apps]);
+  return (
+    <ul className="update-check-list">
+      {checks.map(([id, check]) => (
+        <li key={id}>
+          <strong>{names.get(id) ?? "Unavailable app"}</strong>
+          <span>{appCheckLabel(check)}</span>
+          {check.checkedAt && check.status === "failed" && (
+            <span>Last successful check: {new Date(check.checkedAt).toLocaleString()}</span>
+          )}
+        </li>
+      ))}
+    </ul>
   );
 }
 

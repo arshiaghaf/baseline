@@ -18,12 +18,13 @@ describe("main startup activation", () => {
   it.each([
     { outcome: "resolve", cli: false },
     { outcome: "reject", cli: false },
-    { outcome: "resolve", cli: true },
+    { outcome: "resolve", cli: true, afterCLI: false },
+    { outcome: "resolve", cli: true, afterCLI: true },
     { outcome: "unreadable", cli: false },
     { outcome: "unreadable", cli: true }
   ])(
     "handles $outcome during startup with CLI background mode set to $cli",
-    async ({ outcome, cli }) => {
+    async ({ outcome, cli, afterCLI }) => {
       let release!: () => void;
       let reject!: (error: Error) => void;
       const probe = new Promise<void>((yes, no) => {
@@ -50,9 +51,12 @@ describe("main startup activation", () => {
         })
       });
       const windows: FakeWindow[] = [];
+      let deferredNavigation = false;
+      const loads: { url: string; finish: () => void; fail: () => void }[] = [];
       class FakeWindow extends EventEmitter {
         visible = false;
-        webContents = new EventEmitter();
+        currentURL = "";
+        webContents = Object.assign(new EventEmitter(), { getURL: () => this.currentURL });
         constructor(readonly options: { webPreferences?: { preload?: string } }) {
           super();
           windows.push(this);
@@ -60,8 +64,22 @@ describe("main startup activation", () => {
         static getAllWindows() {
           return windows;
         }
-        loadURL() {
-          return Promise.resolve();
+        loadURL(url: string) {
+          if (!deferredNavigation) {
+            this.currentURL = url;
+            return Promise.resolve();
+          }
+          return new Promise<void>((resolve, reject) =>
+            loads.push({
+              url,
+              finish: () => {
+                this.currentURL = url;
+                this.webContents.emit("did-finish-load");
+                resolve();
+              },
+              fail: () => reject(new Error("Navigation aborted"))
+            })
+          );
         }
         show() {
           this.visible = true;
@@ -70,17 +88,31 @@ describe("main startup activation", () => {
         hide() {
           this.visible = false;
         }
+        destroy() {
+          this.webContents.emit("destroyed");
+          this.emit("closed");
+        }
         close() {
           const preventDefault = vi.fn();
           this.emit("close", { preventDefault });
           if (!preventDefault.mock.calls.length) this.emit("closed");
         }
       }
+      let finishCLI!: () => void;
+      let cliStarting!: () => void;
+      const cliStarted = new Promise<void>((resolve) => {
+        cliStarting = resolve;
+      });
+      const cliStartup = new Promise<void>((resolve) => {
+        finishCLI = resolve;
+      });
       const powerMonitor = new EventEmitter();
       const automaticCheck = vi.fn();
       const lifecycle = new RefreshLifecycle(async () => undefined, automaticCheck);
       const catchUpAutoRefresh = vi.fn(() => lifecycle.catchUpAutoRefresh());
       const schedulerStart = vi.fn();
+      const profileVerify = vi.fn(async () => undefined);
+      const startCalled = vi.fn();
       const schedulerRequest = vi.fn();
       const snapshot = { ...defaultPersistedSnapshot(), showMenuBarIcon: false };
       class FakeStore extends EventEmitter {
@@ -88,8 +120,9 @@ describe("main startup activation", () => {
         getSnapshot() {
           return snapshot;
         }
-        async verifyProfileStatsIntegrity() {}
+        verifyProfileStatsIntegrity = profileVerify;
         start() {
+          startCalled();
           started();
           return probe;
         }
@@ -101,7 +134,8 @@ describe("main startup activation", () => {
           dialog: { showErrorBox },
           BrowserWindow: FakeWindow,
           nativeTheme: {},
-          powerMonitor
+          powerMonitor,
+          screen: new EventEmitter()
         },
         "node:path": path,
         "node:fs/promises": {},
@@ -110,8 +144,18 @@ describe("main startup activation", () => {
         "./appOpener": {},
         "./cliService": { CLIService: class {} },
         "./releaseNotesService": { ReleaseNotesService: class {} },
-        "./releaseNotesRequests": { ReleaseNotesRequests: class {} },
-        "./cliServer": { startCLIServer: async () => async () => undefined },
+        "./releaseNotesRequests": {
+          ReleaseNotesRequests: class {
+            close() {}
+          }
+        },
+        "./cliServer": {
+          startCLIServer: async () => {
+            cliStarting();
+            await cliStartup;
+            return async () => undefined;
+          }
+        },
         "./signedSelfUpdater": { SignedSelfUpdater: class {} },
         "./selfUpdateClient": { SelfUpdateClient: class {} },
         "./selfUpdateScheduler": {
@@ -153,6 +197,7 @@ describe("main startup activation", () => {
         __dirname: "/fixture/main",
         process: { env: {}, argv: cli ? ["--baseline-cli-background"] : [] },
         console: { error: errors },
+        URL,
         MAIN_WINDOW_VITE_DEV_SERVER_URL: "https://example.test",
         MAIN_WINDOW_VITE_NAME: "main_window"
       });
@@ -174,8 +219,12 @@ describe("main startup activation", () => {
           );
           return;
         }
+        await cliStarted;
         if (cli) {
-          await startup;
+          if (afterCLI) {
+            finishCLI();
+            await startup;
+          }
           expect(windows).toHaveLength(0);
           expect(schedulerStart).not.toHaveBeenCalled();
           powerMonitor.emit("resume");
@@ -185,7 +234,9 @@ describe("main startup activation", () => {
           electronApp.emit("second-instance", {}, [], "/fixture", { cliBackground: true });
           expect(windows).toHaveLength(0);
           electronApp.emit("activate");
+          expect(windows).toHaveLength(1);
         }
+        finishCLI();
         await starting;
         expect(schedulerStart).toHaveBeenCalledOnce();
         vi.useFakeTimers();
@@ -204,6 +255,34 @@ describe("main startup activation", () => {
         expect(schedulerRequest).toHaveBeenLastCalledWith(true);
         const window = windows[0]!;
         expect(window.options.webPreferences?.preload).toBe("/fixture/main/preload.cjs");
+        // The old committed URL remains Main while Settings is loading. A new
+        // native Main request must supersede it instead of reopening Settings.
+        deferredNavigation = true;
+        runInContext('showMainWindow("settings")', context);
+        runInContext('showMainWindow("main")', context);
+        expect(loads.map(({ url }) => url)).toEqual([
+          "https://example.test#/settings",
+          "https://example.test#/main"
+        ]);
+        loads[0]!.fail();
+        loads[1]!.finish();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(errors).not.toHaveBeenCalled();
+        expect(window.currentURL).toBe("https://example.test#/main");
+        runInContext('showMainWindow("settings")', context);
+        runInContext('showMainWindow("settings")', context);
+        expect(loads).toHaveLength(3);
+        loads[2]!.fail();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(errors).toHaveBeenCalledOnce();
+        errors.mockClear();
+        runInContext('showMainWindow("settings")', context);
+        expect(loads).toHaveLength(4);
+        loads[3]!.finish();
+        deferredNavigation = false;
+        await vi.advanceTimersByTimeAsync(0);
+        expect(window.currentURL).toBe("https://example.test#/settings");
+
         window.emit("ready-to-show");
         window.close();
         expect(window.visible).toBe(false);
@@ -214,6 +293,8 @@ describe("main startup activation", () => {
         if (outcome === "reject") reject(new Error("synthetic probe failure"));
         else release();
         await startup;
+        expect(startCalled).toHaveBeenCalledOnce();
+        expect(profileVerify).toHaveBeenCalledOnce();
         expect(errors).toHaveBeenCalledTimes(outcome === "reject" ? 1 : 0);
         window.close();
         electronApp.emit("activate");
@@ -225,9 +306,22 @@ describe("main startup activation", () => {
         expect(windows).toHaveLength(2);
         windows[1]!.emit("ready-to-show");
         expect(windows[1]!.visible).toBe(true);
+        // Failed tray renderer loads must not leave a blank popover cached forever.
+        deferredNavigation = true;
+        const trayWindow = runInContext("createMenuWindow()", context);
+        loads[4]!.fail();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(runInContext("menuWindow", context)).toBeUndefined();
+        const replacement = runInContext("createMenuWindow()", context);
+        expect(replacement).not.toBe(trayWindow);
+        replacement.destroy();
+        loads[5]!.fail();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(errors).toHaveBeenCalledTimes(outcome === "reject" ? 2 : 1);
       } finally {
         lifecycle.stop();
         vi.useRealTimers();
+        finishCLI();
         release();
         await startup?.catch(() => undefined);
       }

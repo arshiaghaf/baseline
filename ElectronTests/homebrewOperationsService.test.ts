@@ -11,6 +11,7 @@ import { version } from "../src/shared/version";
 import { HomebrewWorkLock } from "../src/main/homebrewWorkLock";
 import {
   HomebrewOperationsService,
+  type HomebrewOperationsPatch,
   type HomebrewOperationsState
 } from "../src/main/homebrewOperationsService";
 import type { CommandOptions, CommandResult } from "../src/main/commandRunner";
@@ -74,11 +75,12 @@ function harness(
     onLockStateChange: () => undefined,
     onCommandReleased: () => void service.processHomebrewUpdateQueue()
   });
+  const patch = vi.fn((delta: HomebrewOperationsPatch) => {
+    state = { ...state, ...delta };
+  });
   const service = new HomebrewOperationsService({
     getState: () => state,
-    patch: (patch) => {
-      state = { ...state, ...patch };
-    },
+    patch,
     lock,
     runBrewCommand: runCommand,
     emitHomebrewCommand: (event) => events.push(event.type),
@@ -97,6 +99,7 @@ function harness(
   });
   return {
     service,
+    patch,
     lock,
     runCommand,
     refresh,
@@ -180,7 +183,9 @@ describe("HomebrewOperationsService", () => {
     "gates supplied app-update history on package changes (rebuilt %s)",
     async (rebuilt) => {
       const h = harness(async (_args, onLine) => {
-        onLine?.(rebuilt ? "example was successfully installed!" : "example is up-to-date");
+        onLine?.(
+          rebuilt ? "🍺 /opt/homebrew/Cellar/example/1.0: 10 files, 1MB" : "example is up-to-date"
+        );
         return { success: true, status: 0, output: "" };
       });
       const event: ProfileStatsEvent = {
@@ -244,6 +249,175 @@ describe("HomebrewOperationsService", () => {
           "1.0",
           "1.0"
         ]);
+        expect(h.refresh).toHaveBeenCalledOnce();
+      } finally {
+        h.service.dispose();
+      }
+    }
+  );
+
+  it("does not credit the formula named cask when Homebrew reports it is already installed", async () => {
+    const item = formula({
+      id: "formula:cask",
+      token: "cask",
+      formulaIdentity: { name: "cask", fullName: "cask", tap: "homebrew/core", oldNames: [] }
+    });
+    const h = harness(async (args) => ({
+      success: true,
+      status: 0,
+      output: args[0] === "upgrade" ? "Warning: cask 0.9.1 already installed" : ""
+    }));
+    h.setState({ homebrewItems: [item] });
+    try {
+      await h.service.performHomebrewUpdateAll();
+      expect(h.stats).not.toHaveBeenCalled();
+      expect(h.state.homebrewUpdatedPendingRefreshItemIDs).toEqual([]);
+      expect(h.refresh).toHaveBeenCalledOnce();
+    } finally {
+      h.service.dispose();
+    }
+  });
+
+  it("only patches changed package progress when command output repeats or is replayed", async () => {
+    const lines = [
+      ...Array<string>(64).fill("Downloading example"),
+      "Installing example",
+      "Downloading example",
+      "🍺 /opt/homebrew/Cellar/example/2: 10 files, 1MB"
+    ];
+    const h = harness(async (_args, onLine) => {
+      for (const line of lines) onLine?.(line);
+      return { success: true, status: 0, output: lines.join("\n") };
+    });
+    try {
+      await h.service.performHomebrewUpdate("formula:example");
+      expect(
+        h.patch.mock.calls.flatMap(([delta]) => {
+          const value = delta.homebrewBatchProgressByItemID?.["formula:example"];
+          return value && Object.keys(delta).length === 1 ? [value] : [];
+        })
+      ).toEqual([0.32, 0.72, 1]);
+      expect(h.stats).toHaveBeenCalledOnce();
+    } finally {
+      h.service.dispose();
+    }
+  });
+
+  it("retains completed formula history if the following cask command streams a failure then rejects", async () => {
+    vi.useFakeTimers();
+    const cask = formula({
+      id: "cask:viewer",
+      token: "viewer",
+      kind: "cask",
+      fullToken: "viewer",
+      tap: "homebrew/cask",
+      formulaIdentity: undefined
+    });
+    const h = harness(async (args, onLine) => {
+      if (args.includes("--cask")) {
+        onLine?.("Error: failed to upgrade Cask viewer");
+        throw new Error("fixture cask runner stopped");
+      }
+      return { success: true, status: 0, output: "" };
+    });
+    h.setState({ homebrewItems: [formula(), cask] });
+    try {
+      h.refresh.mockImplementation(async () => {
+        expect(h.lock.activeCommandCount).toBe(1);
+        expect(h.state.homebrewUpdatedPendingRefreshItemIDs).toEqual(["formula:example"]);
+      });
+      await expect(h.service.performHomebrewUpdateAll()).rejects.toThrow(
+        "fixture cask runner stopped"
+      );
+      expect(h.stats).toHaveBeenCalledExactlyOnceWith([
+        expect.objectContaining({ targetID: "formula:example" })
+      ]);
+      expect(h.failures).toHaveBeenCalledExactlyOnceWith([
+        expect.objectContaining({ entityID: "homebrew:maintenance" }),
+        expect.objectContaining({ entityID: "cask:viewer", reason: undefined })
+      ]);
+      expect(h.state.homebrewBatchFailedItemIDs).toEqual([cask.id]);
+      expect(h.lock.activeCommandCount).toBe(0);
+      await vi.advanceTimersByTimeAsync(4_001);
+      expect(h.state.homebrewBatchFailedItemIDs).toEqual([]);
+      expect(h.refresh).toHaveBeenCalledOnce();
+    } finally {
+      h.service.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("reports both a rejected command and failed recovery scan without stranding its lock", async () => {
+    const h = harness();
+    const commandError = new Error("fixture command stopped");
+    const scanError = new Error("fixture scan unavailable");
+    h.runCommand.mockRejectedValueOnce(commandError);
+    h.refresh.mockRejectedValueOnce(scanError);
+    try {
+      await expect(h.service.performHomebrewUpdateAll()).rejects.toMatchObject({
+        errors: [commandError, scanError],
+        cause: scanError
+      });
+      expect(h.state.isRunningHomebrewMaintenance).toBe(false);
+      expect(h.state.homebrewUpdatingItemIDs).toEqual([]);
+      expect(h.lock.activeCommandCount).toBe(0);
+    } finally {
+      h.service.dispose();
+    }
+  });
+
+  it("reconciles a rejected batch command before unlocking and permits a retry", async () => {
+    const h = harness();
+    h.runCommand.mockResolvedValueOnce({ success: true, status: 0, output: "" });
+    h.runCommand.mockRejectedValueOnce(new Error("fixture runner stopped"));
+    try {
+      h.refresh.mockImplementation(async () => {
+        expect(h.lock.activeCommandCount).toBe(1);
+        expect(h.state.isRunningHomebrewMaintenance).toBe(false);
+        expect(h.state.homebrewUpdatingItemIDs).toEqual([]);
+      });
+      await expect(h.service.performHomebrewUpdateAll()).rejects.toThrow("fixture runner stopped");
+      expect(h.refresh).toHaveBeenCalledOnce();
+      expect(h.lock.isCommandActive).toBe(false);
+      expect(h.state.homebrewOperation).toBeUndefined();
+      expect(h.state.homebrewBatchFailedItemIDs).toEqual(["formula:example"]);
+      expect(h.stats).not.toHaveBeenCalled();
+      await h.service.performHomebrewUpdateAll();
+      expect(h.runCommand.mock.calls.map(([args]) => args[0])).toEqual([
+        "update",
+        "upgrade",
+        "update",
+        "upgrade"
+      ]);
+      expect(h.stats).toHaveBeenCalledOnce();
+    } finally {
+      h.service.dispose();
+    }
+  });
+
+  it.each(["single", "batch"] as const)(
+    "does not credit a same-name formula dependency when a %s cask upgrade fails",
+    async (scenario) => {
+      const item = formula({
+        id: "cask:example",
+        kind: "cask",
+        fullToken: "example",
+        formulaIdentity: undefined,
+        tap: "homebrew/cask"
+      });
+      const h = harness(async (args, onLine) => {
+        if (args[0] !== "upgrade") return { success: true, status: 0, output: "" };
+        const dependency = "🍺 /opt/homebrew/Cellar/example/2.0: 10 files, 1MB";
+        if (scenario === "single") onLine?.(dependency);
+        return { success: false, status: 1, output: scenario === "batch" ? dependency : "" };
+      });
+      h.setState({ homebrewItems: [item] });
+      try {
+        if (scenario === "single") await h.service.performHomebrewUpdate(item.id);
+        else await h.service.performHomebrewUpdateAll();
+        expect(h.stats).not.toHaveBeenCalled();
+        expect(h.state.homebrewUpdatedPendingRefreshItemIDs).toEqual([]);
+        expect(h.state.homebrewBatchFailedItemIDs).toEqual([item.id]);
         expect(h.refresh).toHaveBeenCalledOnce();
       } finally {
         h.service.dispose();
@@ -946,10 +1120,16 @@ describe("single Homebrew completion followed by command failure", () => {
       });
       const completion =
         kind === "cask"
-          ? "Cask example was successfully installed!"
+          ? "example was successfully upgraded."
           : "🍺  /opt/homebrew/Cellar/example/1.0: 10 files, 1MB";
-      const output = `${completed ? completion + "\n" : ""}Error: later step failed`;
-      const result: CommandResult = { success: false, status: 1, output: streamed ? "" : output };
+      const cleanup =
+        !completed && kind === "cask" ? "==> Purging files for version 2 of Cask example\n" : "";
+      const output = `${completed ? completion + "\n" : cleanup}Error: later step failed`;
+      const result: CommandResult = {
+        success: false,
+        status: 1,
+        output: streamed ? "" : output.replaceAll("\n", "\r")
+      };
       const h = harness(async (_args, onLine) => {
         if (streamed) output.split("\n").forEach((line) => onLine?.(line));
         return result;

@@ -79,8 +79,10 @@ does not create a public release.
 
 Use the exact tagged commit and successful release-candidate workflow run ID.
 The maintainer needs an available Developer ID Application certificate and a
-working `notarytool` Keychain profile. Check them using `security find-identity
--v -p codesigning` and `xcrun notarytool history --keychain-profile <profile>`.
+working `notarytool` Keychain profile. Staging verifies the certificate and tests
+the profile with Apple’s [read-only history check](https://developer.apple.com/documentation/technotes/tn3147-migrating-to-the-latest-notarization-tool)
+before downloading the CI artifact or signing. If that check fails, test
+`xcrun notarytool history --keychain-profile <profile>` in the same session.
 If a credential is missing, stop; the maintainer can provision it through
 Apple and `notarytool store-credentials` without exposing secrets. Keep the
 existing Sparkle publisher key in Keychain and do not export or rotate it.

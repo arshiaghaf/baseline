@@ -3,7 +3,13 @@
 
 import { createServer, type Socket } from "node:net";
 import { chmod, lstat, unlink } from "node:fs/promises";
-import { cliEndpoint, cliRequestByteLimit, verifyCLIEndpointDirectory } from "../cli/endpoint";
+import {
+  cliEndpoint,
+  cliRequestByteLimit,
+  cliResponseByteLimit,
+  verifyCLIEndpointDirectory
+} from "../cli/endpoint";
+import { CLIFrameReader } from "../cli/frame";
 import { cliExit, type CLIResponse } from "../shared/cli";
 import type { CLIService } from "./cliService";
 
@@ -33,31 +39,30 @@ export async function startCLIServer(
     socket.on("error", () => undefined);
     socket.once("close", () => clients.delete(socket));
     socket.setTimeout(10_000, () => socket.destroy());
-    let buffer = Buffer.alloc(0);
+    const reader = new CLIFrameReader(cliRequestByteLimit);
     let accepted = false;
     socket.on("data", (chunk: Buffer) => {
       if (accepted) {
         socket.destroy();
         return;
       }
-      buffer = Buffer.concat([buffer, chunk]);
-      if (buffer.length > cliRequestByteLimit) {
+      const frame = reader.append(chunk);
+      if (frame.kind === "oversized") {
         socket.destroy();
         return;
       }
-      const newline = buffer.indexOf(10);
-      if (newline < 0) return;
+      if (frame.kind !== "complete") return;
       accepted = true;
       const respond = (response: CLIResponse) => {
         const json = JSON.stringify(response);
         socket.end(
-          `${Buffer.byteLength(json) <= 16 * 1024 * 1024 ? json : JSON.stringify({ schemaVersion: 1, sessionID: service.sessionID, ok: false, exitCode: cliExit.failed, error: { code: "output-limit", message: "The result exceeded the CLI output limit." } })}\n`
+          `${Buffer.byteLength(json) <= cliResponseByteLimit ? json : JSON.stringify({ schemaVersion: 1, sessionID: service.sessionID, ok: false, exitCode: cliExit.failed, error: { code: "output-limit", message: "The result exceeded the CLI output limit." } })}\n`
         );
       };
       let request: unknown;
       try {
-        if (newline !== buffer.length - 1) throw new Error("Multiple requests");
-        request = JSON.parse(buffer.subarray(0, newline).toString("utf8"));
+        if (frame.trailing) throw new Error("Multiple requests");
+        request = JSON.parse(frame.bytes.toString("utf8"));
       } catch {
         respond({
           schemaVersion: 1,
@@ -84,13 +89,24 @@ export async function startCLIServer(
       resolve();
     });
   });
-  await chmod(endpoint.socket, 0o600);
+  // Node owns the bound Unix socket and unlinks it during server.close().
+  // A second pathname unlink after close can delete a replacement listener.
+  let closing: Promise<void> | undefined;
+  const close = () => {
+    if (closing) return closing;
+    service.close();
+    closing = new Promise<void>((resolve) => server.close(() => resolve()));
+    for (const client of clients) client.destroy();
+    return closing;
+  };
   // Runtime listener errors must not crash GUI state or produce uncaught events.
   server.on("error", () => undefined);
-  return async () => {
-    service.close();
-    for (const client of clients) client.destroy();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    await unlink(endpoint.socket).catch(() => undefined);
-  };
+  try {
+    await chmod(endpoint.socket, 0o600);
+  } catch (error) {
+    // Startup did not return a closer, so it must release its own listener.
+    await close();
+    throw error;
+  }
+  return close;
 }

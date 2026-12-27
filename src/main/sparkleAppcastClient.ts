@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { readLookupResponse } from "./readResponseBody";
 import { XMLParser } from "fast-xml-parser";
 import type { SparkleLookupResult } from "../shared/domain";
 import { byteLimits, isAllowedFeedURL, sanitizeExternalURL } from "../shared/security";
@@ -102,14 +103,11 @@ export class SparkleAppcastClient {
             const response = await fetch(feedURL, {
               signal: AbortSignal.any([signal, AbortSignal.timeout(8000)])
             });
-            if (!response.ok) {
-              if (response.status === 429)
-                this.cache.backoff(feedURL, response.headers.get("retry-after"));
-              throw new Error("Appcast unavailable");
-            }
-            const data = Buffer.from(await response.arrayBuffer());
-            if (data.byteLength > byteLimits.sparkleAppcastMaxBytes)
-              throw new Error("Appcast too large");
+            const data = await readLookupResponse(
+              response,
+              byteLimits.sparkleAppcastMaxBytes,
+              (retryAfter) => this.cache.backoff(feedURL, retryAfter)
+            );
             this.decodeMetadata(data);
             return data;
           },
@@ -190,19 +188,19 @@ function selectUpdate(
   host: SparkleHost,
   options: SparkleSelectionOptions
 ): SparkleLookupResult | undefined {
+  const localMarketing = sparkleMarketingVersion(localVersion, localBuildVersion);
   const candidates = decoded.filter(
     (candidate) =>
       isEligible(candidate.item, host, options) &&
-      isSparkleVersionNewer(
-        candidate,
-        sparkleMarketingVersion(localVersion, localBuildVersion),
-        localBuildVersion
-      )
+      isSparkleVersionNewer(candidate, localMarketing, localBuildVersion)
   );
   // Use one comparison domain for the entire pool: switching between
-  // marketing and machine versions per pair can produce a cyclic sort.
+  // marketing and machine versions per pair can produce a cyclic ordering.
   const useBuildOrder = candidates.some((candidate) => !candidate.hasMarketingVersion);
-  const best = candidates.sort((lhs, rhs) => -compareAppcastItems(lhs, rhs, useBuildOrder))[0];
+  let best: AppcastCandidate | undefined;
+  for (const candidate of candidates) {
+    if (!best || compareAppcastItems(candidate, best, useBuildOrder) > 0) best = candidate;
+  }
 
   if (!best) {
     return undefined;
@@ -370,14 +368,13 @@ export function exactSparkleReleaseNotes(
   );
   // Distinct machine builds sharing one marketing version are ambiguous without a build target.
   if (new Set(matches.map((item) => item.buildVersion)).size > 1) return undefined;
-  const match = matches[0];
-  return match
-    ? {
-        content: match.releaseNotesContent,
-        format: match.releaseNotesFormat,
-        url: sanitizeExternalURL(match.releaseNotesURL)
-      }
-    : undefined;
+  // Duplicate entries for one build need not all carry the publisher's notes.
+  for (const item of matches) {
+    const url = sanitizeExternalURL(item.releaseNotesURL);
+    const content = item.releaseNotesContent?.trim() ? item.releaseNotesContent : undefined;
+    if (content || url) return { content, format: item.releaseNotesFormat, url };
+  }
+  return undefined;
 }
 
 function firstVersionText(...values: unknown[]): string | undefined {

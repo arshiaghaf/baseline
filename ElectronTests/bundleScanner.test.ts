@@ -1,3 +1,4 @@
+// @vitest-environment node
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
@@ -92,6 +93,93 @@ describe("bundle scanner", () => {
       unavailableApps: [{ bundlePath: app, notFound: false }]
     });
     expect((await scanner.scanApplications([root]))[0]?.localVersion.raw).toEqual("2");
+  });
+
+  it("keeps spare read slots working when one bundle is slow", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "baseline-scan-slots-"));
+    tempDirs.push(root);
+    for (const name of ["A", "B", "C", "D", "E", "F"]) {
+      await writeAppPlist(path.join(root, `${name}.app`), {
+        displayName: name,
+        bundleIdentifier: `test.${name}`,
+        version: "1"
+      });
+    }
+    const paths = (await readdir(root, { withFileTypes: true })).map((entry) =>
+      path.join(root, entry.name)
+    );
+    let releaseSlow!: () => void;
+    const slow = new Promise<void>((resolve) => {
+      releaseSlow = resolve;
+    });
+    let releaseFirstWave!: () => void;
+    const firstWave = new Promise<void>((resolve) => {
+      releaseFirstWave = resolve;
+    });
+    const access = testingExports.directoryRuntime.access;
+    const started = new Set<string>();
+    let active = 0,
+      peak = 0;
+    vi.spyOn(testingExports.directoryRuntime, "access").mockImplementation(async (file, mode) => {
+      const bundle = path.dirname(path.dirname(String(file)));
+      started.add(bundle);
+      peak = Math.max(peak, ++active);
+      try {
+        await firstWave;
+        if (bundle === paths[0]) await slow;
+        return await access(file, mode);
+      } finally {
+        active--;
+      }
+    });
+    const reads: string[] = [];
+    const scan = new BundleScannerClient().scanApplications([root], {
+      onAppRead: (bundle) => reads.push(bundle)
+    });
+    try {
+      await vi.waitFor(() => expect(active).toBe(4));
+      releaseFirstWave();
+      await vi.waitFor(() => expect(started.size).toBe(paths.length));
+      expect(peak).toBeLessThanOrEqual(4);
+    } finally {
+      releaseFirstWave();
+      releaseSlow();
+      await scan;
+    }
+    expect(reads).toEqual(paths);
+    expect((await scan).map((app) => app.displayName)).toEqual(["A", "B", "C", "D", "E", "F"]);
+  });
+
+  it("does not start queued bundles or publish partial results after cancellation", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "baseline-scan-cancel-"));
+    tempDirs.push(root);
+    for (const name of ["A", "B", "C", "D", "E"]) await mkdir(path.join(root, `${name}.app`));
+    const controller = new AbortController();
+    const onAppRead = vi.fn();
+    const onRootRead = vi.fn();
+    let rejectLate!: (error: Error) => void;
+    const blocked = new Promise<never>((_, reject) => {
+      rejectLate = reject;
+    });
+    const read = vi.spyOn(testingExports.directoryRuntime, "access").mockReturnValue(blocked);
+    const scan = new BundleScannerClient().scanApplications([root], {
+      signal: controller.signal,
+      onRootRead,
+      onAppRead
+    });
+    try {
+      await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(4));
+      const reason = new Error("refresh superseded");
+      controller.abort(reason);
+      await expect(scan).rejects.toBe(reason);
+      expect(onAppRead).not.toHaveBeenCalled();
+      expect(onRootRead).not.toHaveBeenCalled();
+      expect(read).toHaveBeenCalledTimes(4);
+    } finally {
+      controller.abort();
+      rejectLate(new Error("late file read failure"));
+      await Promise.allSettled([scan, blocked]);
+    }
   });
 
   it("retains traversal-order alias ownership when the first read is delayed", async () => {
@@ -1340,3 +1428,23 @@ async function writeExtensionPlist(
 `
   );
 }
+
+it("does not invent installed apps from valid plists whose roots are not dictionaries", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "baseline-plist-root-"));
+  tempDirs.push(root);
+  for (const [name, value] of [
+    ["Array", "<array><string>not an app</string></array>"],
+    ["String", "<string>not an app</string>"]
+  ]) {
+    const contents = path.join(root, name + ".app", "Contents");
+    await mkdir(contents, { recursive: true });
+    await writeFile(path.join(contents, "Info.plist"), `<plist version="1.0">${value}</plist>`);
+  }
+  const good = path.join(root, "Good.app");
+  await writeAppPlist(good, { displayName: "Good", bundleIdentifier: "test.good", version: "1" });
+  const scanner = new BundleScannerClient();
+  const health = vi.fn();
+  const records = await scanner.scanApplications([root], { onRootRead: health });
+  expect(records.map((record) => record.displayName)).toEqual(["Good"]);
+  expect(health).toHaveBeenCalledWith({ directory: root, complete: true });
+});

@@ -32,6 +32,8 @@ import {
   homebrewInstallProfileStatsEvent
 } from "./profileStatsService";
 
+const outputLineBreak = /[\r\n]+/u;
+
 export type HomebrewOperationsState = Pick<
   BaselineSnapshot,
   | "homebrewItems"
@@ -264,14 +266,16 @@ export class HomebrewOperationsService {
         : ["upgrade", homebrewCommandToken(item)!];
     const progressTokens = homebrewItemProgressTokens(item);
     const parser = new HomebrewMaintenanceOutputParser(progressTokens);
+    const affectedByToken = new Map(progressTokens.map((token) => [token, [itemID]]));
+    const affectedKindByID = new Map([[itemID, item.kind]]);
     const completedItemIDs = new Set<string>();
     const unchangedItemIDs = new Set<string>();
     const commandResult = await this.runBrewWithResultEvents(command, (event) => {
       this.applyHomebrewProgressEvent(
         event,
         parser,
-        new Map(progressTokens.map((token) => [token, [itemID]])),
-        new Map([[itemID, item.kind]]),
+        affectedByToken,
+        affectedKindByID,
         completedItemIDs,
         unchangedItemIDs
       );
@@ -280,8 +284,8 @@ export class HomebrewOperationsService {
       commandResult,
       command,
       parser,
-      new Map(progressTokens.map((token) => [token, [itemID]])),
-      new Map([[itemID, item.kind]]),
+      affectedByToken,
+      affectedKindByID,
       completedItemIDs,
       unchangedItemIDs
     );
@@ -560,6 +564,7 @@ export class HomebrewOperationsService {
       return;
     }
 
+    let runnerRejection: { error: unknown } | undefined;
     try {
       const formulaTokens = affected
         .filter((item) => item.kind === "formula")
@@ -612,16 +617,25 @@ export class HomebrewOperationsService {
       let failedResult: CommandResult | undefined;
       let failedCommand: string[] = [];
       for (const command of sequence) {
-        const commandResult = await this.runBrewWithResultEvents(command, (event) => {
-          this.applyHomebrewProgressEvent(
-            event,
-            parser,
-            affectedByToken,
-            affectedKindByID,
-            completedItemIDs,
-            unchangedItemIDs
-          );
-        });
+        let commandResult: CommandResult;
+        try {
+          commandResult = await this.runBrewWithResultEvents(command, (event) => {
+            this.applyHomebrewProgressEvent(
+              event,
+              parser,
+              affectedByToken,
+              affectedKindByID,
+              completedItemIDs,
+              unchangedItemIDs
+            );
+          });
+        } catch (error) {
+          // A runner may reject after earlier groups or streamed completions.
+          // Reconcile those through the same outcome path as a nonzero exit;
+          // never put arbitrary runner error text into published support data.
+          runnerRejection = { error };
+          commandResult = { success: false, status: null, output: "" };
+        }
         this.applyHomebrewResultOutput(
           commandResult,
           command,
@@ -698,7 +712,7 @@ export class HomebrewOperationsService {
           ? this.state.homebrewBatchFailedItemIDs.filter((id) => !affectedIDs.includes(id))
           : [
               ...new Set([
-                ...this.state.homebrewBatchFailedItemIDs,
+                ...this.state.homebrewBatchFailedItemIDs.filter((id) => !affectedIDs.includes(id)),
                 ...failedIDs.filter(
                   (id) => !this.state.homebrewUpdatedPendingRefreshItemIDs.includes(id)
                 )
@@ -730,9 +744,41 @@ export class HomebrewOperationsService {
       } finally {
         this.applyOperationNotice(statsNotice);
       }
+    } catch (error) {
+      if (this.state.isRunningHomebrewMaintenance) {
+        // A bookkeeping callback may still fail before settlement.
+        // Drop only this batch's transient state and reconcile potential changes
+        // under the command reservation before allowing queued work to start.
+        const ids = new Set(affected.map((item) => item.id));
+        this.patch({
+          isRunningHomebrewMaintenance: false,
+          homebrewUpdatingItemIDs: this.state.homebrewUpdatingItemIDs.filter((id) => !ids.has(id)),
+          homebrewBatchProgressByItemID: Object.fromEntries(
+            Object.entries(this.state.homebrewBatchProgressByItemID).filter(([id]) => !ids.has(id))
+          )
+        });
+        try {
+          await this.refresh(true);
+        } catch (refreshError) {
+          throw new AggregateError(
+            [...(runnerRejection ? [runnerRejection.error] : []), error, refreshError],
+            "Homebrew maintenance and refresh failed.",
+            { cause: refreshError }
+          );
+        }
+      }
+      if (runnerRejection) {
+        throw new AggregateError(
+          [runnerRejection.error, error],
+          "Homebrew maintenance and refresh failed.",
+          { cause: error }
+        );
+      }
+      throw error;
     } finally {
       this.releaseOperation(releaseHomebrewCommandLock);
     }
+    if (runnerRejection) throw runnerRejection.error;
   }
 
   private homebrewBatchUpdateItems(itemIDs?: string[]): HomebrewManagedItem[] {
@@ -832,7 +878,7 @@ export class HomebrewOperationsService {
         const commandResult = await this.runBrewWithResultEvents(command, applyInstallEvent);
         // Streamed evidence survives output truncation; returned output also covers
         // runners that do not stream every line. Replaying evidence is idempotent.
-        for (const line of commandResult.output.split(/\r?\n/u)) {
+        for (const line of commandResult.output.split(outputLineBreak)) {
           applyInstallEvent({ type: "outputLine", command, line });
         }
         if (await this.reconcileStoppedOperation(commandResult, [itemID])) return;
@@ -1264,7 +1310,7 @@ export class HomebrewOperationsService {
   ): void {
     // Streamed evidence survives output truncation. Also inspect returned output
     // for runners that do not stream every line; sets make duplicate evidence safe.
-    for (const line of result.output.split(/\r?\n/u)) {
+    for (const line of result.output.split(outputLineBreak)) {
       this.applyHomebrewProgressEvent(
         { type: "outputLine", command, line },
         parser,
@@ -1295,16 +1341,16 @@ export class HomebrewOperationsService {
         );
         for (const id of ids) {
           if (parsed.kind.type === "progress") {
+            const current = this.state.homebrewBatchProgressByItemID[id];
+            if (current !== undefined && current >= parsed.kind.progress) continue;
             this.patch({
               homebrewBatchProgressByItemID: {
                 ...this.state.homebrewBatchProgressByItemID,
-                [id]: Math.max(
-                  this.state.homebrewBatchProgressByItemID[id] ?? 0,
-                  parsed.kind.progress
-                )
+                [id]: parsed.kind.progress
               }
             });
           } else if (parsed.kind.type === "failed") {
+            if (this.state.homebrewBatchFailedItemIDs.includes(id)) continue;
             this.patch({
               homebrewBatchFailedItemIDs: addToArray(this.state.homebrewBatchFailedItemIDs, id)
             });
@@ -1316,6 +1362,7 @@ export class HomebrewOperationsService {
               // Unchanged and skipped targets finish without installation evidence.
               unchangedItemIDs?.add(id);
             }
+            if (this.state.homebrewBatchProgressByItemID[id] === 1) continue;
             this.patch({
               homebrewBatchProgressByItemID: {
                 ...this.state.homebrewBatchProgressByItemID,
@@ -1371,19 +1418,8 @@ export class HomebrewOperationsService {
     if (event.type !== "outputLine") {
       return;
     }
-    // A cask command may also install formula dependencies with the same
-    // short token. Explicit output kind evidence outranks the command's kind.
-    const outputKind = /\/Cellar\//iu.test(event.line)
-      ? "formula"
-      : /\/Caskroom\//iu.test(event.line) ||
-          /\bcask\s/iu.test(event.line) ||
-          /was successfully installed/iu.test(event.line)
-        ? "cask"
-        : /\bformula\s/iu.test(event.line)
-          ? "formula"
-          : undefined;
     for (const parsed of parser.parse(event.line, event.command)) {
-      const kindHint = outputKind ?? parsed.kindHint;
+      const kindHint = parsed.kindHint;
       if (parsed.token !== token || (kindHint && kindHint !== kind)) continue;
       if (parsed.kind.type === "completed") {
         // A generic summary may mention the target while reporting dependency
@@ -1393,13 +1429,12 @@ export class HomebrewOperationsService {
         outcome.unchanged = true;
       }
       if (parsed.kind.type !== "progress") continue;
+      const current = this.state.homebrewDiscoverProgressByItemID[itemID];
+      if (current !== undefined && current >= parsed.kind.progress) continue;
       this.patch({
         homebrewDiscoverProgressByItemID: {
           ...this.state.homebrewDiscoverProgressByItemID,
-          [itemID]: Math.max(
-            this.state.homebrewDiscoverProgressByItemID[itemID] ?? 0,
-            parsed.kind.progress
-          )
+          [itemID]: parsed.kind.progress
         }
       });
     }

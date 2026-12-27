@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { lstatSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
+import { buildNumberForAppVersion } from "./release-build-number.mjs";
 
 export type PreparedAssets = {
   notes: string;
@@ -88,4 +91,69 @@ export async function waitForReleaseVisibility<T>(
     if (attempt < 5) await wait(1_000 * 2 ** attempt);
   }
   throw new Error("Release is not yet visible after the upload; retry draft to resume safely");
+}
+
+/** Only a complete public byte check may start a fresh 24-hour reuse window. */
+export async function verifyPublicReleaseDownloads(
+  version: string,
+  fingerprint: { tag: string; head: string; releaseId: number; assets: unknown[] },
+  receiptPath: string,
+  verify: (name: string) => Promise<void>
+): Promise<void> {
+  let reuseBinaries = false;
+  if (lstatSync(receiptPath, { throwIfNoEntry: false })?.isFile()) {
+    try {
+      const receipt = JSON.parse(readFileSync(receiptPath, "utf8"));
+      // Historic checkedAt receipts could have been renewed by a partial check.
+      const age = Date.now() - Date.parse(receipt.fullyVerifiedAt);
+      reuseBinaries =
+        age >= 0 &&
+        age < 24 * 60 * 60 * 1000 &&
+        JSON.stringify(receipt.fingerprint) === JSON.stringify(fingerprint);
+    } catch {
+      // A missing or corrupt receipt is not evidence of verified bytes.
+    }
+  }
+  const [dmg, , zip] = releaseAssetNames(version);
+  for (const name of publishedReleaseAssetNames(version)) {
+    if (reuseBinaries && (name === dmg || name === zip || name === stableDownloadAsset)) continue;
+    await verify(name);
+  }
+  if (reuseBinaries) return;
+  const temporary = receiptPath + "." + randomUUID();
+  writeFileSync(
+    temporary,
+    JSON.stringify({ fingerprint, fullyVerifiedAt: new Date().toISOString() }) + "\n",
+    { flag: "wx", mode: 0o600 }
+  );
+  renameSync(temporary, receiptPath);
+}
+
+/** Check the tap's managed top-level stanzas, not a comment or livecheck URL. */
+export function verifyTapCask(content: string, version: string, expectedDigest: string): boolean {
+  const read = (name: string) => {
+    // The tap workflow writes one literal stanza per field. Reject a changed
+    // template rather than executing Ruby from the remote repository.
+    const rows = content.split(/\r?\n/u).filter((line) => line.startsWith(`  ${name} `));
+    assert.equal(rows.length, 1, `Unexpected cask ${name} contract`);
+    const match = new RegExp(`^  ${name} "([^"]+)"$`, "u").exec(rows[0]!);
+    assert.ok(match, `Unexpected cask ${name} contract`);
+    return match[1]!;
+  };
+  const installedVersion = read("version");
+  const digest = read("sha256");
+  assert.match(digest, /^[0-9a-f]{64}$/u, "Unexpected cask digest");
+  const installedBuild = Number(buildNumberForAppVersion(installedVersion));
+  const targetBuild = Number(buildNumberForAppVersion(version));
+  assert.ok(installedBuild <= targetBuild, "Refusing to roll the tap back");
+  const prefix = "https://github.com/arshiaghaf/baseline/releases/download/v#{version}/";
+  const signedURL = prefix + "Baseline-#{version}.dmg";
+  const legacyURL = prefix + "Baseline-#{version}-unsigned.dmg";
+  const url = read("url");
+  const legacy = installedBuild <= Number(buildNumberForAppVersion("0.12.0"));
+  assert.ok(
+    url === signedURL || (legacy && installedBuild < targetBuild && url === legacyURL),
+    "Unexpected cask download URL"
+  );
+  return installedVersion === version && `sha256:${digest}` === expectedDigest;
 }

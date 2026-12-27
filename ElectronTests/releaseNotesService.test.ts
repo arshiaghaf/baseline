@@ -1,3 +1,4 @@
+// @vitest-environment node
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
@@ -371,7 +372,7 @@ describe("release notes service", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("uses only the exact proven cask app feed release, not a newer feed item", async () => {
+  it("uses only exact proven cask app feed notes and invalidates them if ownership is lost", async () => {
     const cask: HomebrewManagedItem = {
       ...formula,
       id: "cask:example",
@@ -396,17 +397,35 @@ describe("release notes service", () => {
     const fetch = vi.fn<ReleaseNotesFetcher>(async (url) =>
       response(url, feed, 200, "application/rss+xml")
     );
-    const result = await new ReleaseNotesService({
-      getSnapshot: () => snapshot({ homebrewItems: [cask] }),
+    let state = snapshot({ homebrewItems: [cask] });
+    const service = new ReleaseNotesService({
+      getSnapshot: () => state,
       fetch,
       host: { platform: "darwin", systemVersion: "26.0" }
-    }).getNotes({ kind: "homebrew", id: cask.id, version: "2.0" });
+    });
+    const target: ReleaseNotesTarget = { kind: "homebrew", id: cask.id, version: "2.0" };
+    const result = await service.getNotes(target);
     expect(result).toMatchObject({
       status: "available",
       source: "Sparkle",
       blocks: [{ type: "paragraph", text: "Correct release" }]
     });
-    expect(fetch).toHaveBeenCalledTimes(1);
+    let finish!: (value: ReleaseNotesResponse) => void;
+    fetch.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    const pending = service.getNotes(target, { force: true });
+    state = snapshot({ homebrewItems: [{ ...cask, caskMembershipVerified: false }] });
+    finish(response(app.sparkleFeedURL, feed, 200, "application/rss+xml"));
+    expect(await pending).toMatchObject({
+      status: "unavailable",
+      message: "This update changed. Open release notes again."
+    });
+    expect(await service.getNotes(target)).toMatchObject({ status: "unavailable" });
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -429,6 +448,26 @@ describe("source fidelity", () => {
       else expect(result).toBeUndefined();
     }
   );
+
+  it("shows notes from a duplicate eligible entry for the same exact release", async () => {
+    const item = (notes: string) =>
+      `<item><sparkle:shortVersionString>2.0</sparkle:shortVersionString><sparkle:version>20</sparkle:version>${notes}</item>`;
+    const feed = `<rss><channel>${item("")}${item("<description>Exact release notes</description>")}</channel></rss>`;
+    const fetch = vi.fn<ReleaseNotesFetcher>(async (url) =>
+      response(url, feed, 200, "application/rss+xml")
+    );
+    const result = await new ReleaseNotesService({
+      getSnapshot: () => snapshot({ updates: [{ ...update, releaseNotesURL: undefined }] }),
+      fetch,
+      host: { platform: "darwin", systemVersion: "26.0" }
+    }).getNotes(target);
+    expect(result).toMatchObject({
+      status: "available",
+      source: "Sparkle",
+      blocks: [{ type: "paragraph", text: "Exact release notes" }]
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
 
   it("preserves inline Sparkle formats without promoting notes-only items into update actions", () => {
     const xml =

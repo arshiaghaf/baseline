@@ -54,7 +54,7 @@ declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined;
 declare const MAIN_WINDOW_VITE_NAME: string;
 
 let mainWindow: BrowserWindow | undefined;
-let mainWindowRoute: "main" | "settings" | undefined;
+let mainWindowNavigation: { window: BrowserWindow; route: "main" | "settings" } | undefined;
 let menuWindow: BrowserWindow | undefined;
 let permissionGuideWindow: BrowserWindow | undefined;
 let tray: Tray | undefined;
@@ -78,6 +78,7 @@ let cliService: CLIService | undefined;
 let closeCLI: (() => Promise<void>) | undefined;
 let cliBackground = process.argv.includes("--baseline-cli-background");
 let backgroundChecksStarted = false;
+let profileStatsVerificationStarted = false;
 const menuWindowSize = { width: 440, height: 560 };
 
 const trayRefreshIconDataURL =
@@ -176,10 +177,6 @@ if (hasSingleInstanceLock) {
     if (!cliBackground) void verifyProfileStatsIntegrityAfterLaunch();
     syncAppVisibility(store.getSnapshot());
     cliService = new CLIService(store, metadata.version);
-    closeCLI = await startCLIServer(app.getPath("userData"), cliService).catch((error: unknown) => {
-      console.error("Could not start the local CLI backend:", error);
-      return undefined;
-    });
     app.on("activate", () => {
       cliBackground = false;
       syncAppVisibility(store.getSnapshot());
@@ -200,6 +197,13 @@ if (hasSingleInstanceLock) {
       if (backgroundChecksStarted) store.catchUpAutoRefresh();
     });
 
+    closeCLI = await startCLIServer(app.getPath("userData"), cliService).catch((error: unknown) => {
+      console.error("Could not start the local CLI backend:", error);
+      return undefined;
+    });
+    // A user may activate the GUI while the CLI socket is being initialized.
+    // Its activation handler already started the checks in that case.
+    if (backgroundChecksStarted) return;
     if (cliBackground || process.env.BASELINE_SKIP_INITIAL_REFRESH === "1") {
       store.emit("snapshot", store.getSnapshot());
     } else {
@@ -277,6 +281,8 @@ app.on("before-quit", (event) => {
 app.on("did-resign-active", hideMenuWindowForNativeDismissal);
 
 async function verifyProfileStatsIntegrityAfterLaunch(): Promise<void> {
+  if (profileStatsVerificationStarted) return;
+  profileStatsVerificationStarted = true;
   try {
     await store.verifyProfileStatsIntegrity();
   } catch {
@@ -315,13 +321,9 @@ function createMainWindow(route: "main" | "settings"): BrowserWindow {
   mainWindow.webContents.once("destroyed", () => releaseNotesRequests.close(notesSenderID));
   mainWindow.on("closed", () => {
     mainWindow = undefined;
-    mainWindowRoute = undefined;
+    mainWindowNavigation = undefined;
   });
-  mainWindow.webContents.on("did-finish-load", () => syncMainWindowRoute(mainWindow));
-  mainWindow.webContents.on("did-navigate-in-page", () => syncMainWindowRoute(mainWindow));
-
-  mainWindowRoute = route;
-  void loadRenderer(mainWindow, route);
+  navigateMainWindow(mainWindow, route);
   mainWindow.once("ready-to-show", () => showWindow(mainWindow));
   return mainWindow;
 }
@@ -467,8 +469,14 @@ function createMenuWindow(): BrowserWindow {
     menuWindow = undefined;
   });
 
-  void loadRenderer(menuWindow, "menubar");
-  return menuWindow;
+  const window = menuWindow;
+  void loadRenderer(window, "menubar").catch((error: unknown) => {
+    if (menuWindow !== window) return;
+    console.error("Could not open the Baseline menu bar:", error);
+    // Do not retain a broken renderer. The next tray click can retry.
+    window.destroy();
+  });
+  return window;
 }
 
 async function loadRenderer(
@@ -615,11 +623,19 @@ function handleMainWindowClose(event: Electron.Event): void {
   }
 }
 
-function syncMainWindowRoute(window?: BrowserWindow): void {
-  const route = mainWindowRouteFromURL(window?.webContents.getURL());
-  if (route) {
-    mainWindowRoute = route;
-  }
+function navigateMainWindow(window: BrowserWindow, route: "main" | "settings"): void {
+  // While a load is pending, getURL() can still describe the previous page.
+  // Remember the latest intent and ignore superseded navigation failures.
+  const navigation = { window, route };
+  mainWindowNavigation = navigation;
+  void loadRenderer(window, route)
+    .catch((error: unknown) => {
+      if (mainWindowNavigation === navigation && mainWindow === window)
+        console.error("Could not open the Baseline window:", error);
+    })
+    .finally(() => {
+      if (mainWindowNavigation === navigation) mainWindowNavigation = undefined;
+    });
 }
 
 function mainWindowRouteFromURL(url?: string): "main" | "settings" | undefined {
@@ -640,11 +656,11 @@ function mainWindowRouteFromURL(url?: string): "main" | "settings" | undefined {
 function showMainWindow(route: "main" | "settings"): void {
   menuWindow?.hide();
   const window = createMainWindow(route);
-  const currentRoute = mainWindowRouteFromURL(window.webContents.getURL()) ?? mainWindowRoute;
-  if (currentRoute !== route) {
-    mainWindowRoute = route;
-    void loadRenderer(window, route);
-  }
+  const currentRoute =
+    mainWindowNavigation?.window === window
+      ? mainWindowNavigation.route
+      : mainWindowRouteFromURL(window.webContents.getURL());
+  if (currentRoute !== route) navigateMainWindow(window, route);
   showWindow(window);
 }
 

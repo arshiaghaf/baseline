@@ -70,6 +70,10 @@ export function SettingsView({ snapshot }: { snapshot: BaselineSnapshot }) {
   const selectedItem = settingsSidebarItems.find((item) => item.id === selectedSection);
 
   useLayoutEffect(() => {
+    if (contentRef.current) contentRef.current.scrollTop = 0;
+  }, [selectedSection]);
+
+  useLayoutEffect(() => {
     const content = contentRef.current;
     const topbar = topbarRef.current;
     if (!content || !topbar) return;
@@ -211,6 +215,7 @@ export function SettingsSidebar({
           const Icon = item.icon;
           return (
             <button
+              aria-current={selectedSection === item.id ? "page" : undefined}
               className={selectedSection === item.id ? "selected" : ""}
               key={item.id}
               onClick={() => onSelectSection(item.id)}
@@ -223,6 +228,7 @@ export function SettingsSidebar({
       </nav>
       <div className="sidebar-footer">
         <button
+          aria-current={selectedSection === "diagnostics" ? "page" : undefined}
           className={selectedSection === "diagnostics" ? "selected" : ""}
           onClick={() => onSelectSection("diagnostics")}
         >

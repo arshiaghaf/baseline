@@ -13,6 +13,7 @@ import { promisify } from "node:util";
 import { constants } from "node:fs";
 import type { AppRecord, UpdateSource } from "../shared/domain";
 import { isAllowedFeedURL } from "../shared/security";
+import { sortByName } from "../shared/nameOrder";
 import { version } from "../shared/version";
 import { IconCache, type IconLoadResult } from "./iconCache";
 import { cancellableRead, readSignal, rethrowCancelledRead } from "./readCancellation";
@@ -96,35 +97,17 @@ class BundleScan {
       this.unavailableApps = new Map();
       try {
         const apps = await this.findApps(directory);
-        // Bound concurrent helper processes. Commit each batch in traversal order:
-        // a faster alias must never steal a canonical bundle's identity.
-        for (let start = 0; start < apps.length; start += 4) {
+        const results = await this.readApps(apps, seen);
+        for (const { appPath, canonical, record, notFound } of results) {
           this.options.signal?.throwIfAborted();
-          const batch = await Promise.all(
-            apps.slice(start, start + 4).map(async (appPath) => {
-              const resolved = await resolveAppPath(appPath, this.options.signal);
-              const canonical = resolved.value;
-              if (canonical === undefined) return { appPath, notFound: resolved.notFound };
-              if (seen.has(canonical)) return { appPath, canonical };
-              try {
-                return { appPath, canonical, record: await this.makeRecord(appPath, canonical) };
-              } catch {
-                this.options.signal?.throwIfAborted();
-                return { appPath, canonical, notFound: false };
-              }
-            })
-          );
-          for (const { appPath, canonical, record, notFound } of batch) {
-            this.options.signal?.throwIfAborted();
-            if (canonical && seen.has(canonical)) {
-              this.options.onAppRead?.(appPath, canonical);
-            } else if (notFound !== undefined) {
-              this.unavailableApps.set(appPath, notFound);
-            } else if (canonical && record) {
-              seen.add(canonical);
-              this.options.onAppRead?.(appPath, canonical);
-              records.push(record);
-            }
+          if (canonical && seen.has(canonical)) {
+            this.options.onAppRead?.(appPath, canonical);
+          } else if (notFound !== undefined) {
+            this.unavailableApps.set(appPath, notFound);
+          } else if (canonical && record) {
+            seen.add(canonical);
+            this.options.onAppRead?.(appPath, canonical);
+            records.push(record);
           }
         }
       } catch {
@@ -147,9 +130,48 @@ class BundleScan {
       });
     }
     this.options.signal?.throwIfAborted();
-    return records.sort((lhs, rhs) =>
-      lhs.displayName.localeCompare(rhs.displayName, undefined, { sensitivity: "base" })
-    );
+    return records.sort(sortByName);
+  }
+
+  private async readApps(apps: string[], seen: ReadonlySet<string>) {
+    type Result = { appPath: string; canonical?: string; record?: AppRecord; notFound?: boolean };
+    const results: Result[] = [];
+    const firstSuccessfulIndex = new Map<string, number>();
+    let next = 0;
+    const work = async () => {
+      while (next < apps.length) {
+        this.options.signal?.throwIfAborted();
+        const index = next++;
+        const appPath = apps[index]!;
+        const resolved = await resolveAppPath(appPath, this.options.signal);
+        const canonical = resolved.value;
+        if (canonical === undefined) {
+          results[index] = { appPath, notFound: resolved.notFound };
+          continue;
+        }
+        const result: Result = { appPath, canonical };
+        results[index] = result;
+        // Skip only a known earlier success. A faster later alias must never
+        // prevent the earlier path from reading its own name and metadata.
+        if (seen.has(canonical) || (firstSuccessfulIndex.get(canonical) ?? Infinity) < index)
+          continue;
+        try {
+          result.record = await this.makeRecord(appPath, canonical);
+          if (result.record) {
+            firstSuccessfulIndex.set(
+              canonical,
+              Math.min(firstSuccessfulIndex.get(canonical) ?? Infinity, index)
+            );
+          }
+        } catch {
+          this.options.signal?.throwIfAborted();
+          result.notFound = false;
+        }
+      }
+    };
+    // Refill each slot immediately, but consume results in traversal order.
+    await Promise.all(Array.from({ length: Math.min(4, apps.length) }, work));
+    return results;
   }
 
   private async findApps(directory: string): Promise<string[]> {
@@ -539,7 +561,11 @@ async function readInfoPlistAtPath(
       return undefined;
     }
     const output = result.stdout ?? "";
-    const info = JSON.parse(output) as InfoPlist;
+    const decoded: unknown = JSON.parse(output);
+    // Property lists can contain arrays and scalars; a bundle Info.plist must
+    // be a dictionary. A readable unsupported entry does not make a root fail.
+    if (!decoded || typeof decoded !== "object" || Array.isArray(decoded)) return undefined;
+    const info = decoded as InfoPlist;
     if (
       digest &&
       output.length <= 16 * 1024 &&

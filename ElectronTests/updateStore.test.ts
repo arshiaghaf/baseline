@@ -1282,6 +1282,30 @@ describe("update store helpers", () => {
     }
   });
 
+  it("handles failed native tray actions without leaking a detached promise rejection", async () => {
+    const failure = new Error("Volume is read-only");
+    const report = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const entries = trayMenuTemplate({
+        store: { isRefreshing: false, refresh: vi.fn().mockRejectedValue(failure) },
+        showMainWindow: vi.fn(),
+        showSettings: vi.fn(),
+        checkForUpdates: vi.fn().mockRejectedValue(failure),
+        isCheckingForUpdates: false,
+        quit: vi.fn()
+      });
+      for (const label of ["Refresh", "Check for Updates"]) {
+        entries
+          .find((item) => item.label === label)
+          ?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+      }
+      await vi.waitFor(() => expect(report).toHaveBeenCalledTimes(2));
+      expect(report.mock.calls.every((args) => args[1] === failure)).toBe(true);
+    } finally {
+      report.mockRestore();
+    }
+  });
+
   it("keeps tray window actions usable during refresh and routes each update command to its own check", async () => {
     let finishScan!: (apps: AppRecord[]) => void;
     const scan = new Promise<AppRecord[]>((resolve) => {
@@ -1314,6 +1338,7 @@ describe("update store helpers", () => {
       },
       isCheckingForUpdates: false
     };
+    const getSnapshot = vi.spyOn(store, "getSnapshot");
     expect(trayMenuTemplate(options).map((item) => item.label ?? item.type)).toEqual([
       "Refresh",
       "separator",
@@ -1324,6 +1349,7 @@ describe("update store helpers", () => {
       "separator",
       "Quit"
     ]);
+    expect(getSnapshot).not.toHaveBeenCalled();
     function click(label: string) {
       const item = trayMenuTemplate(options).find((item) => item.label === label);
       if (!item?.click) throw new Error(`Expected an action for ${label}.`);
@@ -4318,6 +4344,160 @@ describe("update store helpers", () => {
     expect(failingMas).toHaveBeenCalledWith(["upgrade", "123"]);
     expect(openedExternalURLs).toEqual(["https://apps.apple.com/app/example"]);
     expect(fallbackStore.getSnapshot().profileStats.events).toEqual([]);
+  });
+
+  it("does not start another App Store update or external route after uncertain mas teardown", async () => {
+    const app = appRecord({
+      bundlePath: "/Applications/Fixture.app",
+      displayName: "Fixture",
+      bundleIdentifier: "com.example.fixture",
+      sourceHint: "appStore",
+      localVersion: version("1.0")
+    });
+    const persisted = {
+      ...defaultPersistedSnapshot(),
+      apps: [app],
+      updates: [
+        {
+          id: app.id,
+          appID: app.id,
+          source: "appStore" as const,
+          supportLevel: "supported" as const,
+          localVersion: version("1.0"),
+          remoteVersion: version("2.0"),
+          updateURL: "https://apps.apple.com/app/example",
+          appStoreItemID: 123,
+          checkedAt: "2026-05-20T12:00:00.000Z"
+        }
+      ]
+    };
+    let finishMas!: () => void;
+    const masGate = new Promise<void>((resolve) => {
+      finishMas = resolve;
+    });
+    const runMasCommand = vi.fn(async () => {
+      await masGate;
+      return {
+        success: false,
+        status: null,
+        output: "",
+        failure: { kind: "cleanup" as const, message: "fixture" }
+      };
+    });
+    const openExternalURL = vi.fn(async () => true);
+    const scanApplications = vi.fn(async () => [app]);
+    const store = await makeStore({
+      persisted,
+      runMasCommand,
+      openExternalURL,
+      clients: {
+        scanner: { scanApplications },
+        appStore: {
+          lookupOutcome: async () => ({ type: "completed", value: { ...persisted.updates[0]! } })
+        }
+      }
+    });
+    const pending = store.performAppUpdate(app.id);
+    try {
+      expect(runMasCommand).toHaveBeenCalledOnce();
+      await store.updatePreferences({ useMasForAppStoreUpdates: false });
+      await store.performAppUpdate(app.id);
+      await expect(store.performCLIAppHandoff(app.id)).rejects.toThrow("already in progress");
+      expect(openExternalURL).not.toHaveBeenCalled();
+      await store.updatePreferences({ useMasForAppStoreUpdates: true });
+    } finally {
+      finishMas();
+      await pending;
+    }
+    expect(openExternalURL).not.toHaveBeenCalled();
+    expect(scanApplications).toHaveBeenCalledOnce();
+    expect(store.getSnapshot().lastRefreshNoticeMessage).toContain("restart Baseline");
+    expect(store.getSnapshot().updates).toContainEqual(
+      expect.objectContaining({ appID: app.id, source: "appStore" })
+    );
+    await store.performAppUpdate(app.id);
+    await expect(store.performCLIAppHandoff(app.id)).rejects.toThrow("restart Baseline");
+    await store.updatePreferences({ useMasForAppStoreUpdates: false });
+    await store.performAppUpdate(app.id);
+    expect(runMasCommand.mock.calls).toEqual([[["upgrade", "123"]]]);
+    expect(openExternalURL).not.toHaveBeenCalled();
+    expect(store.getSnapshot().profileStats.events).toEqual([]);
+  });
+
+  it("protects a mas target even when reconciliation switches its update provider", async () => {
+    const app = appRecord({
+      bundlePath: "/Applications/Fixture.app",
+      bundleIdentifier: "com.example.fixture",
+      displayName: "Fixture",
+      sourceHint: "appStore",
+      localVersion: version("1.0")
+    });
+    const other = appRecord({
+      bundlePath: "/Applications/Other.app",
+      bundleIdentifier: "com.example.other",
+      displayName: "Other",
+      sparkleFeedURL: "https://updates.example.com/other.xml",
+      localVersion: version("1.0")
+    });
+    const persisted = {
+      ...defaultPersistedSnapshot(),
+      apps: [app, other],
+      updates: [
+        {
+          id: app.id,
+          appID: app.id,
+          source: "appStore" as const,
+          supportLevel: "supported" as const,
+          localVersion: app.localVersion,
+          remoteVersion: version("2"),
+          updateURL: "https://apps.apple.com/app/example",
+          appStoreItemID: 123,
+          checkedAt: "2026-05-20T12:00:00.000Z"
+        }
+      ]
+    };
+    const openExternalURL = vi.fn(async () => true);
+    const store = await makeStore({
+      persisted,
+      openExternalURL,
+      runMasCommand: async () => ({
+        success: false,
+        status: null,
+        output: "",
+        failure: { kind: "cleanup", message: "fixture" }
+      }),
+      clients: {
+        scanner: {
+          scanApplications: async () => [
+            {
+              ...app,
+              sourceHint: "unknown",
+              sparkleFeedURL: "https://updates.example.com/fixture.xml"
+            },
+            other
+          ]
+        },
+        appStore: { lookupOutcome: async () => ({ type: "completed" }) },
+        sparkle: {
+          lookupOutcome: async () => ({
+            type: "completed",
+            value: {
+              remoteVersion: version("2"),
+              updateURL: "https://updates.example.com/download"
+            }
+          })
+        }
+      }
+    });
+    await store.performAppUpdate(app.id);
+    expect(store.getSnapshot().updates).toContainEqual(
+      expect.objectContaining({ appID: app.id, source: "sparkle" })
+    );
+    await store.performAppUpdate(app.id);
+    await expect(store.performCLIAppHandoff(app.id)).rejects.toThrow("restart Baseline");
+    expect(openExternalURL).not.toHaveBeenCalled();
+    await store.performCLIAppHandoff(other.id);
+    expect(openExternalURL).toHaveBeenCalledOnce();
   });
 
   it("blocks unsafe external URLs before invoking the platform opener", async () => {

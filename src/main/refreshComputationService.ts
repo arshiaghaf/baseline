@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import path from "node:path";
+import { sortByName } from "../shared/nameOrder";
 import { isMacOSManagedApp } from "./macOSManagedApps";
 import { ambiguousAppIDs, reconcileScannedApps } from "./scanReconciliation";
 import type {
@@ -274,9 +275,7 @@ export class RefreshComputationService {
       const { scannedApps, retainedApps } =
         ignoredIDs === currentIgnoredIDs ? earlyApps : await reconcile(currentIgnoredIDs);
       if (!this.ports.isCurrent(sequence)) return;
-      const apps = [...scannedApps, ...retainedApps].sort((a, b) =>
-        a.displayName.localeCompare(b.displayName, undefined, { sensitivity: "base" })
-      );
+      const apps = [...scannedApps, ...retainedApps].sort(sortByName);
       // ENOENT at a single entry does not invalidate readable siblings. Preserve
       // prior evidence at that path, but an orphan alias has no app to retain.
       // Other entry failures still leave discovery incomplete, even on a first scan.

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { runCommand, type CommandOptions } from "../src/main/commandRunner";
-import { CommandOutputStream } from "../src/main/commandOutput";
+import { CommandCapture, CommandOutputStream } from "../src/main/commandOutput";
 import {
   homebrewEnvironment,
   homebrewReadCommand,
@@ -75,6 +75,25 @@ describe("command output", () => {
       expect(captured).toBe(text);
       expect(lines).toEqual(["hé🙂漢字", "progress", "last"]);
     }
+  });
+
+  it("preserves fragmented UTF-8 tail output across repeated chunk eviction", () => {
+    const limit = 32_769;
+    const capture = new CommandCapture(limit, true);
+    const fragment = ["a", "🙂", "漢", "é", "x"];
+    let input = "";
+    for (let index = 0; index < 150_000; index++) {
+      const text = fragment[index % fragment.length]!;
+      input += text;
+      capture.append(text);
+    }
+    const source = Buffer.from(input);
+    let start = source.length - limit;
+    while ((source[start]! & 0xc0) === 0x80) start++;
+    expect(capture.text()).toBe(source.subarray(start).toString("utf8"));
+    expect(capture.truncated).toBe(true);
+    capture.append("z".repeat(limit + 1));
+    expect(capture.text()).toBe("z".repeat(limit));
   });
 
   it("bounds a whole oversized progress line without dropping captured text", () => {
@@ -258,7 +277,10 @@ describe("command lifecycle", () => {
       await writeFile(
         grandchild,
         `process.on('SIGTERM', () => {});
-        require('node:fs').writeFileSync(${JSON.stringify(ready)}, String(process.pid));
+        const fs = require('node:fs');
+        const readyPath = ${JSON.stringify(ready)};
+        fs.writeFileSync(readyPath + '.tmp', String(process.pid));
+        fs.renameSync(readyPath + '.tmp', readyPath);
         setInterval(() => {}, 1000);`
       );
       await writeFile(
@@ -296,7 +318,10 @@ describe("command lifecycle", () => {
           terminationGraceMs: 40
         }
       );
+      // The marker is published atomically: the reader never interprets an empty
+      // file as PID 0 (the test runner's process group).
       const grandchildPid = Number(await waitForFile(ready));
+      expect(grandchildPid).toBeGreaterThan(0);
       if (mode === "cancelled") controller.abort();
       const result = await resultPromise;
       expect(result.failure?.kind, JSON.stringify(result.failure)).toBe(

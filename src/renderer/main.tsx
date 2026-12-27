@@ -170,23 +170,3 @@ const root = document.getElementById("root");
 if (root) {
   createRoot(root).render(<App />);
 }
-
-export { Dashboard } from "./components/Dashboard";
-
-export { OperationFailures } from "./components/OperationFailures";
-
-export { AppRow, DiscoverRow, HomebrewRow } from "./components/ItemViews";
-
-export { HomebrewSection } from "./components/DashboardContent";
-
-export { UpdateActionButton } from "./components/CommonControls";
-
-export { SettingsView } from "./components/SettingsView";
-
-export { ActionConfirmationContext } from "./components/ActionConfirmation";
-
-export { actionStateFromFlags } from "./helpers/actionState";
-
-export { uninstallableHomebrewItemForApp } from "./helpers/sections";
-
-export type { ActionConfirmation, ActionState } from "./types";

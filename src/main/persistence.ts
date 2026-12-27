@@ -66,6 +66,13 @@ export class SnapshotPersistence {
     const save = this.saveQueue.then(async () => {
       await mkdir(path.dirname(this.snapshotPath), { recursive: true });
       const previous = await readSnapshot(this.snapshotPath);
+      if (previous?.contents === contents) {
+        // A no-op save (for example, on quit) is not a new generation.
+        // Keep the last distinct backup, repairing it only if it is gone or invalid.
+        if (!(await readSnapshot(this.backupPath)))
+          await replaceSnapshot(this.backupPath, contents);
+        return;
+      }
       const backup = previous ?? (await readSnapshot(this.backupPath));
       // Never replace a valid backup with a corrupt primary during recovery.
       await replaceSnapshot(this.backupPath, backup?.contents ?? contents);

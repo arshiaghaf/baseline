@@ -86,6 +86,19 @@ it("retains explicit cancellation when cleanup uncertainty overrides the failure
   expect(homebrewCleanupIsUnconfirmed()).toBe(true);
 });
 
+it("quarantines uncertain mas cleanup separately from Homebrew", async () => {
+  control.failCleanup = true;
+  const { runMasCommand, runBrewCommand, homebrewCleanupIsUnconfirmed } =
+    await import("../src/main/commandRunner");
+  expect((await runMasCommand(["upgrade", "123"])).failure?.kind).toBe("cleanup");
+  control.failCleanup = false;
+  expect((await runMasCommand(["upgrade", "123"])).failure?.kind).toBe("cleanup");
+  expect(control.children).toHaveLength(1);
+  expect(homebrewCleanupIsUnconfirmed()).toBe(false);
+  expect((await runBrewCommand(["--version"])).success).toBe(true);
+  expect(control.children).toHaveLength(2);
+});
+
 it.each(["delayed", "stalled", "cancelled"])(
   "bounds %s stream closure after successful process-group teardown",
   async (mode) => {

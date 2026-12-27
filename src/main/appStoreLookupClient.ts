@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { readLookupResponse } from "./readResponseBody";
 import type { AppStoreLookupResult, AppStoreProviderIdentity } from "../shared/domain";
 import { byteLimits, sanitizeExternalURL } from "../shared/security";
 import { isVersionGreater, type VersionValue, version } from "../shared/version";
@@ -226,11 +227,11 @@ export class AppStoreLookupClient {
         const response = await fetch(url, {
           signal: AbortSignal.any([signal, AbortSignal.timeout(8000)])
         });
-        if (!response.ok) {
-          if (response.status === 429) this.cache.backoff(url, response.headers.get("retry-after"));
-          throw new Error("Lookup unavailable");
-        }
-        const data = Buffer.from(await response.arrayBuffer());
+        const data = await readLookupResponse(
+          response,
+          byteLimits.appStoreLookupMaxBytes,
+          (retryAfter) => this.cache.backoff(url, retryAfter)
+        );
         validateResponse(data, identifiers, numeric);
         return data;
       },

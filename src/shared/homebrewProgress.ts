@@ -41,7 +41,25 @@ export class HomebrewMaintenanceOutputParser {
       return [];
     }
 
-    const kindHint = homebrewUpgradeKindForCommand(command);
+    const commandKind = homebrewUpgradeKindForCommand(command);
+    // A lowercase package name is not a kind label: "cask" is itself a
+    // Homebrew formula. Accept a labelled/quoted package, paths or a summary.
+    const labelled = normalizedLine.match(/\b(cask|formula)\s+['"]?([a-z0-9@+._/-]+)/u);
+    const labelledKind =
+      labelled &&
+      this.knownTokens.has(labelled[2]!) &&
+      (labelled[1] === "formula" || labelled[1] === "cask")
+        ? labelled[1]
+        : undefined;
+    const outputKind = /\/cellar\//u.test(normalizedLine)
+      ? "formula"
+      : /\/caskroom\/|was successfully (?:installed|upgraded)/u.test(normalizedLine)
+        ? "cask"
+        : labelledKind;
+    // An upgrade may install a dependency with the same short token. Its output
+    // establishes neither success nor a no-op for the requested package.
+    if (commandKind && outputKind && outputKind !== commandKind) return [];
+    const kindHint = outputKind ?? commandKind;
 
     if (this.isFailureLine(normalizedLine)) {
       return matchedTokens.map((token) => ({ token, kindHint, kind: { type: "failed" } }));
@@ -97,7 +115,8 @@ export class HomebrewMaintenanceOutputParser {
   }
 
   private isCompletionLine(line: string): boolean {
-    return this.matchesAny(line, ["was successfully installed", "purging files for version", "🍺"]);
+    // Purging a cask version is a finalizing step on both success and rollback.
+    return this.matchesAny(line, ["was successfully installed", "was successfully upgraded", "🍺"]);
   }
 
   private isFailureLine(line: string): boolean {

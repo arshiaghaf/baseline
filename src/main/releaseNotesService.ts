@@ -184,12 +184,14 @@ export class ReleaseNotesService {
           },
           item: item && {
             id: item.id,
+            kind: item.kind,
             token: item.token,
             fullToken: item.fullToken,
             tap: item.tap,
             latestVersion: item.latestVersion,
             formulaIdentity: item.formulaIdentity,
             formulaIdentityVerified: item.formulaIdentityVerified,
+            caskMembershipVerified: item.caskMembershipVerified,
             caskMetadata: item.caskMetadata
           }
         })

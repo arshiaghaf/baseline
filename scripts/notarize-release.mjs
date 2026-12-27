@@ -10,7 +10,7 @@ import console from "node:console";
 import { sign } from "@electron/osx-sign";
 import { distributionSigningOptions } from "./distribution-signing.mts";
 import {
-  assertOfficialDistributionIdentity,
+  assertAvailableReleaseIdentity,
   verifyOfficialSignedApp
 } from "./official-signing-identity.mts";
 import { buildNumberForAppVersion } from "./release-build-number.mjs";
@@ -41,7 +41,7 @@ assert.ok(
   "Set BASELINE_SIGNING_IDENTITY and BASELINE_NOTARY_PROFILE (Keychain profile name only)"
 );
 const options = distributionSigningOptions(identity);
-assertOfficialDistributionIdentity(identity);
+
 const app = path.resolve(destination, "Baseline.app");
 const zip = path.resolve(destination, "notarization.zip");
 const dmg = path.resolve(destination, `Baseline-${version}.dmg`);
@@ -82,13 +82,7 @@ function notarize(file) {
   }
 }
 
-const identities = execFileSync("/usr/bin/security", ["find-identity", "-v", "-p", "codesigning"], {
-  encoding: "utf8"
-});
-assert.ok(
-  identities.split("\n").some((line) => line.trimEnd().endsWith(`"${identity}"`)),
-  "Developer ID identity is unavailable"
-);
+assertAvailableReleaseIdentity(identity);
 codesign("--verify", "--deep", "--strict", source);
 call("/usr/bin/ditto", [source, app]);
 await sign({ app, platform: "darwin", ...options });

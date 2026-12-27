@@ -268,7 +268,7 @@ describe("performance store integration", () => {
       expect(progress.mock.calls[0]![0].patch.homebrewBatchProgressByItemID[item.id]).toBeLessThan(
         1
       );
-      output("🍺 example was successfully installed");
+      output("🍺 /opt/homebrew/Cellar/example/2: 10 files, 1MB");
       expect(progress).toHaveBeenCalledTimes(2);
       expect(progress.mock.calls[1]![0].patch.homebrewBatchProgressByItemID[item.id]).toBe(1);
       output("Error: failed to finalize example");

@@ -187,7 +187,7 @@ export function AllTab({
   return (
     <div className="stack">
       <AllUpdatesSection snapshot={snapshot} derived={derived} />
-      <AllRecentlyUpdatedSection snapshot={snapshot} derived={derived} />
+      <RecentlyUpdatedSection scope="all" snapshot={snapshot} derived={derived} />
     </div>
   );
 }
@@ -250,13 +250,54 @@ export function AllUpdatesSection({
   );
 }
 
-export function AllRecentlyUpdatedSection({
-  snapshot,
-  derived
-}: {
+type RecentSectionProps = {
+  scope: "all" | "app" | "homebrew";
   snapshot: BaselineSnapshot;
   derived: DerivedSections;
-}) {
+};
+
+function RecentlyUpdatedSection({ scope, snapshot, derived }: RecentSectionProps) {
+  const sectionID = "recentlyUpdated";
+  const homebrew = scope === "homebrew";
+  const collapsed = (
+    homebrew ? snapshot.collapsedHomebrewSectionIDs : snapshot.collapsedAppSectionIDs
+  ).includes(sectionID);
+  return (
+    <section className="panel">
+      <PanelTitle
+        title="Recently Updated"
+        collapsed={collapsed}
+        canCollapse
+        onToggleCollapse={() => toggleCollapsedSection(homebrew ? "homebrew" : "app", sectionID)}
+      />
+      {!collapsed && <RecentSectionContent scope={scope} snapshot={snapshot} derived={derived} />}
+    </section>
+  );
+}
+
+function RecentSectionContent({ scope, snapshot, derived }: RecentSectionProps) {
+  if (scope === "app") {
+    return derived.recentlyUpdatedApps.length ? (
+      <CardGrid sectionClassName="recent-grid">
+        {derived.recentlyUpdatedApps.map((app) => (
+          <RecentAppCard key={app.id} app={app} snapshot={snapshot} />
+        ))}
+      </CardGrid>
+    ) : (
+      <Empty text="No recently updated apps yet." />
+    );
+  }
+  if (scope === "homebrew") {
+    return derived.homebrewRecentlyUpdated.length ? (
+      <CardGrid sectionClassName="recent-grid">
+        {derived.homebrewRecentlyUpdated.map((item) => (
+          <RecentHomebrewCard key={item.id} item={item} snapshot={snapshot} />
+        ))}
+      </CardGrid>
+    ) : (
+      <Empty text="No recently updated Homebrew items yet." />
+    );
+  }
   const appUpdatedAt = new Map(
     snapshot.recentlyUpdated.map((record) => [record.appID, record.updatedAt])
   );
@@ -264,8 +305,9 @@ export function AllRecentlyUpdatedSection({
     snapshot.homebrewRecentlyUpdated.map((record) => [record.itemID, record.updatedAt])
   );
   const recentlyUpdatedApps = derived.recentlyUpdatedApps;
+  const representedAppIDs = new Set(recentlyUpdatedApps.map((app) => app.id));
   const homebrewRecentlyUpdated = derived.homebrewRecentlyUpdated.filter(
-    (item) => !homebrewItemHasAppRepresentation(item, recentlyUpdatedApps)
+    (item) => !homebrewItemHasAppRepresentation(item, representedAppIDs)
   );
   const rows: RecentGridItem[] = [
     ...recentlyUpdatedApps.map((app) => ({
@@ -282,23 +324,10 @@ export function AllRecentlyUpdatedSection({
     }))
   ].sort((lhs, rhs) => compareRecentRows(lhs, rhs));
 
-  const collapsed = snapshot.collapsedAppSectionIDs.includes("recentlyUpdated");
-
-  return (
-    <section className="panel">
-      <PanelTitle
-        title="Recently Updated"
-        collapsed={collapsed}
-        canCollapse
-        onToggleCollapse={() => toggleCollapsedSection("app", "recentlyUpdated")}
-      />
-      {!collapsed &&
-        (rows.length === 0 ? (
-          <Empty text="No recently updated items yet." />
-        ) : (
-          <RecentGrid items={rows} snapshot={snapshot} homebrewAppCaskLabel="Homebrew" />
-        ))}
-    </section>
+  return rows.length ? (
+    <RecentGrid items={rows} snapshot={snapshot} homebrewAppCaskLabel="Homebrew" />
+  ) : (
+    <Empty text="No recently updated items yet." />
   );
 }
 
@@ -319,13 +348,7 @@ export function AppsTab({
         empty={appUpdatesEmptyText(snapshot)}
         cardLayout
       />
-      <RecentlyUpdatedAppSection
-        sectionID="recentlyUpdated"
-        title="Recently Updated"
-        apps={derived.recentlyUpdatedApps}
-        snapshot={snapshot}
-        empty="No recently updated apps yet."
-      />
+      <RecentlyUpdatedSection scope="app" snapshot={snapshot} derived={derived} />
       <IgnoredAppSection
         sectionID="ignored"
         title="Ignored"
@@ -385,45 +408,6 @@ export function AppSection({
               />
             ))}
           </div>
-        ))}
-    </section>
-  );
-}
-
-export function RecentlyUpdatedAppSection({
-  sectionID,
-  title,
-  apps,
-  snapshot,
-  empty
-}: {
-  sectionID: string;
-  title: string;
-  apps: AppRecord[];
-  snapshot: BaselineSnapshot;
-  empty: string;
-}) {
-  const collapsed = snapshot.collapsedAppSectionIDs.includes(sectionID);
-  const items: RecentGridItem[] = apps.map((app) => ({
-    type: "app",
-    id: app.id,
-    updatedAt: snapshot.recentlyUpdated.find((record) => record.appID === app.id)?.updatedAt ?? "",
-    item: app
-  }));
-
-  return (
-    <section className="panel">
-      <PanelTitle
-        title={title}
-        collapsed={collapsed}
-        canCollapse
-        onToggleCollapse={() => toggleCollapsedSection("app", sectionID)}
-      />
-      {!collapsed &&
-        (items.length === 0 ? (
-          <Empty text={empty} />
-        ) : (
-          <RecentGrid items={items} snapshot={snapshot} />
         ))}
     </section>
   );
@@ -535,13 +519,7 @@ export function HomebrewTab({
         showUpdateAll
         cardLayout
       />
-      <RecentlyUpdatedHomebrewSection
-        sectionID="recentlyUpdated"
-        title="Recently Updated"
-        items={derived.homebrewRecentlyUpdated}
-        snapshot={snapshot}
-        empty="No recently updated Homebrew items yet."
-      />
+      <RecentlyUpdatedSection scope="homebrew" snapshot={snapshot} derived={derived} />
       <IgnoredHomebrewSection
         sectionID="ignored"
         title="Ignored"
@@ -676,46 +654,6 @@ export function HomebrewSection({
               />
             ))}
           </div>
-        ))}
-    </section>
-  );
-}
-
-export function RecentlyUpdatedHomebrewSection({
-  sectionID,
-  title,
-  items,
-  snapshot,
-  empty
-}: {
-  sectionID: string;
-  title: string;
-  items: HomebrewManagedItem[];
-  snapshot: BaselineSnapshot;
-  empty: string;
-}) {
-  const collapsed = snapshot.collapsedHomebrewSectionIDs.includes(sectionID);
-  const gridItems: RecentGridItem[] = items.map((item) => ({
-    type: "homebrew",
-    id: item.id,
-    updatedAt:
-      snapshot.homebrewRecentlyUpdated.find((record) => record.itemID === item.id)?.updatedAt ?? "",
-    item
-  }));
-
-  return (
-    <section className="panel">
-      <PanelTitle
-        title={title}
-        collapsed={collapsed}
-        canCollapse
-        onToggleCollapse={() => toggleCollapsedSection("homebrew", sectionID)}
-      />
-      {!collapsed &&
-        (gridItems.length === 0 ? (
-          <Empty text={empty} />
-        ) : (
-          <RecentGrid items={gridItems} snapshot={snapshot} />
         ))}
     </section>
   );

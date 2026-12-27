@@ -1,12 +1,26 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { mkdtemp, rm, symlink, writeFile, rename, utimes } from "node:fs/promises";
+import {
+  mkdtemp,
+  rm,
+  symlink,
+  writeFile,
+  rename,
+  utimes,
+  readFile,
+  unlink
+} from "node:fs/promises";
+import * as files from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { IconCache } from "../src/main/iconCache";
 
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const originals = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...originals, stat: vi.fn(originals.stat) };
+});
 const directories: string[] = [];
 afterEach(async () => {
   vi.useRealTimers();
@@ -97,4 +111,104 @@ describe("fingerprinted icon caching", () => {
     await byteCache.get(icon);
     expect(load).toHaveBeenCalledTimes(7);
   });
+});
+
+it("does not cache an icon read through an alias that changes during conversion", async () => {
+  const { directory, icon } = await fixture();
+  const alias = path.join(directory, "Alias.icns");
+  const other = path.join(directory, "Other.icns");
+  await writeFile(other, "other");
+  await symlink(icon, alias);
+  let reached!: () => void;
+  const started = new Promise<void>((resolve) => {
+    reached = resolve;
+  });
+  let resume!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const load = vi.fn(async (file: string) => {
+    if (file === alias) {
+      reached();
+      await waiting;
+    }
+    return { dataURL: await readFile(file, "utf8") };
+  });
+  const cache = new IconCache(load);
+  const pending = cache.get(alias);
+  try {
+    await started;
+    await unlink(alias);
+    await symlink(other, alias);
+  } finally {
+    resume();
+  }
+  await pending;
+  expect(await cache.get(icon)).toEqual({ dataURL: "first" });
+});
+
+it("does not let an older conversion evict a newer cached icon", async () => {
+  const { icon } = await fixture();
+  let reached!: () => void;
+  const started = new Promise<void>((resolve) => {
+    reached = resolve;
+  });
+  let resume!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const load = vi.fn(async (file: string) => {
+    const value = await readFile(file, "utf8");
+    if (value === "first") {
+      reached();
+      await waiting;
+    }
+    return { dataURL: value };
+  });
+  const cache = new IconCache(load);
+  const pending = cache.get(icon);
+  try {
+    await started;
+    await writeFile(icon, "newer value");
+    expect(await cache.get(icon)).toEqual({ dataURL: "newer value" });
+  } finally {
+    resume();
+  }
+  await pending;
+  expect(await cache.get(icon)).toEqual({ dataURL: "newer value" });
+  expect(load).toHaveBeenCalledTimes(2);
+});
+
+it("treats a shared conversion rejection as a best-effort miss for every caller", async () => {
+  const { icon } = await fixture();
+  let reject!: (error: Error) => void;
+  const load = vi.fn(
+    () =>
+      new Promise<never>((_, fail) => {
+        reject = fail;
+      })
+  );
+  const cache = new IconCache(load);
+  const { stat } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  let checked!: () => void;
+  const joined = new Promise<void>((resolve) => {
+    checked = resolve;
+  });
+  let checks = 0;
+  const spy = vi.mocked(files.stat).mockImplementation((async (file, options) => {
+    const result = await stat(file, options);
+    if (++checks === 2) setImmediate(checked);
+    return result;
+  }) as typeof stat);
+  try {
+    const first = cache.get(icon);
+    await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+    const second = cache.get(icon);
+    await joined;
+    reject(new Error("conversion interrupted"));
+    await expect(Promise.all([first, second])).resolves.toEqual([{}, {}]);
+    expect(load).toHaveBeenCalledOnce();
+  } finally {
+    spy.mockReset().mockImplementation(stat);
+  }
 });

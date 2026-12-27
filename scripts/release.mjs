@@ -13,9 +13,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
-  rmdirSync,
-  renameSync,
-  writeFileSync
+  rmdirSync
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -28,8 +26,10 @@ import { verifyReleaseMainCI } from "./release-ci-evidence.mts";
 import {
   releaseAssetNames,
   publishedReleaseAssetNames,
+  verifyPublicReleaseDownloads,
   stableDownloadAsset,
   verifyReleaseContract,
+  verifyTapCask,
   waitForReleaseVisibility
 } from "./release-contract.mts";
 
@@ -238,29 +238,11 @@ async function verifyPublic(prepared) {
       .map(({ id, name, digest, size }) => ({ id, name, digest, size }))
       .sort((a, b) => a.name.localeCompare(b.name))
   };
-  let previouslyVerified = false;
-  if (lstatSync(receiptPath, { throwIfNoEntry: false })?.isFile()) {
-    try {
-      const receipt = readJSON(receiptPath);
-      const elapsed = Date.now() - Date.parse(receipt.checkedAt);
-      previouslyVerified =
-        elapsed >= 0 &&
-        elapsed < 24 * 60 * 60 * 1000 &&
-        JSON.stringify(receipt.fingerprint) === JSON.stringify(fingerprint);
-    } catch {
-      // Missing or corrupt evidence must never skip a public download.
-    }
-  }
   // Exercise public unauthenticated distribution, including Sparkle's fixed
   // latest feed URL. Verify all bytes, not just API metadata.
   const directory = mkdtempSync(path.join(tmpdir(), "baseline-public-release-"));
   try {
-    for (const name of publishedNames) {
-      if (
-        previouslyVerified &&
-        (name === names[0] || name === names[2] || name === stableDownloadAsset)
-      )
-        continue;
+    await verifyPublicReleaseDownloads(version, fingerprint, receiptPath, async (name) => {
       const file = path.join(directory, name);
       const route =
         name === "appcast.xml" || name === stableDownloadAsset
@@ -292,14 +274,7 @@ async function verifyPublic(prepared) {
         prepared.assets.get(name).digest,
         `Public asset mismatch: ${name}`
       );
-    }
-    const temporary = receiptPath + "." + randomUUID();
-    writeFileSync(
-      temporary,
-      JSON.stringify({ fingerprint, checkedAt: new Date().toISOString() }) + "\n",
-      { flag: "wx", mode: 0o600 }
-    );
-    renameSync(temporary, receiptPath);
+    });
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -324,25 +299,7 @@ function caskMatches(prepared) {
   const cask = api(`repos/${tap}/contents/Casks/baseline.rb?ref=main`);
   assert.equal(cask.encoding, "base64");
   const content = Buffer.from(cask.content, "base64").toString("utf8");
-  const versionMatch = /^\s*version "([^"]+)"$/m.exec(content);
-  const digestMatch = /^\s*sha256 "([0-9a-f]{64})"$/m.exec(content);
-  assert.ok(versionMatch && digestMatch, "Unexpected cask contract");
-  // Old casks legitimately use the historic unsigned filename until the
-  // new release is dispatched; a matching version must use the new filename.
-  assert.ok(
-    content.includes("Baseline-#{version}.dmg") ||
-      content.includes("Baseline-#{version}-unsigned.dmg"),
-    "Unexpected cask download URL"
-  );
-  if (versionMatch[1] === version)
-    assert.ok(
-      content.includes("Baseline-#{version}.dmg"),
-      "Tap points to the wrong release filename"
-    );
-  assert.ok(build(versionMatch[1]) <= build(version), "Refusing to roll the tap back");
-  return (
-    versionMatch[1] === version && digestMatch[1] === prepared.assets.get(names[0]).digest.slice(7)
-  );
+  return verifyTapCask(content, version, prepared.assets.get(names[0]).digest);
 }
 
 async function main() {

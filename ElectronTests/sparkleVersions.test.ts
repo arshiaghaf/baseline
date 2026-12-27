@@ -1,3 +1,4 @@
+// @vitest-environment node
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
@@ -168,6 +169,13 @@ describe("Sparkle version representations", () => {
       remoteVersion: version("2.0"),
       remoteBuildVersion: version("200")
     });
+  });
+
+  it("keeps the first publisher entry when equally eligible releases tie", () => {
+    const entries = [release("first", "201", "2.0"), release("second", "201", "2.0")];
+    expect(client.parseAppcast(feed(entries.join("")), version("1.0"))?.updateURL).toBe(
+      "https://example.com/first.zip"
+    );
   });
 
   it.each(feedOrders)(

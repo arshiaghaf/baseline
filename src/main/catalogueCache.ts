@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { readResponseBody } from "./readResponseBody";
 import { cancellableRead, readSignal } from "./readCancellation";
 import { createHash } from "node:crypto";
 import type { CatalogueDecodeStatus } from "./catalogueDecode";
@@ -36,6 +37,7 @@ export class CatalogueCache<T> {
   private task?: { promise: Promise<T>; controller: AbortController; consumers: Set<symbol> };
   private preparation?: Promise<void>;
   private retryAfter = 0;
+  private publisherPausedUntil = 0;
   private lastRequestFailed = false;
   private uncachedResponse?: { checkedAt: number; freshUntil: number; staleUntil: number };
 
@@ -79,6 +81,8 @@ export class CatalogueCache<T> {
       return this.fetch(options);
     }
     if (this.task) return this.subscribe(this.task, options.signal);
+    // A manual refresh can bypass local freshness, not a publisher's retry window.
+    if (performance.now() < this.publisherPausedUntil) return this.lastGood();
     if (this.retryAfter > Date.now() + retryDelayMS) this.retryAfter = 0;
     const clockRolledBack = Boolean(this.entry && Date.now() < this.entry.checkedAt);
     if (!clockRolledBack && !options.force) {
@@ -252,6 +256,21 @@ export class CatalogueCache<T> {
         });
       }
       if (response.status !== 304 && !response.ok) {
+        const retryAfter = response.headers.get("retry-after");
+        if (response.status === 429 || (response.status === 503 && retryAfter !== null)) {
+          // The refusal is established already, even if the last subscriber
+          // cancels while the provider response body is being discarded.
+          this.lastRequestFailed = true;
+          this.uncachedResponse = undefined;
+          const delay = /^\d+$/u.test(retryAfter ?? "")
+            ? Number(retryAfter) * 1000
+            : Date.parse(retryAfter ?? "") - Date.now();
+          // Convert HTTP dates to elapsed time so a wall-clock correction
+          // cannot accidentally discard the server's availability window.
+          this.publisherPausedUntil =
+            performance.now() +
+            (Number.isFinite(delay) ? Math.max(0, Math.min(maxStaleMS, delay)) : 60_000);
+        }
         await response.body?.cancel();
         throw new Error("Catalogue unavailable");
       }
@@ -271,7 +290,7 @@ export class CatalogueCache<T> {
         await this.persist();
       }
       const notModified = response.status === 304;
-      const bytes = notModified ? undefined : await readCatalogueBody(response, this.maxBytes);
+      const bytes = notModified ? undefined : await readResponseBody(response, this.maxBytes);
       signal.throwIfAborted();
       // A 200 can still repeat exact bytes (e.g. after an ETag rotation).
       // Reuse only a payload admitted by this parser, never just a validator.
@@ -370,31 +389,4 @@ function cachePolicy(cacheControl: string, age: number, checkedAt: number) {
     displayFreshUntil: checkedAt + (ttl || freshnessMS),
     staleUntil: checkedAt + Math.max(0, maxStaleMS - age)
   };
-}
-
-async function readCatalogueBody(response: Response, maxBytes: number): Promise<Buffer> {
-  const length = response.headers.get("content-length");
-  if (length && /^\d+$/u.test(length) && Number(length) > maxBytes) {
-    await response.body?.cancel();
-    throw new Error("Catalogue too large");
-  }
-  if (!response.body) throw new Error("Catalogue body missing");
-  const reader = response.body.getReader();
-  const chunks: Buffer[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > maxBytes) throw new Error("Catalogue too large");
-      chunks.push(Buffer.from(value));
-    }
-    return Buffer.concat(chunks, size);
-  } catch (error) {
-    await reader.cancel().catch(() => undefined);
-    throw error;
-  } finally {
-    reader.releaseLock();
-  }
 }

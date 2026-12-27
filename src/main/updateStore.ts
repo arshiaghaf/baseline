@@ -43,6 +43,7 @@ import {
   homebrewCleanupIsUnconfirmed,
   type CommandResult
 } from "./commandRunner";
+import { masCleanupUnconfirmedMessage } from "./commandSafetyNotices";
 import { HomebrewCaskClient } from "./homebrewCaskClient";
 import { HomebrewFormulaClient } from "./homebrewFormulaClient";
 import { FileCatalogueStorage } from "./catalogueStorage";
@@ -144,6 +145,8 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
   private readonly profileStatsService: ProfileStatsService;
   private readonly successRefreshDelayMS: number;
   private homebrewCleanupRequiresInventory = false;
+  private masCleanupUnconfirmed = false;
+  private readonly uncertainMasAppIDs = new Set<string>();
   private hasCheckedHomebrewAvailability = false;
   private readonly homebrewWorkLock: HomebrewWorkLock<HomebrewInventoryResult>;
   private readonly homebrewOperations: HomebrewOperationsService;
@@ -256,6 +259,7 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
     this.runMasCommand = async (...args) => {
       const generation = this.mutationGeneration;
       const result = { ...(await runMas(...args)) };
+      if (result.failure?.kind === "cleanup") this.masCleanupUnconfirmed = true;
       this.resultGenerations.set(result, generation);
       return result;
     };
@@ -584,6 +588,10 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
     // Detached callers own the final rejection when persistence remains unavailable;
     // explicit refresh and quit callers must still observe their rejected saves.
     void this.refresh(lightweight, options).catch(() => undefined);
+  }
+
+  get isRefreshing(): boolean {
+    return this.state.isRefreshing;
   }
 
   getSnapshot(): BaselineSnapshot {
@@ -1068,8 +1076,14 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
   }
 
   async performAppUpdate(appID: string): Promise<void> {
-    this.beginUserMutation();
+    this.requireOpen();
     this.assertUnambiguousAppID(appID);
+    if (this.state.appUpdatingIDs.includes(appID)) return;
+    if (this.uncertainMasAppIDs.has(appID)) {
+      this.patch({ lastRefreshNoticeMessage: masCleanupUnconfirmedMessage });
+      return;
+    }
+    this.beginUserMutation();
     const appRecord = this.state.apps.find((app) => app.id === appID);
     if (!appRecord) {
       return;
@@ -1078,6 +1092,11 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
     const update = this.state.updates.find((candidate) => candidate.appID === appID);
     if (!update) {
       await this.openAppWithFeedback(appRecord);
+      return;
+    }
+
+    if (update.source === "appStore" && this.masCleanupUnconfirmed) {
+      this.patch({ lastRefreshNoticeMessage: masCleanupUnconfirmedMessage });
       return;
     }
 
@@ -1128,6 +1147,17 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
               });
             }
           }
+        } else if (result.failure?.kind === "cleanup") {
+          this.uncertainMasAppIDs.add(appID);
+          // A surviving command may still be mutating this installation. A
+          // read-only scan can reflect any observed change, but cannot prove
+          // the process group exited. Do not automatically hand off or retry.
+          try {
+            await this.recordOperationFailure(appID, "update", result);
+            await this.refresh(false, { forceMetadata: false });
+          } finally {
+            this.patch({ lastRefreshNoticeMessage: masCleanupUnconfirmedMessage });
+          }
         } else {
           if (!(result.failure?.kind === "spawn" && result.failure.code === "ENOENT")) {
             await this.recordOperationFailure(appID, "update", result);
@@ -1171,6 +1201,9 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
   async performCLIAppHandoff(appID: string): Promise<void> {
     this.requireOpen();
     this.assertUnambiguousAppID(appID);
+    if (this.uncertainMasAppIDs.has(appID)) throw new Error(masCleanupUnconfirmedMessage);
+    if (this.state.appUpdatingIDs.includes(appID))
+      throw new Error("An app update is already in progress.");
     const app = this.state.apps.find((candidate) => candidate.id === appID);
     const update = this.state.updates.find((candidate) => candidate.appID === appID);
     if (
@@ -1181,6 +1214,9 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
       this.state.ignoredIDs.includes(appID)
     ) {
       throw new Error("The app handoff is no longer available.");
+    }
+    if (update.source === "appStore" && this.masCleanupUnconfirmed) {
+      throw new Error(masCleanupUnconfirmedMessage);
     }
     const action = externalAppUpdateAction(update);
     if (action.kind !== "app" && (await this.openExternal(action.url))) return;

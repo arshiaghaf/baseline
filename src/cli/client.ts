@@ -4,7 +4,13 @@
 import { createConnection } from "node:net";
 import { lstat } from "node:fs/promises";
 import { CLIError, cliExit, type CLIRequest, type CLIResponse } from "../shared/cli";
-import { cliEndpoint, cliRequestByteLimit, verifyCLIEndpointDirectory } from "./endpoint";
+import {
+  cliEndpoint,
+  cliRequestByteLimit,
+  cliResponseByteLimit,
+  verifyCLIEndpointDirectory
+} from "./endpoint";
+import { CLIFrameReader } from "./frame";
 
 export async function sendCLIRequest(
   userData: string,
@@ -30,7 +36,7 @@ export async function sendCLIRequest(
     );
   return new Promise((resolve, reject) => {
     const socket = createConnection(endpoint.socket);
-    let buffer = Buffer.alloc(0);
+    const reader = new CLIFrameReader(cliResponseByteLimit + 1);
     let settled = false;
     const aborted = () => fail(options.signal?.reason);
     const dispose = () => {
@@ -60,15 +66,14 @@ export async function sendCLIRequest(
     socket.once("connect", () => socket.write(frame));
     socket.on("error", fail);
     socket.on("data", (chunk: Buffer) => {
-      buffer = Buffer.concat([buffer, chunk]);
-      if (buffer.length > 16 * 1024 * 1024 + 1) {
+      const frame = reader.append(chunk);
+      if (frame.kind === "oversized") {
         fail(new CLIError("invalid-response", "Baseline returned too much data."));
         return;
       }
-      const newline = buffer.indexOf(10);
-      if (newline < 0) return;
+      if (frame.kind !== "complete") return;
       try {
-        const response = JSON.parse(buffer.subarray(0, newline).toString("utf8")) as CLIResponse;
+        const response = JSON.parse(frame.bytes.toString("utf8")) as CLIResponse;
         if (
           response.schemaVersion !== 1 ||
           typeof response.sessionID !== "string" ||
