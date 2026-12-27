@@ -746,3 +746,35 @@ for (const [surface, standaloneCask, arrival] of [
     );
   });
 }
+
+test("compact uninstall confirmation keeps long names and actions inside the panel", async () => {
+  await withKeyboardFixture("menubar", async (page, intents, publish) => {
+    const name = "AnUnbrokenApplicationName".repeat(8);
+    await publish({
+      apps: [],
+      updates: [],
+      homebrewItems: [
+        {
+          id: "cask:longname",
+          token: "longname",
+          name,
+          kind: "cask",
+          installedVersion: version("1.0"),
+          latestVersion: version("2.0"),
+          isOutdated: true
+        }
+      ]
+    });
+    const actions = page.getByRole("button", { name: "Actions" });
+    await actions.focus();
+    await page.keyboard.press("ArrowUp");
+    await page.getByRole("menuitem", { name: "Uninstall", exact: true }).press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Uninstall " + name + "?" });
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(actions).toBeFocused();
+    expect(await intents()).toEqual([]);
+  });
+});

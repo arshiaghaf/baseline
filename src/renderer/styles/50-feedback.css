@@ -109,6 +109,13 @@
   backdrop-filter: blur(18px) saturate(1.2);
 }
 
+.action-surface:has(.app-shell.compact) ~ .confirmation-backdrop > .confirmation-card {
+  width: min(270px, 100%);
+  max-height: calc(100vh - 24px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
 .confirmation-card h2 {
   margin: 0;
   color: #0d0d0d;
