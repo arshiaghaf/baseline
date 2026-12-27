@@ -183,6 +183,9 @@ async function start(): Promise<void> {
           return "Read-only release-notes preview. No installed inventory or credentials are accessed.";
         case "getHomebrewInstalledContext":
           return undefined;
+        case "setMenuPanelHeight":
+          // The preview has its own fixed-size window and persistent sample-data banner.
+          return;
         case "showMainWindow":
           await window.loadFile(renderer, { hash: "/main" });
           return;

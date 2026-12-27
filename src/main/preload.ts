@@ -58,6 +58,7 @@ const api: BaselineAPI = {
   copyOperationFailure: (id, attemptID) =>
     ipcRenderer.invoke(ipcChannels.copyOperationFailure, id, attemptID),
   copyDiagnostics: () => ipcRenderer.invoke(ipcChannels.copyDiagnostics),
+  setMenuPanelHeight: (height) => ipcRenderer.invoke(ipcChannels.setMenuPanelHeight, height),
   showMainWindow: () => ipcRenderer.invoke(ipcChannels.showMainWindow),
   showSettings: () => ipcRenderer.invoke(ipcChannels.showSettings),
   onSnapshotChanged: (callback) => {

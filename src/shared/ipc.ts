@@ -16,6 +16,8 @@ import type { HomebrewDiagnosticsRequest, HomebrewDiagnosticsReport } from "./ho
 import type { HomebrewInstalledContext } from "./homebrewInstalledContext";
 import type { ReleaseNotesRequest, ReleaseNotesResult } from "./releaseNotes";
 
+export const menuPanelMaximumHeight = 560;
+
 export const ipcChannels = {
   permissionGuide: "baseline:permissionGuide",
   getSnapshot: "baseline:getSnapshot",
@@ -49,6 +51,7 @@ export const ipcChannels = {
   removeDirectory: "baseline:removeDirectory",
   copyOperationFailure: "baseline:copyOperationFailure",
   copyDiagnostics: "baseline:copyDiagnostics",
+  setMenuPanelHeight: "baseline:setMenuPanelHeight",
   showMainWindow: "baseline:showMainWindow",
   showSettings: "baseline:showSettings",
   snapshotChanged: "baseline:snapshotChanged",
@@ -112,6 +115,7 @@ export type BaselineAPI = {
   removeDirectory(path: string): Promise<void>;
   copyOperationFailure(id: string, attemptID: string): Promise<boolean>;
   copyDiagnostics(): Promise<void>;
+  setMenuPanelHeight(height: number): Promise<void>;
   showMainWindow(): Promise<void>;
   showSettings(): Promise<void>;
   onSnapshotChanged(callback: (snapshot: BaselineSnapshot) => void): () => void;

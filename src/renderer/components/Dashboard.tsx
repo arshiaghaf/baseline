@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { useMenuPanelHeight } from "../hooks/useMenuPanelHeight";
 import { useSearchDraft } from "../hooks/useSearchDraft";
 import { baseline } from "../ipc";
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -159,6 +160,7 @@ export function Dashboard({
   const keyboardFocusRef = useRef(false);
   const lastKeyboardControlRef = useRef<HTMLElement | null>(null);
   const compactShellRef = useRef<HTMLElement>(null);
+  useMenuPanelHeight(compact, compactShellRef);
   const searchButtonRef = useRef<HTMLButtonElement>(null);
   const searchPaletteReturnFocusRef = useRef<HTMLElement | null>(null);
   const confirmationReturnFocusRef = useRef<HTMLElement | null>(null);
@@ -337,8 +339,10 @@ export function Dashboard({
           </div>
         </header>
         <div className="compact-feedback">
-          <RefreshFeedback snapshot={snapshot} />
-          <OperationFailures snapshot={snapshot} />
+          <div className="compact-feedback-body">
+            <RefreshFeedback snapshot={snapshot} />
+            <OperationFailures snapshot={snapshot} />
+          </div>
         </div>
         <section
           className="content single"
@@ -347,12 +351,14 @@ export function Dashboard({
             if (searchActive && snapshot.searchText.trim()) event.stopPropagation();
           }}
         >
-          <SelectedTabContent
-            snapshot={snapshot}
-            derived={derived}
-            compact={compact}
-            searchActive={searchActive}
-          />
+          <div className="compact-panel-body">
+            <SelectedTabContent
+              snapshot={snapshot}
+              derived={derived}
+              compact={compact}
+              searchActive={searchActive}
+            />
+          </div>
         </section>
       </main>
     );

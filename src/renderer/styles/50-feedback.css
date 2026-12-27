@@ -271,12 +271,18 @@
   overflow: auto;
 }
 
-.compact-feedback > .notice {
+.compact-feedback-body {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+}
+
+.compact-feedback-body > .notice {
   flex: none;
   overflow-wrap: anywhere;
 }
 
-.compact-feedback > .operation-failures {
+.compact-feedback-body > .operation-failures {
   max-height: none;
   overflow: visible;
 }

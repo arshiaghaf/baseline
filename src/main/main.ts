@@ -79,7 +79,9 @@ let closeCLI: (() => Promise<void>) | undefined;
 let cliBackground = process.argv.includes("--baseline-cli-background");
 let backgroundChecksStarted = false;
 let profileStatsVerificationStarted = false;
-const menuWindowSize = { width: 440, height: 560 };
+const menuWindowLoadingSize = { width: 440, height: 160 };
+let latestMenuHeight = menuWindowLoadingSize.height;
+let openMenuHeight = latestMenuHeight;
 
 const trayRefreshIconDataURL =
   "data:image/png;base64," +
@@ -435,7 +437,7 @@ function createMenuWindow(): BrowserWindow {
   }
 
   menuWindow = new BrowserWindow({
-    ...menuWindowSize,
+    ...menuWindowLoadingSize,
     resizable: false,
     movable: true,
     title: "Baseline",
@@ -467,6 +469,8 @@ function createMenuWindow(): BrowserWindow {
     screen.removeListener("display-metrics-changed", fitMenuWindow);
     screen.removeListener("display-removed", fitMenuWindow);
     menuWindow = undefined;
+    latestMenuHeight = menuWindowLoadingSize.height;
+    openMenuHeight = latestMenuHeight;
   });
 
   const window = menuWindow;
@@ -601,6 +605,7 @@ function toggleMenuWindow(): void {
     window.hide();
     return;
   }
+  openMenuHeight = latestMenuHeight;
   fitMenuWindow();
   window.setAlwaysOnTop(true, "pop-up-menu");
   window.show();
@@ -612,7 +617,28 @@ function fitMenuWindow(): void {
   const bounds = tray.getBounds();
   const display = screen.getDisplayMatching(bounds);
   // Start from the preferred size so a previously constrained popover can grow again.
-  menuWindow.setBounds(calculateTrayWindowBounds(bounds, menuWindowSize, display), false);
+  menuWindow.setBounds(
+    calculateTrayWindowBounds(
+      bounds,
+      { width: menuWindowLoadingSize.width, height: openMenuHeight },
+      display
+    ),
+    false
+  );
+}
+
+function updateMenuPanelHeight(height: number): void {
+  if (!menuWindow || menuWindow.isDestroyed()) return;
+  latestMenuHeight = height;
+  if (!menuWindow.isVisible() || height <= openMenuHeight) return;
+  openMenuHeight = height;
+  const bounds = menuWindow.getBounds();
+  const area = screen.getDisplayMatching(bounds).workArea;
+  const fitted = Math.min(area.height, height);
+  if (fitted <= bounds.height) return;
+  // Preserve the current position, including after dragging the panel to a different display.
+  const y = Math.max(area.y, Math.min(bounds.y, area.y + area.height - fitted));
+  menuWindow.setBounds({ ...bounds, y, height: fitted }, false);
 }
 
 function hideMenuWindowForNativeDismissal(): void {
@@ -864,6 +890,9 @@ function wireIpc(): void {
       renderDiagnostics(store.getSnapshot(), metadata, process.platform) +
         store.getCatalogueDiagnostics()
     );
+  });
+  handle("setMenuPanelHeight", (event, height) => {
+    if (event.sender === menuWindow?.webContents) updateMenuPanelHeight(height);
   });
   handle("showMainWindow", () => showMainWindow("main"));
   handle("showSettings", () => showMainWindow("settings"));

@@ -3,7 +3,7 @@
 
 import { permissionGuideActions } from "../shared/permissionGuide";
 import type { IpcMain, IpcMainInvokeEvent } from "electron";
-import { ipcChannels, type BaselineAPI } from "../shared/ipc";
+import { ipcChannels, menuPanelMaximumHeight, type BaselineAPI } from "../shared/ipc";
 import {
   isBoolean,
   isPlainRecord,
@@ -99,6 +99,13 @@ const argumentValidators: Record<InvokeMethod, ValueValidator[]> = {
   removeDirectory: [isString],
   copyOperationFailure: [isString, isString],
   copyDiagnostics: [],
+  setMenuPanelHeight: [
+    (value) =>
+      typeof value === "number" &&
+      Number.isSafeInteger(value) &&
+      value > 0 &&
+      value <= menuPanelMaximumHeight
+  ],
   showMainWindow: [],
   showSettings: []
 };

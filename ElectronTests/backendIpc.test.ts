@@ -52,6 +52,7 @@ const validArguments = {
   removeDirectory: ["/Applications/Extra"],
   copyOperationFailure: ["failure", "attempt"],
   copyDiagnostics: [],
+  setMenuPanelHeight: [212],
   showMainWindow: [],
   showSettings: []
 } satisfies Record<string, unknown[]>;
@@ -116,6 +117,7 @@ beforeEach(async () => {
     "renderDiagnostics",
     "dialog",
     "clipboard",
+    "updateMenuPanelHeight",
     "showMainWindow",
     "BrowserWindow",
     "confirmHomebrewCleanup",
@@ -142,6 +144,7 @@ beforeEach(async () => {
     effect("Sanitized diagnostics"),
     { showOpenDialog: effect(Promise.resolve({ canceled: true, filePaths: [] })) },
     { writeText: effect() },
+    store.setMenuPanelHeight,
     showMain,
     { fromWebContents: effect() },
     effect(),
@@ -228,6 +231,11 @@ it.each(Object.keys(validArguments) as Method[])(
   "accepts valid %s calls from main and tray documents",
   async (method) => {
     for (const window of windows) await invoke(method, event(window), validArguments[method]);
+    if (method === "setMenuPanelHeight") {
+      expect(store[method]).toHaveBeenCalledTimes(1);
+      expect(store[method]).toHaveBeenCalledWith(212);
+      return;
+    }
     if (
       ![
         "permissionGuide",
@@ -253,6 +261,7 @@ it.each(Object.keys(validArguments) as Method[])(
 );
 
 it.each([
+  ...[-1, 0, 561, 1.2, Infinity, NaN, "560"].map((height) => ["setMenuPanelHeight", [height]]),
   ["refresh", ["false"]],
   [
     "getReleaseNotes",

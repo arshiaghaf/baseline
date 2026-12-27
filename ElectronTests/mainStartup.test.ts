@@ -11,6 +11,7 @@ import { pathToFileURL } from "node:url";
 import { ModuleKind, transpileModule } from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import electronEntrypoints from "../build-support/electron-entrypoints.json";
+import { calculateTrayWindowBounds } from "../src/main/trayWindowPosition";
 import { RefreshLifecycle } from "../src/main/refreshLifecycle";
 import { defaultPersistedSnapshot } from "../src/shared/domain";
 
@@ -85,6 +86,17 @@ describe("main startup activation", () => {
         show() {
           this.visible = true;
         }
+        bounds = { x: 0, y: 0, width: 440, height: 160 };
+        getBounds() {
+          return { ...this.bounds };
+        }
+        setBounds(bounds: typeof this.bounds) {
+          this.bounds = bounds;
+        }
+        isVisible() {
+          return this.visible;
+        }
+        setAlwaysOnTop() {}
         focus() {}
         hide() {
           this.visible = false;
@@ -141,7 +153,9 @@ describe("main startup activation", () => {
           BrowserWindow: FakeWindow,
           nativeTheme: {},
           powerMonitor,
-          screen: new EventEmitter()
+          screen: Object.assign(new EventEmitter(), {
+            getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 800, height: 500 } })
+          })
         },
         "node:path": path,
         "node:fs/promises": {},
@@ -186,7 +200,7 @@ describe("main startup activation", () => {
             }
           }
         },
-        "./trayWindowPosition": {},
+        "./trayWindowPosition": { calculateTrayWindowBounds },
         "./updateStore": { UpdateStore: FakeStore },
         "./catalogueCacheDirectory": { catalogueCacheDirectory: () => "/fixture/cache" },
         "./backendIpcAuthorization": {},
@@ -322,6 +336,23 @@ describe("main startup activation", () => {
         expect(replacement).not.toBe(trayWindow);
         loads[5]!.finish();
         await vi.advanceTimersByTimeAsync(0);
+        // Opening uses the latest intrinsic height; interaction may grow (without moving
+        // a dragged panel back to the tray) but not shrink it until the next opening.
+        runInContext(
+          "tray = {getBounds: () => ({x: 380,y: 0,width: 20,height: 24})}; toggleMenuWindow()",
+          context
+        );
+        expect(replacement.getBounds()).toEqual({ x: 170, y: 24, width: 440, height: 160 });
+        replacement.setBounds({ x: 98, y: 65, width: 440, height: 160 });
+        runInContext("updateMenuPanelHeight(320); updateMenuPanelHeight(188)", context);
+        expect(replacement.getBounds()).toEqual({ x: 98, y: 65, width: 440, height: 320 });
+        runInContext("updateMenuPanelHeight(560)", context);
+        expect(replacement.getBounds()).toEqual({ x: 98, y: 0, width: 440, height: 500 });
+        runInContext(
+          "toggleMenuWindow(); updateMenuPanelHeight(177); toggleMenuWindow(); tray = undefined",
+          context
+        );
+        expect(replacement.getBounds()).toEqual({ x: 170, y: 24, width: 440, height: 177 });
         // The initial load succeeded; losing the renderer later must also let
         // the next tray click create a usable window without restarting Baseline.
         replacement.webContents.emit("render-process-gone", {}, { reason: "crashed", exitCode: 1 });
