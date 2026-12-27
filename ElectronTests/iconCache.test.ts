@@ -11,11 +11,16 @@ import {
   readFile,
   unlink
 } from "node:fs/promises";
+import * as files from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { IconCache } from "../src/main/iconCache";
 
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const originals = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...originals, stat: vi.fn(originals.stat) };
+});
 const directories: string[] = [];
 afterEach(async () => {
   vi.useRealTimers();
@@ -184,12 +189,26 @@ it("treats a shared conversion rejection as a best-effort miss for every caller"
       })
   );
   const cache = new IconCache(load);
-  const first = cache.get(icon);
-  await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
-  const second = cache.get(icon);
-  // Give the second realpath/stat the chance to join the same task.
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  reject(new Error("conversion interrupted"));
-  await expect(Promise.all([first, second])).resolves.toEqual([{}, {}]);
-  expect(load).toHaveBeenCalledOnce();
+  const { stat } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  let checked!: () => void;
+  const joined = new Promise<void>((resolve) => {
+    checked = resolve;
+  });
+  let checks = 0;
+  const spy = vi.mocked(files.stat).mockImplementation((async (file, options) => {
+    const result = await stat(file, options);
+    if (++checks === 2) setImmediate(checked);
+    return result;
+  }) as typeof stat);
+  try {
+    const first = cache.get(icon);
+    await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+    const second = cache.get(icon);
+    await joined;
+    reject(new Error("conversion interrupted"));
+    await expect(Promise.all([first, second])).resolves.toEqual([{}, {}]);
+    expect(load).toHaveBeenCalledOnce();
+  } finally {
+    spy.mockReset().mockImplementation(stat);
+  }
 });
