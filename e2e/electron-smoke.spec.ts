@@ -773,6 +773,11 @@ test("fits menu panel content on opening, grows without focus loss, and shrinks 
       compact.locator(".content").evaluate((el) => el.scrollHeight <= el.clientHeight + 1)
     )
     .toBe(true);
+  // Layout visibility alone does not guarantee that content is within the
+  // brief cold-start viewport. Require the guidance to be actually readable.
+  await expect(compact.getByText("Refresh to check app updates.", { exact: true })).toBeInViewport({
+    ratio: 0.99
+  });
   const empty = await compactBounds();
   expect(empty.width).toBe(width);
   expect(empty.x).toBe(workArea.x + workArea.width - width);
@@ -822,6 +827,9 @@ test("fits menu panel content on opening, grows without focus loss, and shrinks 
       compact.locator(".content").evaluate((el) => el.scrollHeight <= el.clientHeight + 1)
     )
     .toBe(true);
+  await expect(compact.getByText("Adaptive Example 0", { exact: true })).toBeInViewport({
+    ratio: 0.99
+  });
   const search = compact.getByRole("button", { name: "Search", exact: true });
   await search.click();
   const input = compact.getByRole("textbox", { name: "Search" });
@@ -871,6 +879,9 @@ test("fits menu panel content on opening, grows without focus loss, and shrinks 
       compact.locator(".content").evaluate((el) => el.scrollHeight <= el.clientHeight + 1)
     )
     .toBe(true);
+  await expect(compact.getByText("Refresh to check app updates.", { exact: true })).toBeInViewport({
+    ratio: 0.99
+  });
   const reopened = await compactBounds();
   expect(reopened).toMatchObject({ x: empty.x, y: empty.y, width });
   expect(reopened.height).toBeLessThan(cap);
@@ -964,7 +975,7 @@ test("fits a full compact window to changing work areas and restores its maximum
       return element.scrollTop;
     })
   ).toBeGreaterThan(0);
-  await application.evaluate(({ screen }) => {
+  const restoredArea = await application.evaluate(({ screen }) => {
     const real = screen.getPrimaryDisplay();
     screen.getDisplayMatching = () => real;
     const tray = (globalThis as typeof globalThis & { nativeTrayProbe?: NativeTrayProbe })
@@ -976,13 +987,17 @@ test("fits a full compact window to changing work areas and restores its maximum
       height: 24
     });
     screen.emit("display-metrics-changed", {}, real, ["workArea", "scaleFactor"]);
+    return real.workArea;
   });
   await expect
     .poll(async () => {
       const bounds = await compactBounds();
       return { width: bounds.width, height: bounds.height };
     })
-    .toEqual({ width: 440, height: 560 });
+    .toEqual({
+      width: Math.min(440, restoredArea.width),
+      height: Math.min(560, restoredArea.height)
+    });
   await application.evaluate(({ screen }) => {
     const real = screen.getPrimaryDisplay();
     const workArea = { x: real.workArea.x + 20, y: real.workArea.y + 20, width: 360, height: 380 };
