@@ -3832,6 +3832,21 @@ describe("renderer button parity", () => {
     expect(within(installedHomebrew as HTMLElement).getByText("managed")).toBeInTheDocument();
   });
 
+  it("starts each Settings pane at the top without losing position during a snapshot update", () => {
+    const { container, rerender } = render(<SettingsView snapshot={snapshot()} />);
+    const pane = container.querySelector<HTMLElement>(".settings-content")!;
+    pane.scrollTop = 140;
+    fireEvent.click(screen.getByRole("button", { name: "Profile" }));
+    expect(pane.scrollTop).toBe(0);
+    expect(screen.getByRole("button", { name: "Profile", current: "page" })).toBeVisible();
+    pane.scrollTop = 80;
+    rerender(<SettingsView snapshot={snapshot({ isRefreshing: true })} />);
+    expect(pane.scrollTop).toBe(80);
+    fireEvent.click(screen.getByRole("button", { name: "Diagnostics" }));
+    expect(pane.scrollTop).toBe(0);
+    expect(screen.getByRole("button", { name: "Diagnostics", current: "page" })).toBeVisible();
+  });
+
   it("clears stale diagnostic copy success on failure and announces retry success", async () => {
     const copy = vi.mocked(window.baseline.copyDiagnostics);
     copy
