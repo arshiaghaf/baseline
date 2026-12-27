@@ -251,6 +251,24 @@ test("desktop search returns focus after an update disappears while the palette 
   });
 });
 
+test("Escape closes compact search from its field and restores keyboard focus", async () => {
+  await withKeyboardFixture("menubar", async (page, intents) => {
+    const toggle = page.getByRole("button", { name: "Search", exact: true });
+    await toggle.focus();
+    await page.keyboard.press("Enter");
+    const input = page.getByRole("textbox");
+    await expect(input).toBeFocused();
+    await input.fill("example");
+    await page.keyboard.press("Escape");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(toggle).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(input).toHaveValue("example");
+    await expect(input).toBeFocused();
+    expect(await intents()).toEqual([]);
+  });
+});
+
 test("closing compact search by pointer cannot edit its hidden draft", async () => {
   await withKeyboardFixture("menubar", async (page) => {
     const toggle = page.getByRole("button", { name: "Search", exact: true });
