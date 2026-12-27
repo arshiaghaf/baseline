@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { readResponseBody } from "./readResponseBody";
 import { cancellableRead, readSignal } from "./readCancellation";
 import { createHash } from "node:crypto";
 import type { CatalogueDecodeStatus } from "./catalogueDecode";
@@ -271,7 +272,7 @@ export class CatalogueCache<T> {
         await this.persist();
       }
       const notModified = response.status === 304;
-      const bytes = notModified ? undefined : await readCatalogueBody(response, this.maxBytes);
+      const bytes = notModified ? undefined : await readResponseBody(response, this.maxBytes);
       signal.throwIfAborted();
       // A 200 can still repeat exact bytes (e.g. after an ETag rotation).
       // Reuse only a payload admitted by this parser, never just a validator.
@@ -370,31 +371,4 @@ function cachePolicy(cacheControl: string, age: number, checkedAt: number) {
     displayFreshUntil: checkedAt + (ttl || freshnessMS),
     staleUntil: checkedAt + Math.max(0, maxStaleMS - age)
   };
-}
-
-async function readCatalogueBody(response: Response, maxBytes: number): Promise<Buffer> {
-  const length = response.headers.get("content-length");
-  if (length && /^\d+$/u.test(length) && Number(length) > maxBytes) {
-    await response.body?.cancel();
-    throw new Error("Catalogue too large");
-  }
-  if (!response.body) throw new Error("Catalogue body missing");
-  const reader = response.body.getReader();
-  const chunks: Buffer[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > maxBytes) throw new Error("Catalogue too large");
-      chunks.push(Buffer.from(value));
-    }
-    return Buffer.concat(chunks, size);
-  } catch (error) {
-    await reader.cancel().catch(() => undefined);
-    throw error;
-  } finally {
-    reader.releaseLock();
-  }
 }

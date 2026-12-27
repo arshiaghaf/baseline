@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { readResponseBody } from "./readResponseBody";
 import { XMLParser } from "fast-xml-parser";
 import type { SparkleLookupResult } from "../shared/domain";
 import { byteLimits, isAllowedFeedURL, sanitizeExternalURL } from "../shared/security";
@@ -105,11 +106,10 @@ export class SparkleAppcastClient {
             if (!response.ok) {
               if (response.status === 429)
                 this.cache.backoff(feedURL, response.headers.get("retry-after"));
+              await response.body?.cancel();
               throw new Error("Appcast unavailable");
             }
-            const data = Buffer.from(await response.arrayBuffer());
-            if (data.byteLength > byteLimits.sparkleAppcastMaxBytes)
-              throw new Error("Appcast too large");
+            const data = await readResponseBody(response, byteLimits.sparkleAppcastMaxBytes);
             this.decodeMetadata(data);
             return data;
           },
