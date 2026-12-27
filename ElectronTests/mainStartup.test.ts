@@ -18,12 +18,13 @@ describe("main startup activation", () => {
   it.each([
     { outcome: "resolve", cli: false },
     { outcome: "reject", cli: false },
-    { outcome: "resolve", cli: true },
+    { outcome: "resolve", cli: true, afterCLI: false },
+    { outcome: "resolve", cli: true, afterCLI: true },
     { outcome: "unreadable", cli: false },
     { outcome: "unreadable", cli: true }
   ])(
     "handles $outcome during startup with CLI background mode set to $cli",
-    async ({ outcome, cli }) => {
+    async ({ outcome, cli, afterCLI }) => {
       let release!: () => void;
       let reject!: (error: Error) => void;
       const probe = new Promise<void>((yes, no) => {
@@ -93,11 +94,21 @@ describe("main startup activation", () => {
           if (!preventDefault.mock.calls.length) this.emit("closed");
         }
       }
+      let finishCLI!: () => void;
+      let cliStarting!: () => void;
+      const cliStarted = new Promise<void>((resolve) => {
+        cliStarting = resolve;
+      });
+      const cliStartup = new Promise<void>((resolve) => {
+        finishCLI = resolve;
+      });
       const powerMonitor = new EventEmitter();
       const automaticCheck = vi.fn();
       const lifecycle = new RefreshLifecycle(async () => undefined, automaticCheck);
       const catchUpAutoRefresh = vi.fn(() => lifecycle.catchUpAutoRefresh());
       const schedulerStart = vi.fn();
+      const profileVerify = vi.fn(async () => undefined);
+      const startCalled = vi.fn();
       const schedulerRequest = vi.fn();
       const snapshot = { ...defaultPersistedSnapshot(), showMenuBarIcon: false };
       class FakeStore extends EventEmitter {
@@ -105,8 +116,9 @@ describe("main startup activation", () => {
         getSnapshot() {
           return snapshot;
         }
-        async verifyProfileStatsIntegrity() {}
+        verifyProfileStatsIntegrity = profileVerify;
         start() {
+          startCalled();
           started();
           return probe;
         }
@@ -128,7 +140,13 @@ describe("main startup activation", () => {
         "./cliService": { CLIService: class {} },
         "./releaseNotesService": { ReleaseNotesService: class {} },
         "./releaseNotesRequests": { ReleaseNotesRequests: class {} },
-        "./cliServer": { startCLIServer: async () => async () => undefined },
+        "./cliServer": {
+          startCLIServer: async () => {
+            cliStarting();
+            await cliStartup;
+            return async () => undefined;
+          }
+        },
         "./signedSelfUpdater": { SignedSelfUpdater: class {} },
         "./selfUpdateClient": { SelfUpdateClient: class {} },
         "./selfUpdateScheduler": {
@@ -192,8 +210,12 @@ describe("main startup activation", () => {
           );
           return;
         }
+        await cliStarted;
         if (cli) {
-          await startup;
+          if (afterCLI) {
+            finishCLI();
+            await startup;
+          }
           expect(windows).toHaveLength(0);
           expect(schedulerStart).not.toHaveBeenCalled();
           powerMonitor.emit("resume");
@@ -203,7 +225,9 @@ describe("main startup activation", () => {
           electronApp.emit("second-instance", {}, [], "/fixture", { cliBackground: true });
           expect(windows).toHaveLength(0);
           electronApp.emit("activate");
+          expect(windows).toHaveLength(1);
         }
+        finishCLI();
         await starting;
         expect(schedulerStart).toHaveBeenCalledOnce();
         vi.useFakeTimers();
@@ -260,6 +284,8 @@ describe("main startup activation", () => {
         if (outcome === "reject") reject(new Error("synthetic probe failure"));
         else release();
         await startup;
+        expect(startCalled).toHaveBeenCalledOnce();
+        expect(profileVerify).toHaveBeenCalledOnce();
         expect(errors).toHaveBeenCalledTimes(outcome === "reject" ? 1 : 0);
         window.close();
         electronApp.emit("activate");
@@ -274,6 +300,7 @@ describe("main startup activation", () => {
       } finally {
         lifecycle.stop();
         vi.useRealTimers();
+        finishCLI();
         release();
         await startup?.catch(() => undefined);
       }

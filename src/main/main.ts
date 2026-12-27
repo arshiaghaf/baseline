@@ -78,6 +78,7 @@ let cliService: CLIService | undefined;
 let closeCLI: (() => Promise<void>) | undefined;
 let cliBackground = process.argv.includes("--baseline-cli-background");
 let backgroundChecksStarted = false;
+let profileStatsVerificationStarted = false;
 const menuWindowSize = { width: 440, height: 560 };
 
 const trayRefreshIconDataURL =
@@ -176,10 +177,6 @@ if (hasSingleInstanceLock) {
     if (!cliBackground) void verifyProfileStatsIntegrityAfterLaunch();
     syncAppVisibility(store.getSnapshot());
     cliService = new CLIService(store, metadata.version);
-    closeCLI = await startCLIServer(app.getPath("userData"), cliService).catch((error: unknown) => {
-      console.error("Could not start the local CLI backend:", error);
-      return undefined;
-    });
     app.on("activate", () => {
       cliBackground = false;
       syncAppVisibility(store.getSnapshot());
@@ -200,6 +197,13 @@ if (hasSingleInstanceLock) {
       if (backgroundChecksStarted) store.catchUpAutoRefresh();
     });
 
+    closeCLI = await startCLIServer(app.getPath("userData"), cliService).catch((error: unknown) => {
+      console.error("Could not start the local CLI backend:", error);
+      return undefined;
+    });
+    // A user may activate the GUI while the CLI socket is being initialized.
+    // Its activation handler already started the checks in that case.
+    if (backgroundChecksStarted) return;
     if (cliBackground || process.env.BASELINE_SKIP_INITIAL_REFRESH === "1") {
       store.emit("snapshot", store.getSnapshot());
     } else {
@@ -277,6 +281,8 @@ app.on("before-quit", (event) => {
 app.on("did-resign-active", hideMenuWindowForNativeDismissal);
 
 async function verifyProfileStatsIntegrityAfterLaunch(): Promise<void> {
+  if (profileStatsVerificationStarted) return;
+  profileStatsVerificationStarted = true;
   try {
     await store.verifyProfileStatsIntegrity();
   } catch {
