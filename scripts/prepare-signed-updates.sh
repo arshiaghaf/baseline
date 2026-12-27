@@ -22,6 +22,13 @@ if [[ -e "$destination" || -L "$destination" ]]; then
   echo "Refusing to overwrite existing signed update preparation: $destination" >&2
   exit 1
 fi
+if [[ $# -eq 3 ]]; then
+  : "${BASELINE_SIGNING_IDENTITY:?Set your Developer ID signing identity}"
+  : "${BASELINE_NOTARY_PROFILE:?Set your notarytool Keychain profile name}"
+  # Check credentials in this process's execution context before fetching the
+  # large CI artifact, signing the app, or asking for the Sparkle key.
+  node scripts/check-release-credentials.mjs
+fi
 npm run prepare:sparkle
 sparkle_version="$(node -p 'require("./native/self-updater/upstream.json").version')"
 sparkle_bin="node_modules/.cache/baseline-sparkle/${sparkle_version}/upstream/bin"
@@ -51,8 +58,6 @@ cleanup() {
 trap cleanup EXIT
 
 if [[ $# -eq 3 ]]; then
-  : "${BASELINE_SIGNING_IDENTITY:?Set your Developer ID signing identity}"
-  : "${BASELINE_NOTARY_PROFILE:?Set your notarytool Keychain profile name}"
   # Only the successful release workflow for this exact checkout may replace a
   # second build. Never fall back to signing a stale local app on any failure.
   node scripts/fetch-release-artifact.mjs "$version" "$3" "$work"

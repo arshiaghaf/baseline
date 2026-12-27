@@ -6,7 +6,12 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import {
+  assertAvailableReleaseIdentity,
+  checkNotaryProfile,
+  officialTeamID
+} from "../scripts/official-signing-identity.mjs";
 
 it("uses the pinned Sparkle tools after an upstream version change", () => {
   const root = mkdtempSync(path.join(tmpdir(), "baseline-sparkle-tools-"));
@@ -35,6 +40,56 @@ it("uses the pinned Sparkle tools after an upstream version change", () => {
     });
     expect(result.stderr).toContain("does not match the approved publisher");
     expect(result.status).toBe(1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("reports unavailable distribution identities and notary profile failures", () => {
+  const identity = `Developer ID Application: Fixture (${officialTeamID})`;
+  const identities = () => `  1) 0000000000000000000000000000000000000000 "${identity}"\n`;
+  expect(() => assertAvailableReleaseIdentity(identity, () => "")).toThrow(
+    "Developer ID identity is unavailable"
+  );
+  assertAvailableReleaseIdentity(identity, identities);
+  const readHistory = vi.fn<(name: string) => void>();
+  readHistory.mockImplementationOnce(() => {
+    throw new Error("No Keychain password item");
+  });
+  expect(() => checkNotaryProfile("fixture-profile", readHistory)).toThrow(
+    "Could not verify the notarytool profile"
+  );
+  checkNotaryProfile("fixture-profile", readHistory);
+  expect(readHistory).toHaveBeenCalledWith("fixture-profile");
+});
+
+it.each([
+  [{ BASELINE_SIGNING_IDENTITY: "fixture" }, "Set your notarytool Keychain profile name"],
+  [
+    { BASELINE_SIGNING_IDENTITY: "fixture", BASELINE_NOTARY_PROFILE: "fixture-profile" },
+    "Official Baseline releases must retain their Developer ID team"
+  ]
+])("stops official staging before artifact or Sparkle work: %j", (env, expected) => {
+  const root = mkdtempSync(path.join(tmpdir(), "baseline-stage-preflight-"));
+  try {
+    mkdirSync(path.join(root, "scripts"));
+    const script = "scripts/prepare-signed-updates.sh";
+    copyFileSync(script, path.join(root, script));
+    for (const helper of ["check-release-credentials.mjs", "official-signing-identity.mts"]) {
+      copyFileSync(path.join("scripts", helper), path.join(root, "scripts", helper));
+    }
+    writeFileSync(path.join(root, "package.json"), JSON.stringify({ version: "1.0.0" }));
+    writeFileSync(path.join(root, "npm"), "#!/bin/sh\necho unexpected-sparkle >&2\nexit 31\n", {
+      mode: 0o755
+    });
+    const result = spawnSync("bash", [script, "1.0.0", "--ci-run", "42"], {
+      cwd: root,
+      encoding: "utf8",
+      env: { PATH: `${root}:${process.env.PATH}`, ...env }
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(expected);
+    expect(result.stderr).not.toContain("unexpected-sparkle");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

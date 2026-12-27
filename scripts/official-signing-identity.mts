@@ -19,6 +19,42 @@ export function assertOfficialDistributionIdentity(identity: string): void {
   );
 }
 
+/** Fail early during staging and re-check the selected identity just before signing. */
+export function assertAvailableReleaseIdentity(
+  identity: string,
+  list = () =>
+    execFileSync("/usr/bin/security", ["find-identity", "-v", "-p", "codesigning"], {
+      encoding: "utf8"
+    })
+) {
+  assertOfficialDistributionIdentity(identity);
+  assert.ok(
+    list()
+      .split("\n")
+      .some((line) => line.trimEnd().endsWith(`"${identity}"`)),
+    "Developer ID identity is unavailable"
+  );
+}
+
+/** Read-only authentication; discard the team's submission history. */
+export function checkNotaryProfile(
+  profile: string,
+  check: (name: string) => void = (name) =>
+    execFileSync("/usr/bin/xcrun", ["notarytool", "history", "--keychain-profile", name], {
+      stdio: ["ignore", "ignore", "inherit"],
+      timeout: 60_000
+    })
+) {
+  try {
+    check(profile);
+  } catch (cause) {
+    throw new Error(
+      "Could not verify the notarytool profile. Check Apple connectivity and Keychain access in this same session before retrying.",
+      { cause }
+    );
+  }
+}
+
 export function assertOfficialDesignatedRequirement(output: string): void {
   const lines = output.split(/\r?\n/).filter((line) => line.startsWith("designated => "));
   assert.equal(lines.length, 1, "Expected one designated code requirement.");
