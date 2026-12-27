@@ -2266,6 +2266,51 @@ describe("renderer button parity", () => {
     expect(screen.getByRole("textbox", { name: "Search" })).toHaveValue("my newer query");
   });
 
+  it.each([true, false])(
+    "keeps coalesced local acknowledgement consistent with sequential dismissal (response first=%s)",
+    async (responseFirst) => {
+      let acknowledge!: (value: { requestID: string; snapshotRevision: number }) => void;
+      vi.mocked(window.baseline.setSearchText).mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            acknowledge = resolve;
+          })
+      );
+      const view = (state: BaselineSnapshot) => (
+        <Dashboard compact snapshot={state} onOpenSettings={() => undefined} />
+      );
+      const { rerender } = render(view(snapshot({ snapshotRevision: 0 })));
+      fireEvent.click(screen.getByRole("button", { name: "Search" }));
+      fireEvent.change(screen.getByRole("textbox", { name: "Search" }), {
+        target: { value: "local" }
+      });
+      const requestID = vi.mocked(window.baseline.setSearchText).mock.calls.at(-1)![1]!;
+      fireEvent.click(screen.getByRole("button", { name: "Close Search" }));
+      if (responseFirst) await act(async () => acknowledge({ requestID, snapshotRevision: 1 }));
+      rerender(
+        view(snapshot({ searchText: "newer", searchTextRequestID: "other:1", snapshotRevision: 2 }))
+      );
+      if (!responseFirst) await act(async () => acknowledge({ requestID, snapshotRevision: 1 }));
+      expect(screen.queryByRole("textbox", { name: "Search" })).not.toBeInTheDocument();
+
+      // Once an external clear is accepted, a subsequent external query reveals the field again.
+      rerender(
+        view(snapshot({ searchText: "", searchTextRequestID: "other:2", snapshotRevision: 3 }))
+      );
+      expect(screen.queryByRole("textbox", { name: "Search" })).not.toBeInTheDocument();
+      rerender(
+        view(
+          snapshot({
+            searchText: "new search",
+            searchTextRequestID: "other:3",
+            snapshotRevision: 4
+          })
+        )
+      );
+      expect(screen.getByRole("textbox", { name: "Search" })).toHaveValue("new search");
+    }
+  );
+
   it("still opens compact search for an external empty-to-nonempty query", () => {
     const view = (state: BaselineSnapshot) => (
       <Dashboard compact snapshot={state} onOpenSettings={() => undefined} />

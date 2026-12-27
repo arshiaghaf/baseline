@@ -23,6 +23,7 @@ export function useSearchDraft(snapshot: BaselineSnapshot, onExternalSearchStart
   const pending = useRef<{
     requestID: string;
     snapshotRevision?: number;
+    value: string;
     baseText: string;
     baseRequestID?: string;
   }>(undefined);
@@ -33,6 +34,7 @@ export function useSearchDraft(snapshot: BaselineSnapshot, onExternalSearchStart
   const synchronize = (incoming: BaselineSnapshot) => {
     if (composing.current) return;
     const requestID = incoming.searchTextRequestID;
+    let previousText = lastSynchronizedQuery.current.text;
     if (pending.current) {
       const ownAcknowledgement = requestID === pending.current.requestID;
       const afterAcknowledgement =
@@ -44,6 +46,9 @@ export function useSearchDraft(snapshot: BaselineSnapshot, onExternalSearchStart
       // invoke revision also handles React coalescing the own echo with a later
       // external edit, so we do not wait forever for a skipped acknowledgement.
       if (!ownAcknowledgement && !afterAcknowledgement) return;
+      // If React coalesced the own echo with a later external edit, compare the
+      // transition to the acknowledged local value as if its echo had arrived.
+      if (!ownAcknowledgement && afterAcknowledgement) previousText = pending.current.value;
       pending.current = undefined;
     }
     if (isOwnRequestID(requestID)) {
@@ -56,11 +61,7 @@ export function useSearchDraft(snapshot: BaselineSnapshot, onExternalSearchStart
       return;
     // Reveal compact search only for an accepted external transition, never a
     // delayed snapshot that was older than the user's pending edit or dismissal.
-    if (
-      !isOwnRequestID(requestID) &&
-      !lastSynchronizedQuery.current.text.trim() &&
-      incoming.searchText.trim()
-    ) {
+    if (!isOwnRequestID(requestID) && !previousText.trim() && incoming.searchText.trim()) {
       onExternalSearchStarted?.();
     }
     lastSynchronizedQuery.current = { text: incoming.searchText, requestID };
@@ -78,6 +79,7 @@ export function useSearchDraft(snapshot: BaselineSnapshot, onExternalSearchStart
     const requestID = `${clientID.current}:${++sequence.current}`;
     pending.current = {
       requestID,
+      value,
       baseText: latestSnapshot.current.searchText,
       baseRequestID: latestSnapshot.current.searchTextRequestID
     };
