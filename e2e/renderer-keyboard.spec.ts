@@ -19,8 +19,9 @@ async function withKeyboardFixture(
     page: Page,
     intents: () => Promise<string[]>,
     publish: (patch: Partial<BaselineSnapshot>) => Promise<void>,
-    panelSizes: () => Promise<{ height: number; width: number }[]>,
-    resizeWindow: (width: number, height: number) => Promise<void>
+    panelSizes: () => Promise<{ height: number; width: number; opening?: number }[]>,
+    resizeWindow: (width: number, height: number) => Promise<void>,
+    measureOpening: (opening: number) => Promise<void>
   ) => Promise<void>,
   options: {
     liveIgnore?: boolean;
@@ -110,8 +111,12 @@ async function withKeyboardFixture(
     const record = (name) => ipcRenderer.invoke('fixture:intent', name);
     contextBridge.exposeInMainWorld('baseline', {
       getSnapshot: async () => snapshot,
-      onMenuPanelMeasure: () => () => {},
-      setMenuPanelHeight: (height, width) => ipcRenderer.invoke('fixture:menu-height', height, width),
+      onMenuPanelMeasure: (callback) => {
+        const listener = (_event, opening) => callback(opening);
+        ipcRenderer.on('fixture:menu-measure', listener);
+        return () => ipcRenderer.off('fixture:menu-measure', listener);
+      },
+      setMenuPanelHeight: (height, width, opening) => ipcRenderer.invoke('fixture:menu-height', height, width, opening),
       getAppMetadata: async () => ({ version: '0.0.0', displayVersion: 'Fixture' }),
       onSnapshotChanged: (listener) => { receive = listener; return () => {}; },
       onSnapshotProgress: () => () => {},
@@ -152,8 +157,8 @@ async function withKeyboardFixture(
     app.dock?.hide();
     global.fixtureIntents = [];
     global.fixtureMenuHeights = [];
-    ipcMain.handle('fixture:menu-height', (_event, height, width) => {
-      global.fixtureMenuHeights.push({ height, width });
+    ipcMain.handle('fixture:menu-height', (_event, height, width, opening) => {
+      global.fixtureMenuHeights.push({ height, width, opening });
     });
     ipcMain.handle('fixture:intent', (_event, name) => { global.fixtureIntents.push(name); });
     app.whenReady().then(async () => {
@@ -200,7 +205,7 @@ async function withKeyboardFixture(
             () =>
               (
                 globalThis as typeof globalThis & {
-                  fixtureMenuHeights: { height: number; width: number }[];
+                  fixtureMenuHeights: { height: number; width: number; opening?: number }[];
                 }
               ).fixtureMenuHeights
           ),
@@ -210,7 +215,11 @@ async function withKeyboardFixture(
               BrowserWindow.getAllWindows()[0]!.setContentSize(size.width, size.height);
             },
             { width, height }
-          )
+          ),
+        (opening) =>
+          application!.evaluate(({ BrowserWindow }, token) => {
+            BrowserWindow.getAllWindows()[0]!.webContents.send("fixture:menu-measure", token);
+          }, opening)
       );
       expect(errors).toEqual([]);
     },
@@ -278,7 +287,7 @@ test("desktop search returns focus after an update disappears while the palette 
 test("compact reports intrinsic panel height regardless of viewport size", async () => {
   await withKeyboardFixture(
     "menubar",
-    async (page, _intents, publish, panelSizes, resizeWindow) => {
+    async (page, _intents, publish, panelSizes, resizeWindow, measureOpening) => {
       const latestSize = async () => (await panelSizes()).at(-1);
       const latestHeight = async () => (await latestSize())?.height;
       await expect.poll(latestHeight).toBeGreaterThan(0);
@@ -339,9 +348,10 @@ test("compact reports intrinsic panel height regardless of viewport size", async
       await expect.poll(latestHeight).toBeLessThan(560);
       const settled = (await panelSizes()).slice(-1)[0]!;
       const sizeCount = (await panelSizes()).length;
-      // The native visible suite covers real visibility events. A hidden
-      // fixture can exercise repeated notifications without activating an app.
+      // Electron can report a never-shown BrowserWindow as document.visible.
+      // Exercise the hidden dedup branch explicitly without activating it.
       await page.evaluate(() => {
+        Object.defineProperty(document, "hidden", { configurable: true, value: true });
         document.dispatchEvent(new Event("visibilitychange"));
         document.dispatchEvent(new Event("visibilitychange"));
       });
@@ -352,6 +362,18 @@ test("compact reports intrinsic panel height regardless of viewport size", async
           .slice(sizeCount)
           .some((size) => size.height === settled.height && size.width === settled.width)
       ).toBe(false);
+
+      // Visibility replay is deliberately unconditional when becoming visible:
+      // main may have used its loading-size fallback after a missed hidden event.
+      const beforeReveal = (await panelSizes()).length;
+      await page.evaluate(() => {
+        Object.defineProperty(document, "hidden", { configurable: true, value: false });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await expect.poll(async () => (await panelSizes()).length).toBe(beforeReveal + 1);
+      expect(await latestSize()).toMatchObject({ height: one, width: 400 });
+      await measureOpening(17);
+      await expect.poll(latestSize).toMatchObject({ height: one, width: 400, opening: 17 });
     }
   );
 });
