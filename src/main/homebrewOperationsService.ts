@@ -264,14 +264,16 @@ export class HomebrewOperationsService {
         : ["upgrade", homebrewCommandToken(item)!];
     const progressTokens = homebrewItemProgressTokens(item);
     const parser = new HomebrewMaintenanceOutputParser(progressTokens);
+    const affectedByToken = new Map(progressTokens.map((token) => [token, [itemID]]));
+    const affectedKindByID = new Map([[itemID, item.kind]]);
     const completedItemIDs = new Set<string>();
     const unchangedItemIDs = new Set<string>();
     const commandResult = await this.runBrewWithResultEvents(command, (event) => {
       this.applyHomebrewProgressEvent(
         event,
         parser,
-        new Map(progressTokens.map((token) => [token, [itemID]])),
-        new Map([[itemID, item.kind]]),
+        affectedByToken,
+        affectedKindByID,
         completedItemIDs,
         unchangedItemIDs
       );
@@ -280,8 +282,8 @@ export class HomebrewOperationsService {
       commandResult,
       command,
       parser,
-      new Map(progressTokens.map((token) => [token, [itemID]])),
-      new Map([[itemID, item.kind]]),
+      affectedByToken,
+      affectedKindByID,
       completedItemIDs,
       unchangedItemIDs
     );
@@ -1318,16 +1320,16 @@ export class HomebrewOperationsService {
         );
         for (const id of ids) {
           if (parsed.kind.type === "progress") {
+            const current = this.state.homebrewBatchProgressByItemID[id];
+            if (current !== undefined && current >= parsed.kind.progress) continue;
             this.patch({
               homebrewBatchProgressByItemID: {
                 ...this.state.homebrewBatchProgressByItemID,
-                [id]: Math.max(
-                  this.state.homebrewBatchProgressByItemID[id] ?? 0,
-                  parsed.kind.progress
-                )
+                [id]: parsed.kind.progress
               }
             });
           } else if (parsed.kind.type === "failed") {
+            if (this.state.homebrewBatchFailedItemIDs.includes(id)) continue;
             this.patch({
               homebrewBatchFailedItemIDs: addToArray(this.state.homebrewBatchFailedItemIDs, id)
             });
@@ -1339,6 +1341,7 @@ export class HomebrewOperationsService {
               // Unchanged and skipped targets finish without installation evidence.
               unchangedItemIDs?.add(id);
             }
+            if (this.state.homebrewBatchProgressByItemID[id] === 1) continue;
             this.patch({
               homebrewBatchProgressByItemID: {
                 ...this.state.homebrewBatchProgressByItemID,
@@ -1405,13 +1408,12 @@ export class HomebrewOperationsService {
         outcome.unchanged = true;
       }
       if (parsed.kind.type !== "progress") continue;
+      const current = this.state.homebrewDiscoverProgressByItemID[itemID];
+      if (current !== undefined && current >= parsed.kind.progress) continue;
       this.patch({
         homebrewDiscoverProgressByItemID: {
           ...this.state.homebrewDiscoverProgressByItemID,
-          [itemID]: Math.max(
-            this.state.homebrewDiscoverProgressByItemID[itemID] ?? 0,
-            parsed.kind.progress
-          )
+          [itemID]: parsed.kind.progress
         }
       });
     }

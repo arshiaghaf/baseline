@@ -11,6 +11,7 @@ import { version } from "../src/shared/version";
 import { HomebrewWorkLock } from "../src/main/homebrewWorkLock";
 import {
   HomebrewOperationsService,
+  type HomebrewOperationsPatch,
   type HomebrewOperationsState
 } from "../src/main/homebrewOperationsService";
 import type { CommandOptions, CommandResult } from "../src/main/commandRunner";
@@ -74,11 +75,12 @@ function harness(
     onLockStateChange: () => undefined,
     onCommandReleased: () => void service.processHomebrewUpdateQueue()
   });
+  const patch = vi.fn((delta: HomebrewOperationsPatch) => {
+    state = { ...state, ...delta };
+  });
   const service = new HomebrewOperationsService({
     getState: () => state,
-    patch: (patch) => {
-      state = { ...state, ...patch };
-    },
+    patch,
     lock,
     runBrewCommand: runCommand,
     emitHomebrewCommand: (event) => events.push(event.type),
@@ -97,6 +99,7 @@ function harness(
   });
   return {
     service,
+    patch,
     lock,
     runCommand,
     refresh,
@@ -252,6 +255,31 @@ describe("HomebrewOperationsService", () => {
       }
     }
   );
+
+  it("only patches changed package progress when command output repeats or is replayed", async () => {
+    const lines = [
+      ...Array<string>(64).fill("Downloading example"),
+      "Installing example",
+      "Downloading example",
+      "🍺 /opt/homebrew/Cellar/example/2: 10 files, 1MB"
+    ];
+    const h = harness(async (_args, onLine) => {
+      for (const line of lines) onLine?.(line);
+      return { success: true, status: 0, output: lines.join("\n") };
+    });
+    try {
+      await h.service.performHomebrewUpdate("formula:example");
+      expect(
+        h.patch.mock.calls.flatMap(([delta]) => {
+          const value = delta.homebrewBatchProgressByItemID?.["formula:example"];
+          return value && Object.keys(delta).length === 1 ? [value] : [];
+        })
+      ).toEqual([0.32, 0.72, 1]);
+      expect(h.stats).toHaveBeenCalledOnce();
+    } finally {
+      h.service.dispose();
+    }
+  });
 
   it("reconciles a rejected batch command before unlocking and permits a retry", async () => {
     const h = harness();
