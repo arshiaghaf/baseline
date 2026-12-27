@@ -230,12 +230,15 @@ it.each(Object.keys(validArguments) as Method[])(
 it.each(Object.keys(validArguments) as Method[])(
   "accepts valid %s calls from main and tray documents",
   async (method) => {
-    for (const window of windows) await invoke(method, event(window), validArguments[method]);
     if (method === "setMenuPanelHeight") {
+      await invoke(method, event(windows[0]!), [350, 400]);
+      expectNoEffects();
+      await invoke(method, event(windows[1]!), validArguments[method]);
       expect(store[method]).toHaveBeenCalledTimes(1);
       expect(store[method]).toHaveBeenCalledWith(212, 440);
       return;
     }
+    for (const window of windows) await invoke(method, event(window), validArguments[method]);
     if (
       ![
         "permissionGuide",
