@@ -192,10 +192,21 @@ export function Dashboard({
     }
     const previousSearchText = previousSearchTextRef.current;
     previousSearchTextRef.current = backendSnapshot.searchText;
-    if (!previousSearchText.trim() && backendSnapshot.searchText.trim()) {
+    // A delayed echo from a locally typed query must not undo the user's
+    // explicit close. A new query from the other window may still reveal search.
+    if (
+      !previousSearchText.trim() &&
+      backendSnapshot.searchText.trim() &&
+      !searchDraft.isOwnRequestID(backendSnapshot.searchTextRequestID)
+    ) {
       setSearchActive(true);
     }
-  }, [compact, controlledSearchActive, backendSnapshot.searchText]);
+  }, [
+    compact,
+    controlledSearchActive,
+    backendSnapshot.searchText,
+    backendSnapshot.searchTextRequestID
+  ]);
 
   useEffect(() => {
     if (compact) {

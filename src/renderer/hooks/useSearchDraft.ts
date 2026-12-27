@@ -27,6 +27,9 @@ export function useSearchDraft(snapshot: BaselineSnapshot) {
     baseRequestID?: string;
   }>(undefined);
 
+  const isOwnRequestID = (requestID: string | undefined) =>
+    Boolean(clientID.current && requestID?.startsWith(`${clientID.current}:`));
+
   const synchronize = (incoming: BaselineSnapshot) => {
     if (composing.current) return;
     const requestID = incoming.searchTextRequestID;
@@ -43,7 +46,7 @@ export function useSearchDraft(snapshot: BaselineSnapshot) {
       if (!ownAcknowledgement && !afterAcknowledgement) return;
       pending.current = undefined;
     }
-    if (clientID.current && requestID?.startsWith(`${clientID.current}:`)) {
+    if (isOwnRequestID(requestID)) {
       if (requestID !== `${clientID.current}:${sequence.current}`) return;
     }
     if (
@@ -97,6 +100,7 @@ export function useSearchDraft(snapshot: BaselineSnapshot) {
   return {
     text,
     error,
+    isOwnRequestID,
     retry() {
       submit(text);
     },

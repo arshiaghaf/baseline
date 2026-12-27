@@ -2207,6 +2207,55 @@ describe("renderer button parity", () => {
     expect(trigger).toHaveAttribute("aria-expanded", "true");
   });
 
+  it("does not reopen compact search for a delayed acknowledgement of its own edit", () => {
+    const view = (state: BaselineSnapshot) => (
+      <Dashboard compact snapshot={state} onOpenSettings={() => undefined} />
+    );
+    const { rerender } = render(view(snapshot({ snapshotRevision: 0 })));
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Search" }), {
+      target: { value: "a" }
+    });
+    const firstID = vi.mocked(window.baseline.setSearchText).mock.calls.at(-1)![1];
+    fireEvent.change(screen.getByRole("textbox", { name: "Search" }), {
+      target: { value: "app" }
+    });
+    const latestID = vi.mocked(window.baseline.setSearchText).mock.calls.at(-1)![1];
+    fireEvent.click(screen.getByRole("button", { name: "Close Search" }));
+
+    rerender(
+      view(snapshot({ searchText: "a", searchTextRequestID: firstID, snapshotRevision: 1 }))
+    );
+    expect(screen.getByRole("button", { name: "Search" })).toBeInTheDocument();
+    rerender(
+      view(snapshot({ searchText: "app", searchTextRequestID: latestID, snapshotRevision: 2 }))
+    );
+    expect(screen.getByRole("button", { name: "Search" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(screen.getByRole("textbox", { name: "Search" })).toHaveValue("app");
+  });
+
+  it("still opens compact search for an external empty-to-nonempty query", () => {
+    const view = (state: BaselineSnapshot) => (
+      <Dashboard compact snapshot={state} onOpenSettings={() => undefined} />
+    );
+    const { rerender } = render(view(snapshot({ snapshotRevision: 0 })));
+    expect(screen.getByRole("button", { name: "Search" })).toBeInTheDocument();
+
+    rerender(
+      view(
+        snapshot({
+          searchText: "example",
+          searchTextRequestID: "other-renderer:1",
+          snapshotRevision: 1
+        })
+      )
+    );
+    expect(screen.getByRole("button", { name: "Close Search" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Search" })).toHaveValue("example");
+    expect(screen.getByRole("textbox", { name: "Search" })).toHaveFocus();
+  });
+
   it("opens compact toolbar search and collapses it on outside click without clearing text", async () => {
     render(
       <Dashboard
