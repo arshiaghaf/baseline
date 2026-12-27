@@ -251,6 +251,29 @@ test("desktop search returns focus after an update disappears while the palette 
   });
 });
 
+test("closing compact search by pointer cannot edit its hidden draft", async () => {
+  await withKeyboardFixture("menubar", async (page) => {
+    const toggle = page.getByRole("button", { name: "Search", exact: true });
+    await toggle.click();
+    const input = page.getByRole("textbox");
+    await expect(input).toBeFocused();
+    await input.fill("example");
+    await page.getByRole("button", { name: "Close Search" }).click();
+    await expect(toggle).toBeVisible();
+
+    // A pointer click normally does not focus compact toolbar buttons. Typing
+    // must not keep changing the now-invisible input or its shared search draft.
+    await page.keyboard.type("oops");
+    await toggle.click();
+    await expect(input).toHaveValue("example");
+
+    await page.getByRole("button", { name: "Close Search" }).click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByRole("textbox")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Clear Search" })).toHaveCount(0);
+  });
+});
+
 test("compact tray keeps keyboard focus through toolbar and row actions", async () => {
   await withKeyboardFixture("menubar", async (page, intents) => {
     await page.keyboard.press("Tab");
