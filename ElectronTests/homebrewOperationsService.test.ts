@@ -281,6 +281,25 @@ describe("HomebrewOperationsService", () => {
     }
   });
 
+  it("reports both a rejected command and failed recovery scan without stranding its lock", async () => {
+    const h = harness();
+    const commandError = new Error("fixture command stopped");
+    const scanError = new Error("fixture scan unavailable");
+    h.runCommand.mockRejectedValueOnce(commandError);
+    h.refresh.mockRejectedValueOnce(scanError);
+    try {
+      await expect(h.service.performHomebrewUpdateAll()).rejects.toMatchObject({
+        errors: [commandError, scanError],
+        cause: scanError
+      });
+      expect(h.state.isRunningHomebrewMaintenance).toBe(false);
+      expect(h.state.homebrewUpdatingItemIDs).toEqual([]);
+      expect(h.lock.activeCommandCount).toBe(0);
+    } finally {
+      h.service.dispose();
+    }
+  });
+
   it("reconciles a rejected batch command before unlocking and permits a retry", async () => {
     const h = harness();
     h.runCommand.mockResolvedValueOnce({ success: true, status: 0, output: "" });

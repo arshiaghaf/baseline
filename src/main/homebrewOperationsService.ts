@@ -750,7 +750,8 @@ export class HomebrewOperationsService {
         } catch (refreshError) {
           throw new AggregateError(
             [error, refreshError],
-            "Homebrew maintenance and refresh failed."
+            "Homebrew maintenance and refresh failed.",
+            { cause: refreshError }
           );
         }
       }
