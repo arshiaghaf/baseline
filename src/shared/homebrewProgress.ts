@@ -44,7 +44,7 @@ export class HomebrewMaintenanceOutputParser {
     const commandKind = homebrewUpgradeKindForCommand(command);
     const outputKind = /\/cellar\//u.test(normalizedLine)
       ? "formula"
-      : /\/caskroom\/|\bcask\s|was successfully installed/u.test(normalizedLine)
+      : /\/caskroom\/|\bcask\s|was successfully (?:installed|upgraded)/u.test(normalizedLine)
         ? "cask"
         : /\bformula\s/u.test(normalizedLine)
           ? "formula"
@@ -108,7 +108,8 @@ export class HomebrewMaintenanceOutputParser {
   }
 
   private isCompletionLine(line: string): boolean {
-    return this.matchesAny(line, ["was successfully installed", "purging files for version", "🍺"]);
+    // Purging a cask version is a finalizing step on both success and rollback.
+    return this.matchesAny(line, ["was successfully installed", "was successfully upgraded", "🍺"]);
   }
 
   private isFailureLine(line: string): boolean {

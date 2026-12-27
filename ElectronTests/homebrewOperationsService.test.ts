@@ -180,7 +180,9 @@ describe("HomebrewOperationsService", () => {
     "gates supplied app-update history on package changes (rebuilt %s)",
     async (rebuilt) => {
       const h = harness(async (_args, onLine) => {
-        onLine?.(rebuilt ? "example was successfully installed!" : "example is up-to-date");
+        onLine?.(
+          rebuilt ? "🍺 /opt/homebrew/Cellar/example/1.0: 10 files, 1MB" : "example is up-to-date"
+        );
         return { success: true, status: 0, output: "" };
       });
       const event: ProfileStatsEvent = {
@@ -1005,9 +1007,11 @@ describe("single Homebrew completion followed by command failure", () => {
       });
       const completion =
         kind === "cask"
-          ? "Cask example was successfully installed!"
+          ? "example was successfully upgraded."
           : "🍺  /opt/homebrew/Cellar/example/1.0: 10 files, 1MB";
-      const output = `${completed ? completion + "\n" : ""}Error: later step failed`;
+      const cleanup =
+        !completed && kind === "cask" ? "==> Purging files for version 2 of Cask example\n" : "";
+      const output = `${completed ? completion + "\n" : cleanup}Error: later step failed`;
       const result: CommandResult = { success: false, status: 1, output: streamed ? "" : output };
       const h = harness(async (_args, onLine) => {
         if (streamed) output.split("\n").forEach((line) => onLine?.(line));
