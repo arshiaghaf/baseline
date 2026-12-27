@@ -95,7 +95,13 @@ function UpdateCheckList({
   apps: BaselineSnapshot["apps"];
   checks: [string, AppProviderCheck][];
 }) {
-  const names = useMemo(() => new Map(apps.map((app) => [app.id, app.displayName])), [apps]);
+  const names = useMemo(() => {
+    const byID = new Map<string, string>();
+    for (const { id, displayName } of apps) {
+      if (!byID.has(id)) byID.set(id, displayName);
+    }
+    return byID;
+  }, [apps]);
   return (
     <ul className="update-check-list">
       {checks.map(([id, check]) => (

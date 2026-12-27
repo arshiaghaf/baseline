@@ -3860,6 +3860,20 @@ describe("renderer button parity", () => {
     expect(reads).toBeLessThanOrEqual(apps.length);
   });
 
+  it("preserves the first installed app name for duplicate inventory IDs in check details", () => {
+    render(
+      <UpdateCheckStatus
+        snapshot={snapshot({
+          apps: [app, { ...app, displayName: "Stale duplicate" }],
+          appProviderChecks: { [app.id]: { fingerprint: "test", status: "failed" } }
+        })}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Update check details" }));
+    expect(screen.getByText(app.displayName)).toBeVisible();
+    expect(screen.queryByText("Stale duplicate")).not.toBeInTheDocument();
+  });
+
   it.each(["all", "apps", "homebrew"] as const)(
     "skips recent-history row construction while its %s section is collapsed",
     (selectedTab) => {
