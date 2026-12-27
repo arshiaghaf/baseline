@@ -37,6 +37,7 @@ export class CatalogueCache<T> {
   private task?: { promise: Promise<T>; controller: AbortController; consumers: Set<symbol> };
   private preparation?: Promise<void>;
   private retryAfter = 0;
+  private publisherPausedUntil = 0;
   private lastRequestFailed = false;
   private uncachedResponse?: { checkedAt: number; freshUntil: number; staleUntil: number };
 
@@ -80,6 +81,8 @@ export class CatalogueCache<T> {
       return this.fetch(options);
     }
     if (this.task) return this.subscribe(this.task, options.signal);
+    // A manual refresh can bypass local freshness, not a publisher's retry window.
+    if (performance.now() < this.publisherPausedUntil) return this.lastGood();
     if (this.retryAfter > Date.now() + retryDelayMS) this.retryAfter = 0;
     const clockRolledBack = Boolean(this.entry && Date.now() < this.entry.checkedAt);
     if (!clockRolledBack && !options.force) {
@@ -253,6 +256,17 @@ export class CatalogueCache<T> {
         });
       }
       if (response.status !== 304 && !response.ok) {
+        const retryAfter = response.headers.get("retry-after");
+        if (response.status === 429 || (response.status === 503 && retryAfter !== null)) {
+          const delay = /^\d+$/u.test(retryAfter ?? "")
+            ? Number(retryAfter) * 1000
+            : Date.parse(retryAfter ?? "") - Date.now();
+          // Convert HTTP dates to elapsed time so a wall-clock correction
+          // cannot accidentally discard the server's availability window.
+          this.publisherPausedUntil =
+            performance.now() +
+            (Number.isFinite(delay) ? Math.max(0, Math.min(maxStaleMS, delay)) : 60_000);
+        }
         await response.body?.cancel();
         throw new Error("Catalogue unavailable");
       }

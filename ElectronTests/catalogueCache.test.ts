@@ -187,6 +187,54 @@ describe("catalogue freshness and last-good indexes", () => {
     expect(cache.status.unavailable).toBe(true);
   });
 
+  it.each([429, 503])(
+    "respects publisher Retry-After even for forced refresh (%i)",
+    async (status) => {
+      const { cache, fetchMock, response } = fixture();
+      fetchMock.mockResolvedValueOnce(response());
+      const first = await cache.fetch();
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(null, {
+            status,
+            headers: { "retry-after": "120" }
+          })
+        )
+        .mockResolvedValue(response());
+      expect(await cache.fetch({ force: true })).toBe(first);
+      expect(cache.status).toMatchObject({ stale: true, unavailable: false });
+      vi.advanceTimersByTime(60_000);
+      expect(await cache.fetch({ force: true })).toBe(first);
+      expect(await cache.fetch()).toBe(first);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      vi.advanceTimersByTime(60_000);
+      await cache.fetch({ force: true });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(cache.status.stale).toBe(false);
+    }
+  );
+
+  it("retains a publisher retry deadline through a system-clock correction without cached data", async () => {
+    const { cache, fetchMock, response } = fixture();
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 503,
+          headers: { "retry-after": new Date(Date.now() + 120_000).toUTCString() }
+        })
+      )
+      .mockResolvedValue(response());
+    expect(await cache.fetch()).toEqual([]);
+    vi.setSystemTime(new Date(Date.now() + 24 * 60 * 60 * 1000));
+    vi.advanceTimersByTime(60_000);
+    expect(await cache.fetch({ force: true })).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(cache.status.unavailable).toBe(true);
+    vi.advanceTimersByTime(60_000);
+    expect(await cache.fetch({ force: true })).toEqual(["first"]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it.each(["malformed", "oversized", "server error"])(
     "does not replace a validated index after %s",
     async (kind) => {
