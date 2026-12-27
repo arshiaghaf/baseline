@@ -1171,6 +1171,33 @@ describe("renderer button parity", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Apps" })).toBeInTheDocument();
   });
 
+  it.each(["removed", "disabled"] as const)(
+    "restores Search focus if its shortcut opener is %s during a refresh",
+    (transition) => {
+      const view = (state: BaselineSnapshot) => (
+        <Dashboard compact={false} onOpenSettings={() => {}} snapshot={state} />
+      );
+      const { rerender } = render(view(snapshot({ selectedTab: "apps" })));
+      const previous = screen.getByRole("button", { name: "Update" });
+      previous.focus();
+      fireEvent.keyDown(document, { key: "k", metaKey: true });
+      expect(screen.getByRole("textbox")).toHaveFocus();
+      rerender(
+        view(
+          snapshot(
+            transition === "removed"
+              ? { selectedTab: "apps", updates: [], homebrewItems: [] }
+              : { selectedTab: "apps", appUpdatingIDs: [app.id] }
+          )
+        )
+      );
+      if (transition === "removed") expect(previous).not.toBeInTheDocument();
+      else expect(previous).toHaveAttribute("tabindex", "-1");
+      fireEvent.keyDown(document, { key: "Escape" });
+      expect(screen.getByRole("button", { name: "Search" })).toHaveFocus();
+    }
+  );
+
   it("skips non-tabbable status glyphs when trapping search palette focus", () => {
     const item: HomebrewCaskDiscoveryItem = {
       id: "formula:ray",

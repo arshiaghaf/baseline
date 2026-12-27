@@ -249,9 +249,15 @@ export function Dashboard({
     shouldRestoreSearchPaletteFocusRef.current = false;
     const focusTarget = searchPaletteReturnFocusRef.current ?? searchButtonRef.current;
     searchPaletteReturnFocusRef.current = null;
-    if (focusTarget?.isConnected) {
+    if (
+      focusTarget?.isConnected &&
+      focusTarget.tabIndex >= 0 &&
+      !focusTarget.matches(":disabled, [aria-disabled='true']") &&
+      !focusTarget.closest("[hidden], [inert], [aria-hidden='true']")
+    ) {
       focusTarget.focus();
     }
+    if (document.activeElement !== focusTarget) searchButtonRef.current?.focus();
   }, [compact, searchActive]);
 
   const confirmAction = () => {
