@@ -159,3 +159,37 @@ describe("ignored app search", () => {
     }
   );
 });
+
+describe("linked installed app search", () => {
+  it.each([false, true])("finds the installed cask by app identity (compact=%s)", (compact) => {
+    const state = fixture();
+    state.updates = [];
+    state.ignoredIDs = [];
+    state.homebrewItems[0]!.isOutdated = false;
+    state.searchText = "ORG.EXAMPLE.DESKTOP";
+    const openApp = vi.fn();
+    window.baseline = { openApp } as unknown as typeof window.baseline;
+    render(
+      <Dashboard compact={compact} searchActive onOpenSettings={() => undefined} snapshot={state} />
+    );
+    const results = compact ? screen : within(screen.getByRole("dialog", { name: "Search" }));
+    expect(results.queryByText("No matches found.")).not.toBeInTheDocument();
+    fireEvent.click(results.getByRole("button", { name: "Open app" }));
+    expect(openApp).toHaveBeenCalledWith("app:example");
+  });
+
+  it("preserves ownership, independent ignore state, and active app updates for app-name searches", () => {
+    const state = fixture();
+    state.searchText = "example desktop";
+    state.ignoredIDs = [];
+    state.homebrewItems[0]!.isOutdated = false;
+    // An app with its own update already has a result; do not add a duplicate.
+    expect(deriveSections(state).homebrewInstalled).toEqual([]);
+    state.updates = [];
+    state.ignoredHomebrewItemIDs = [state.homebrewItems[0]!.id];
+    expect(deriveSections(state).homebrewIgnored).toEqual(state.homebrewItems);
+    state.homebrewItems[0]!.appID = undefined;
+    expect(deriveSections(state).homebrewIgnored).toEqual([]);
+    expect(deriveSections(state).installedApps).toEqual(state.apps);
+  });
+});

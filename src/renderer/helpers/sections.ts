@@ -65,12 +65,21 @@ export function deriveSections(
     !term ||
     app.displayName.toLowerCase().includes(term) ||
     app.bundleIdentifier?.toLowerCase().includes(term);
+  // Installed cask apps are represented by their package row. Keep that row
+  // discoverable by the app's own name or bundle ID without duplicating an app
+  // that is already represented under updates or ignored.
+  const matchesRepresentedApp = (item: HomebrewManagedItem) => {
+    if (!isCask(item.kind) || !item.appID || updatesByAppID.has(item.appID)) return false;
+    const app = appByID.get(item.appID);
+    return app && !snapshot.ignoredIDs.includes(app.id) && appFilter(app);
+  };
   const homebrewFilter = (item: HomebrewManagedItem) =>
     !term ||
     item.name.toLowerCase().includes(term) ||
     item.token.toLowerCase().includes(term) ||
     item.installedVersion.raw.toLowerCase().includes(term) ||
-    item.latestVersion?.raw.toLowerCase().includes(term);
+    item.latestVersion?.raw.toLowerCase().includes(term) ||
+    matchesRepresentedApp(item);
   const matchingCaskAppIDs = new Set(
     snapshot.homebrewItems
       .filter((item) => isCask(item.kind) && item.appID && homebrewFilter(item))
