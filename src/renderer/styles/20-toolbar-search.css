@@ -223,6 +223,18 @@
   background: transparent;
 }
 
+.compact .topbar-actions {
+  min-width: 0;
+}
+
+.compact .topbar-actions > :not(.toolbar-search) {
+  flex-shrink: 0;
+}
+
+.compact .toolbar-search.open .toolbar-search-field {
+  width: calc(100% - 34px);
+}
+
 .compact .toolbar-button,
 .compact .toolbar-button.refresh-button,
 .compact .toolbar-search .toolbar-button {

@@ -575,6 +575,7 @@ test("narrow operation notice wraps and compact confirmation keeps keyboard focu
     const page = await application.firstWindow();
     const snapshot = visualSnapshot();
     snapshot.apps[0]!.displayName = `A long app name ${"W".repeat(90)}`;
+    snapshot.appProviderChecks = { dusk: { fingerprint: "fixture", status: "pending" } };
     await application.evaluate(
       ({ ipcMain, BrowserWindow }, { channels, state }) => {
         let snapshot: BaselineSnapshot = state;
@@ -631,6 +632,22 @@ test("narrow operation notice wraps and compact confirmation keeps keyboard focu
     }
     await page.getByRole("button", { name: "Search", exact: true }).click();
     const search = page.locator(".toolbar-search input");
+    // The native panel fits narrow display work areas. Opening search must not
+    // cover the title or push the last toolbar control outside the panel.
+    await page.setViewportSize({ width: 360, height: 380 });
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(360);
+    await expect
+      .poll(() =>
+        page.locator(".popover-titlebar").evaluate((header) => {
+          const bounds = header.getBoundingClientRect();
+          const title = header.querySelector("h1")!.getBoundingClientRect();
+          const field = header.querySelector("input")!.getBoundingClientRect();
+          const settings = header.querySelector('[title="Settings"]')!.getBoundingClientRect();
+          return field.width > 0 && field.left >= title.right && settings.right <= bounds.right;
+        })
+      )
+      .toBe(true);
+    await page.setViewportSize({ width: 440, height: 560 });
     await search.fill("Beacon");
     const searchGrid = page.locator(".compact .card-grid").first();
     await expect(searchGrid).toBeVisible();
