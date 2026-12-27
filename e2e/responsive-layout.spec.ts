@@ -642,6 +642,13 @@ test("narrow operation notice wraps and compact confirmation keeps keyboard focu
     ).toBe(true);
     await page.getByRole("button", { name: "Search", exact: true }).click();
     const search = page.locator(".toolbar-search input");
+    await expect(search).toBeFocused();
+    expect(
+      await search.evaluate((input) => {
+        const style = getComputedStyle(input);
+        return { style: style.outlineStyle, width: style.outlineWidth };
+      })
+    ).toEqual({ style: "solid", width: "2px" });
     // The native panel fits narrow display work areas. Opening search must not
     // cover the title or push the last toolbar control outside the panel.
     await page.setViewportSize({ width: 360, height: 380 });
