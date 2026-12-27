@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { runCommand, type CommandOptions } from "../src/main/commandRunner";
-import { CommandOutputStream } from "../src/main/commandOutput";
+import { CommandCapture, CommandOutputStream } from "../src/main/commandOutput";
 import {
   homebrewEnvironment,
   homebrewReadCommand,
@@ -75,6 +75,25 @@ describe("command output", () => {
       expect(captured).toBe(text);
       expect(lines).toEqual(["hé🙂漢字", "progress", "last"]);
     }
+  });
+
+  it("preserves fragmented UTF-8 tail output across repeated chunk eviction", () => {
+    const limit = 32_769;
+    const capture = new CommandCapture(limit, true);
+    const fragment = ["a", "🙂", "漢", "é", "x"];
+    let input = "";
+    for (let index = 0; index < 150_000; index++) {
+      const text = fragment[index % fragment.length]!;
+      input += text;
+      capture.append(text);
+    }
+    const source = Buffer.from(input);
+    let start = source.length - limit;
+    while ((source[start]! & 0xc0) === 0x80) start++;
+    expect(capture.text()).toBe(source.subarray(start).toString("utf8"));
+    expect(capture.truncated).toBe(true);
+    capture.append("z".repeat(limit + 1));
+    expect(capture.text()).toBe("z".repeat(limit));
   });
 
   it("bounds a whole oversized progress line without dropping captured text", () => {

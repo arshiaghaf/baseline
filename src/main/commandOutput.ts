@@ -3,10 +3,13 @@
 
 import { StringDecoder } from "node:string_decoder";
 
+const discardedChunk = Buffer.alloc(0);
+
 /** Byte-bounded capture. Tail trimming never starts in the middle of a UTF-8 codepoint. */
 export class CommandCapture {
   private chunks: Buffer[] = [];
   private bytes = 0;
+  private head = 0;
   truncated = false;
 
   constructor(
@@ -23,26 +26,37 @@ export class CommandCapture {
     this.truncated = true;
     if (!this.tail) {
       this.chunks = [];
+      this.head = 0;
       this.bytes = 0;
       return;
     }
-    while (this.bytes > this.limit && this.chunks.length) {
-      const first = this.chunks[0]!;
+    while (this.bytes > this.limit && this.head < this.chunks.length) {
+      const first = this.chunks[this.head]!;
       const excess = this.bytes - this.limit;
       if (excess >= first.length) {
-        this.chunks.shift();
+        this.chunks[this.head++] = discardedChunk;
         this.bytes -= first.length;
       } else {
         let offset = excess;
         while (offset < first.length && (first[offset]! & 0xc0) === 0x80) offset++;
-        this.chunks[0] = first.subarray(offset);
+        this.chunks[this.head] = first.subarray(offset);
         this.bytes -= offset;
       }
+    }
+    // Dropping each chunk with Array.shift moves the entire retained tail.
+    // Compact in batches so highly fragmented output has amortized O(1)
+    // eviction, with old chunks released once their prefix grows too large.
+    if (
+      (this.head >= 1024 && this.head * 2 >= this.chunks.length) ||
+      this.head === this.chunks.length
+    ) {
+      this.chunks = this.chunks.slice(this.head);
+      this.head = 0;
     }
   }
 
   text(): string {
-    return Buffer.concat(this.chunks, this.bytes).toString("utf8");
+    return Buffer.concat(this.chunks.slice(this.head), this.bytes).toString("utf8");
   }
 }
 
