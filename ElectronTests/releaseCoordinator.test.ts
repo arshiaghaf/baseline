@@ -10,6 +10,7 @@ import {
   publishedReleaseAssetNames,
   stableDownloadAsset,
   verifyReleaseContract,
+  verifyTapCask,
   verifyPublicReleaseDownloads,
   waitForReleaseVisibility,
   type PreparedAssets,
@@ -183,5 +184,50 @@ describe("public download verification", () => {
       vi.useRealTimers();
       rmSync(directory, { recursive: true, force: true });
     }
+  });
+});
+
+describe("Homebrew release verification", () => {
+  const digest = "a".repeat(64);
+  const url =
+    "https://github.com/arshiaghaf/baseline/releases/download/v#{version}/Baseline-#{version}.dmg";
+  const cask = (releaseVersion = version, downloadURL = url, checksum = digest) =>
+    `cask "baseline" do
+  version "${releaseVersion}"
+  sha256 "${checksum}"
+  url "${downloadURL}"
+  livecheck do
+    url :url
+  end
+end
+`;
+  const verify = (content: string) => verifyTapCask(content, version, "sha256:" + digest);
+
+  it("accepts only the exact current version and verified digest", () => {
+    expect(verify(cask())).toBe(true);
+    expect(verify(cask("0.13.2"))).toBe(false);
+    expect(verify(cask(version, url, "b".repeat(64)))).toBe(false);
+    expect(verify(cask("0.12.0", url.replace(".dmg", "-unsigned.dmg")))).toBe(false);
+    expect(() => verify(cask("0.13.4"))).toThrow("roll the tap back");
+  });
+
+  it.each([
+    url.replace("v#{version}", "v0.13.2"),
+    url.replace("arshiaghaf/baseline", "example/other"),
+    url.replace(".dmg", "-unsigned.dmg"),
+    url + "?source=other"
+  ])("rejects the wrong installer URL (%s), even with a matching comment", (wrongURL) => {
+    expect(() => verify(cask(version, wrongURL) + `# url "${url}"\n`)).toThrow(
+      "Unexpected cask download URL"
+    );
+  });
+
+  it("rejects ambiguous or absent top-level release stanzas", () => {
+    expect(() => verify(cask().replace("  livecheck", `  url "${url}"\n  livecheck`))).toThrow(
+      "Unexpected cask url contract"
+    );
+    expect(() => verify(cask().replace(`  url "${url}"\n`, ""))).toThrow(
+      "Unexpected cask url contract"
+    );
   });
 });

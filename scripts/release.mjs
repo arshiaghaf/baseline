@@ -29,6 +29,7 @@ import {
   verifyPublicReleaseDownloads,
   stableDownloadAsset,
   verifyReleaseContract,
+  verifyTapCask,
   waitForReleaseVisibility
 } from "./release-contract.mts";
 
@@ -298,25 +299,7 @@ function caskMatches(prepared) {
   const cask = api(`repos/${tap}/contents/Casks/baseline.rb?ref=main`);
   assert.equal(cask.encoding, "base64");
   const content = Buffer.from(cask.content, "base64").toString("utf8");
-  const versionMatch = /^\s*version "([^"]+)"$/m.exec(content);
-  const digestMatch = /^\s*sha256 "([0-9a-f]{64})"$/m.exec(content);
-  assert.ok(versionMatch && digestMatch, "Unexpected cask contract");
-  // Old casks legitimately use the historic unsigned filename until the
-  // new release is dispatched; a matching version must use the new filename.
-  assert.ok(
-    content.includes("Baseline-#{version}.dmg") ||
-      content.includes("Baseline-#{version}-unsigned.dmg"),
-    "Unexpected cask download URL"
-  );
-  if (versionMatch[1] === version)
-    assert.ok(
-      content.includes("Baseline-#{version}.dmg"),
-      "Tap points to the wrong release filename"
-    );
-  assert.ok(build(versionMatch[1]) <= build(version), "Refusing to roll the tap back");
-  return (
-    versionMatch[1] === version && digestMatch[1] === prepared.assets.get(names[0]).digest.slice(7)
-  );
+  return verifyTapCask(content, version, prepared.assets.get(names[0]).digest);
 }
 
 async function main() {

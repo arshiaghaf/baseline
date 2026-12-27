@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { lstatSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
+import { buildNumberForAppVersion } from "./release-build-number.mjs";
 
 export type PreparedAssets = {
   notes: string;
@@ -126,4 +127,33 @@ export async function verifyPublicReleaseDownloads(
     { flag: "wx", mode: 0o600 }
   );
   renameSync(temporary, receiptPath);
+}
+
+/** Check the tap's managed top-level stanzas, not a comment or livecheck URL. */
+export function verifyTapCask(content: string, version: string, expectedDigest: string): boolean {
+  const read = (name: string) => {
+    // The tap workflow writes one literal stanza per field. Reject a changed
+    // template rather than executing Ruby from the remote repository.
+    const rows = content.split(/\r?\n/u).filter((line) => line.startsWith(`  ${name} `));
+    assert.equal(rows.length, 1, `Unexpected cask ${name} contract`);
+    const match = new RegExp(`^  ${name} "([^"]+)"$`, "u").exec(rows[0]!);
+    assert.ok(match, `Unexpected cask ${name} contract`);
+    return match[1]!;
+  };
+  const installedVersion = read("version");
+  const digest = read("sha256");
+  assert.match(digest, /^[0-9a-f]{64}$/u, "Unexpected cask digest");
+  const installedBuild = Number(buildNumberForAppVersion(installedVersion));
+  const targetBuild = Number(buildNumberForAppVersion(version));
+  assert.ok(installedBuild <= targetBuild, "Refusing to roll the tap back");
+  const prefix = "https://github.com/arshiaghaf/baseline/releases/download/v#{version}/";
+  const signedURL = prefix + "Baseline-#{version}.dmg";
+  const legacyURL = prefix + "Baseline-#{version}-unsigned.dmg";
+  const url = read("url");
+  const legacy = installedBuild <= Number(buildNumberForAppVersion("0.12.0"));
+  assert.ok(
+    url === signedURL || (legacy && installedBuild < targetBuild && url === legacyURL),
+    "Unexpected cask download URL"
+  );
+  return installedVersion === version && `sha256:${digest}` === expectedDigest;
 }
