@@ -193,6 +193,7 @@ describe("catalogue freshness and last-good indexes", () => {
       const { cache, fetchMock, response } = fixture();
       fetchMock.mockResolvedValueOnce(response());
       const first = await cache.fetch();
+      const checkedAt = cache.status.checkedAt;
       fetchMock
         .mockResolvedValueOnce(
           new Response(null, {
@@ -202,15 +203,17 @@ describe("catalogue freshness and last-good indexes", () => {
         )
         .mockResolvedValue(response());
       expect(await cache.fetch({ force: true })).toBe(first);
-      expect(cache.status).toMatchObject({ stale: true, unavailable: false });
+      expect(cache.status).toMatchObject({ checkedAt, stale: true, unavailable: false });
       vi.advanceTimersByTime(60_000);
       expect(await cache.fetch({ force: true })).toBe(first);
       expect(await cache.fetch()).toBe(first);
       expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(cache.status).toMatchObject({ checkedAt, stale: true, unavailable: false });
       vi.advanceTimersByTime(60_000);
       await cache.fetch({ force: true });
       expect(fetchMock).toHaveBeenCalledTimes(3);
       expect(cache.status.stale).toBe(false);
+      expect(cache.status.checkedAt).not.toBe(checkedAt);
     }
   );
 
