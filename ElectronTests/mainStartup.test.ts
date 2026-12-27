@@ -50,9 +50,12 @@ describe("main startup activation", () => {
         })
       });
       const windows: FakeWindow[] = [];
+      let deferredNavigation = false;
+      const loads: { url: string; finish: () => void; fail: () => void }[] = [];
       class FakeWindow extends EventEmitter {
         visible = false;
-        webContents = new EventEmitter();
+        currentURL = "";
+        webContents = Object.assign(new EventEmitter(), { getURL: () => this.currentURL });
         constructor(readonly options: { webPreferences?: { preload?: string } }) {
           super();
           windows.push(this);
@@ -60,8 +63,22 @@ describe("main startup activation", () => {
         static getAllWindows() {
           return windows;
         }
-        loadURL() {
-          return Promise.resolve();
+        loadURL(url: string) {
+          if (!deferredNavigation) {
+            this.currentURL = url;
+            return Promise.resolve();
+          }
+          return new Promise<void>((resolve, reject) =>
+            loads.push({
+              url,
+              finish: () => {
+                this.currentURL = url;
+                this.webContents.emit("did-finish-load");
+                resolve();
+              },
+              fail: () => reject(new Error("Navigation aborted"))
+            })
+          );
         }
         show() {
           this.visible = true;
@@ -153,6 +170,7 @@ describe("main startup activation", () => {
         __dirname: "/fixture/main",
         process: { env: {}, argv: cli ? ["--baseline-cli-background"] : [] },
         console: { error: errors },
+        URL,
         MAIN_WINDOW_VITE_DEV_SERVER_URL: "https://example.test",
         MAIN_WINDOW_VITE_NAME: "main_window"
       });
@@ -204,6 +222,34 @@ describe("main startup activation", () => {
         expect(schedulerRequest).toHaveBeenLastCalledWith(true);
         const window = windows[0]!;
         expect(window.options.webPreferences?.preload).toBe("/fixture/main/preload.cjs");
+        // The old committed URL remains Main while Settings is loading. A new
+        // native Main request must supersede it instead of reopening Settings.
+        deferredNavigation = true;
+        runInContext('showMainWindow("settings")', context);
+        runInContext('showMainWindow("main")', context);
+        expect(loads.map(({ url }) => url)).toEqual([
+          "https://example.test#/settings",
+          "https://example.test#/main"
+        ]);
+        loads[0]!.fail();
+        loads[1]!.finish();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(errors).not.toHaveBeenCalled();
+        expect(window.currentURL).toBe("https://example.test#/main");
+        runInContext('showMainWindow("settings")', context);
+        runInContext('showMainWindow("settings")', context);
+        expect(loads).toHaveLength(3);
+        loads[2]!.fail();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(errors).toHaveBeenCalledOnce();
+        errors.mockClear();
+        runInContext('showMainWindow("settings")', context);
+        expect(loads).toHaveLength(4);
+        loads[3]!.finish();
+        deferredNavigation = false;
+        await vi.advanceTimersByTimeAsync(0);
+        expect(window.currentURL).toBe("https://example.test#/settings");
+
         window.emit("ready-to-show");
         window.close();
         expect(window.visible).toBe(false);

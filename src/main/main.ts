@@ -54,7 +54,7 @@ declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined;
 declare const MAIN_WINDOW_VITE_NAME: string;
 
 let mainWindow: BrowserWindow | undefined;
-let mainWindowRoute: "main" | "settings" | undefined;
+let mainWindowNavigation: { window: BrowserWindow; route: "main" | "settings" } | undefined;
 let menuWindow: BrowserWindow | undefined;
 let permissionGuideWindow: BrowserWindow | undefined;
 let tray: Tray | undefined;
@@ -315,13 +315,9 @@ function createMainWindow(route: "main" | "settings"): BrowserWindow {
   mainWindow.webContents.once("destroyed", () => releaseNotesRequests.close(notesSenderID));
   mainWindow.on("closed", () => {
     mainWindow = undefined;
-    mainWindowRoute = undefined;
+    mainWindowNavigation = undefined;
   });
-  mainWindow.webContents.on("did-finish-load", () => syncMainWindowRoute(mainWindow));
-  mainWindow.webContents.on("did-navigate-in-page", () => syncMainWindowRoute(mainWindow));
-
-  mainWindowRoute = route;
-  void loadRenderer(mainWindow, route);
+  navigateMainWindow(mainWindow, route);
   mainWindow.once("ready-to-show", () => showWindow(mainWindow));
   return mainWindow;
 }
@@ -615,11 +611,19 @@ function handleMainWindowClose(event: Electron.Event): void {
   }
 }
 
-function syncMainWindowRoute(window?: BrowserWindow): void {
-  const route = mainWindowRouteFromURL(window?.webContents.getURL());
-  if (route) {
-    mainWindowRoute = route;
-  }
+function navigateMainWindow(window: BrowserWindow, route: "main" | "settings"): void {
+  // While a load is pending, getURL() can still describe the previous page.
+  // Remember the latest intent and ignore superseded navigation failures.
+  const navigation = { window, route };
+  mainWindowNavigation = navigation;
+  void loadRenderer(window, route)
+    .catch((error: unknown) => {
+      if (mainWindowNavigation === navigation && mainWindow === window)
+        console.error("Could not open the Baseline window:", error);
+    })
+    .finally(() => {
+      if (mainWindowNavigation === navigation) mainWindowNavigation = undefined;
+    });
 }
 
 function mainWindowRouteFromURL(url?: string): "main" | "settings" | undefined {
@@ -640,11 +644,11 @@ function mainWindowRouteFromURL(url?: string): "main" | "settings" | undefined {
 function showMainWindow(route: "main" | "settings"): void {
   menuWindow?.hide();
   const window = createMainWindow(route);
-  const currentRoute = mainWindowRouteFromURL(window.webContents.getURL()) ?? mainWindowRoute;
-  if (currentRoute !== route) {
-    mainWindowRoute = route;
-    void loadRenderer(window, route);
-  }
+  const currentRoute =
+    mainWindowNavigation?.window === window
+      ? mainWindowNavigation.route
+      : mainWindowRouteFromURL(window.webContents.getURL());
+  if (currentRoute !== route) navigateMainWindow(window, route);
   showWindow(window);
 }
 
