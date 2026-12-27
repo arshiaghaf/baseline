@@ -25,6 +25,7 @@ import { parseCLIArguments } from "../src/cli/arguments";
 import { CLIService } from "../src/main/cliService";
 import { startCLIServer } from "../src/main/cliServer";
 import { sendCLIRequest } from "../src/cli/client";
+import { CLIFrameReader } from "../src/cli/frame";
 import { cliEndpoint, verifyCLIEndpointDirectory } from "../src/cli/endpoint";
 
 const cleanups: (() => Promise<unknown>)[] = [];
@@ -760,6 +761,41 @@ describe("private local IPC", () => {
     expect(f.store.performHomebrewUpdate).not.toHaveBeenCalled();
     expect(f.store.performCLIAppHandoff).not.toHaveBeenCalled();
   });
+  it("returns every title in a list larger than a single socket read", async () => {
+    const f = await setup();
+    const apps = Array.from({ length: 2048 }, (_, i) => ({
+      ...f.snapshot.apps[0]!,
+      id: `/Applications/Fixture ${i}.app`,
+      displayName: `示例 ${i}`
+    }));
+    f.snapshot.apps = apps;
+    const response = await sendCLIRequest(f.profile, req("list"));
+    expect(response.ok).toBe(true);
+    const listed = data<{ targets: { kind: string; name: string }[] }>(response).targets.filter(
+      (target) => target.kind === "app"
+    );
+    expect(listed.map((target) => target.name).sort()).toEqual(
+      apps.map((app) => app.displayName).sort()
+    );
+  });
+
+  it("keeps split UTF-8 bytes and counts the newline against the frame limit", () => {
+    const payload = Buffer.from("犬".repeat(1000));
+    const reader = new CLIFrameReader(payload.length + 1);
+    const tooSmall = new CLIFrameReader(payload.length);
+    for (let offset = 0; offset < payload.length; offset += 7) {
+      const chunk = payload.subarray(offset, offset + 7);
+      expect(reader.append(chunk).kind).toBe("pending");
+      expect(tooSmall.append(chunk).kind).toBe("pending");
+    }
+    expect(reader.append(Buffer.from("\n"))).toEqual({
+      kind: "complete",
+      bytes: payload,
+      trailing: false
+    });
+    expect(tooSmall.append(Buffer.from("\n")).kind).toBe("oversized");
+  });
+
   it("uses private sockets and survives repeated clients, fragmented JSON and invalid frames", async () => {
     const f = await setup();
     expect((await lstat(f.endpoint.directory)).mode & 0o777).toBe(0o700);

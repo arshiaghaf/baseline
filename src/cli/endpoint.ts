@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 
 export const cliRequestByteLimit = 64 * 1024;
+export const cliResponseByteLimit = 16 * 1024 * 1024;
 
 export function cliUserData(): string {
   return (
