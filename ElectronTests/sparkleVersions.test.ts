@@ -170,6 +170,13 @@ describe("Sparkle version representations", () => {
     });
   });
 
+  it("keeps the first publisher entry when equally eligible releases tie", () => {
+    const entries = [release("first", "201", "2.0"), release("second", "201", "2.0")];
+    expect(client.parseAppcast(feed(entries.join("")), version("1.0"))?.updateURL).toBe(
+      "https://example.com/first.zip"
+    );
+  });
+
   it.each(feedOrders)(
     "orders the entire mixed-version pool by builds for permutation %j",
     (...order) => {

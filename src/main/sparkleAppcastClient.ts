@@ -190,19 +190,19 @@ function selectUpdate(
   host: SparkleHost,
   options: SparkleSelectionOptions
 ): SparkleLookupResult | undefined {
+  const localMarketing = sparkleMarketingVersion(localVersion, localBuildVersion);
   const candidates = decoded.filter(
     (candidate) =>
       isEligible(candidate.item, host, options) &&
-      isSparkleVersionNewer(
-        candidate,
-        sparkleMarketingVersion(localVersion, localBuildVersion),
-        localBuildVersion
-      )
+      isSparkleVersionNewer(candidate, localMarketing, localBuildVersion)
   );
   // Use one comparison domain for the entire pool: switching between
-  // marketing and machine versions per pair can produce a cyclic sort.
+  // marketing and machine versions per pair can produce a cyclic ordering.
   const useBuildOrder = candidates.some((candidate) => !candidate.hasMarketingVersion);
-  const best = candidates.sort((lhs, rhs) => -compareAppcastItems(lhs, rhs, useBuildOrder))[0];
+  let best: AppcastCandidate | undefined;
+  for (const candidate of candidates) {
+    if (!best || compareAppcastItems(candidate, best, useBuildOrder) > 0) best = candidate;
+  }
 
   if (!best) {
     return undefined;
