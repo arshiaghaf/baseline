@@ -470,6 +470,11 @@ function createMenuWindow(): BrowserWindow {
   });
 
   const window = menuWindow;
+  // A crashed renderer can leave its native panel alive. Discard it just as
+  // we do for a failed initial load; only reopen when the user clicks again.
+  window.webContents.once("render-process-gone", () => {
+    if (menuWindow === window && !window.isDestroyed()) window.destroy();
+  });
   void loadRenderer(window, "menubar").catch((error: unknown) => {
     if (menuWindow !== window) return;
     console.error("Could not open the Baseline menu bar:", error);

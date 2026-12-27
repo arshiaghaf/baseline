@@ -55,6 +55,7 @@ describe("main startup activation", () => {
       const loads: { url: string; finish: () => void; fail: () => void }[] = [];
       class FakeWindow extends EventEmitter {
         visible = false;
+        destroyed = false;
         currentURL = "";
         webContents = Object.assign(new EventEmitter(), { getURL: () => this.currentURL });
         constructor(readonly options: { webPreferences?: { preload?: string } }) {
@@ -88,7 +89,11 @@ describe("main startup activation", () => {
         hide() {
           this.visible = false;
         }
+        isDestroyed() {
+          return this.destroyed;
+        }
         destroy() {
+          this.destroyed = true;
           this.webContents.emit("destroyed");
           this.emit("closed");
         }
@@ -314,8 +319,16 @@ describe("main startup activation", () => {
         expect(runInContext("menuWindow", context)).toBeUndefined();
         const replacement = runInContext("createMenuWindow()", context);
         expect(replacement).not.toBe(trayWindow);
-        replacement.destroy();
-        loads[5]!.fail();
+        loads[5]!.finish();
+        await vi.advanceTimersByTimeAsync(0);
+        // The initial load succeeded; losing the renderer later must also let
+        // the next tray click create a usable window without restarting Baseline.
+        replacement.webContents.emit("render-process-gone", {}, { reason: "crashed", exitCode: 1 });
+        expect(runInContext("menuWindow", context)).toBeUndefined();
+        const recovered = runInContext("createMenuWindow()", context);
+        expect(recovered).not.toBe(replacement);
+        recovered.destroy();
+        loads[6]!.fail();
         await vi.advanceTimersByTimeAsync(0);
         expect(errors).toHaveBeenCalledTimes(outcome === "reject" ? 2 : 1);
       } finally {
