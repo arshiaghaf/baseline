@@ -259,27 +259,30 @@ describe("Sparkle refresh metadata reuse", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it("honors Retry-After without retaining a failed refresh response", async () => {
-    const fetchMock = vi.fn(
-      async () => new Response("Paused", { status: 429, headers: { "Retry-After": "60" } })
-    );
-    vi.stubGlobal("fetch", fetchMock);
-    const client = new SparkleAppcastClient();
-    const refresh = options();
-    expect(await paced(client.lookupOutcome(feedURL, version("1"), undefined, refresh))).toEqual({
-      type: "transientFailure"
-    });
-    expect(await paced(client.lookupOutcome(feedURL, version("1"), undefined, refresh))).toEqual({
-      type: "transientFailure"
-    });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    fetchMock.mockImplementation(async () => new Response(feed()));
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(await client.lookupOutcome(feedURL, version("1"), undefined, refresh)).toMatchObject({
-      providerFound: true
-    });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-  });
+  it.each([429, 503])(
+    "honors Retry-After without retaining a failed refresh response (%i)",
+    async (status) => {
+      const fetchMock = vi.fn(
+        async () => new Response("Paused", { status, headers: { "Retry-After": "60" } })
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      const client = new SparkleAppcastClient();
+      const refresh = options();
+      expect(await paced(client.lookupOutcome(feedURL, version("1"), undefined, refresh))).toEqual({
+        type: "transientFailure"
+      });
+      expect(await paced(client.lookupOutcome(feedURL, version("1"), undefined, refresh))).toEqual({
+        type: "transientFailure"
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      fetchMock.mockImplementation(async () => new Response(feed()));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(await client.lookupOutcome(feedURL, version("1"), undefined, refresh)).toMatchObject({
+        providerFound: true
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    }
+  );
 
   it("does not serve retained metadata to an aborted refresh", async () => {
     const fetchMock = vi.fn(async () => new Response(feed()));

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { readResponseBody } from "./readResponseBody";
+import { readLookupResponse } from "./readResponseBody";
 import { XMLParser } from "fast-xml-parser";
 import type { SparkleLookupResult } from "../shared/domain";
 import { byteLimits, isAllowedFeedURL, sanitizeExternalURL } from "../shared/security";
@@ -103,13 +103,11 @@ export class SparkleAppcastClient {
             const response = await fetch(feedURL, {
               signal: AbortSignal.any([signal, AbortSignal.timeout(8000)])
             });
-            if (!response.ok) {
-              if (response.status === 429)
-                this.cache.backoff(feedURL, response.headers.get("retry-after"));
-              await response.body?.cancel();
-              throw new Error("Appcast unavailable");
-            }
-            const data = await readResponseBody(response, byteLimits.sparkleAppcastMaxBytes);
+            const data = await readLookupResponse(
+              response,
+              byteLimits.sparkleAppcastMaxBytes,
+              (retryAfter) => this.cache.backoff(feedURL, retryAfter)
+            );
             this.decodeMetadata(data);
             return data;
           },

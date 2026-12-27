@@ -544,16 +544,22 @@ describe("App Store batching and lifecycle", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
-  it("honors a batch Retry-After without making fallback requests", async () => {
-    const fetch = vi.fn(
-      async () => new Response(null, { status: 429, headers: { "retry-after": "60" } })
-    );
-    vi.stubGlobal("fetch", fetch);
-    expect(
-      await new AppStoreLookupClient().lookupOutcomes([request(1), request(2)], { force: true })
-    ).toEqual([{ type: "transientFailure" }, { type: "transientFailure" }]);
-    expect(fetch).toHaveBeenCalledTimes(1);
-  });
+  it.each([429, 503])(
+    "honors a batch Retry-After without making fallback requests (%i)",
+    async (status) => {
+      vi.useFakeTimers();
+      const fetch = vi.fn(
+        async () => new Response(null, { status, headers: { "retry-after": "60" } })
+      );
+      vi.stubGlobal("fetch", fetch);
+      expect(
+        await settle(
+          new AppStoreLookupClient().lookupOutcomes([request(1), request(2)], { force: true })
+        )
+      ).toEqual([{ type: "transientFailure" }, { type: "transientFailure" }]);
+      expect(fetch).toHaveBeenCalledTimes(1);
+    }
+  );
 
   it("honors a late 429 with independent batches already queued and in flight", async () => {
     vi.useFakeTimers();

@@ -1,6 +1,21 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
+/** Error responses release the connection; explicitly unavailable hosts share their retry deadline. */
+export async function readLookupResponse(
+  response: Response,
+  maxBytes: number,
+  backoff: (retryAfter: string | null) => void
+): Promise<Buffer> {
+  if (response.ok) return readResponseBody(response, maxBytes);
+  const retryAfter = response.headers.get("retry-after");
+  if (response.status === 429 || (response.status === 503 && retryAfter !== null)) {
+    backoff(retryAfter);
+  }
+  await response.body?.cancel();
+  throw new Error("Lookup unavailable");
+}
+
 /** Bound both declared and streamed provider data before retaining it in memory. */
 export async function readResponseBody(response: Response, maxBytes: number): Promise<Buffer> {
   const length = response.headers.get("content-length");
