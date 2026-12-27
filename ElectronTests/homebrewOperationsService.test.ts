@@ -256,6 +256,28 @@ describe("HomebrewOperationsService", () => {
     }
   );
 
+  it("does not credit the formula named cask when Homebrew reports it is already installed", async () => {
+    const item = formula({
+      id: "formula:cask",
+      token: "cask",
+      formulaIdentity: { name: "cask", fullName: "cask", tap: "homebrew/core", oldNames: [] }
+    });
+    const h = harness(async (args) => ({
+      success: true,
+      status: 0,
+      output: args[0] === "upgrade" ? "Warning: cask 0.9.1 already installed" : ""
+    }));
+    h.setState({ homebrewItems: [item] });
+    try {
+      await h.service.performHomebrewUpdateAll();
+      expect(h.stats).not.toHaveBeenCalled();
+      expect(h.state.homebrewUpdatedPendingRefreshItemIDs).toEqual([]);
+      expect(h.refresh).toHaveBeenCalledOnce();
+    } finally {
+      h.service.dispose();
+    }
+  });
+
   it("only patches changed package progress when command output repeats or is replayed", async () => {
     const lines = [
       ...Array<string>(64).fill("Downloading example"),
