@@ -114,6 +114,7 @@ export function SearchPalette({
   const dialogRef = useRef<HTMLElement>(null);
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
       if (event.key === "Escape") {
         if (hasOpenNestedMenu(dialogRef.current)) {
           return;

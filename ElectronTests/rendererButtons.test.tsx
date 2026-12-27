@@ -5390,6 +5390,22 @@ it("ignores search failures after an authoritative edit from another renderer", 
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
+it("lets the input method handle Escape and Tab before applying palette shortcuts", () => {
+  render(<Dashboard compact={false} onOpenSettings={() => {}} snapshot={snapshot()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  const input = screen.getByRole("textbox");
+  fireEvent.compositionStart(input);
+  fireEvent.change(input, { target: { value: "に" } });
+  for (const key of ["Tab", "Escape"]) {
+    expect(fireEvent.keyDown(input, { key, isComposing: true })).toBe(true);
+    expect(screen.getByRole("dialog", { name: "Search" })).toBeVisible();
+    expect(window.baseline.setSearchText).not.toHaveBeenCalled();
+  }
+  fireEvent.compositionEnd(input, { data: "日", target: { value: "日" } });
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(screen.queryByRole("dialog", { name: "Search" })).not.toBeInTheDocument();
+});
+
 it("finishes a composing query before closing the palette and can edit after reopening", () => {
   render(<Dashboard compact={false} onOpenSettings={() => {}} snapshot={snapshot()} />);
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
