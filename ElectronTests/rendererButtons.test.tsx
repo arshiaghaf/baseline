@@ -223,6 +223,7 @@ function installBaselineMock() {
     removeDirectory: vi.fn(),
     copyOperationFailure: vi.fn(async () => true),
     copyDiagnostics: vi.fn(),
+    onMenuPanelMeasure: vi.fn(() => () => undefined),
     setMenuPanelHeight: vi.fn(async () => {}),
     showMainWindow: vi.fn(),
     showSettings: vi.fn(),

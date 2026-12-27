@@ -59,7 +59,7 @@ export function useMenuPanelHeight(compact: boolean, ref: RefObject<HTMLElement 
       }
       return natural;
     };
-    const measure = () => {
+    const report = (opening?: number, force = false) => {
       // Measure the intrinsic children, not their scroll viewports: those would
       // echo the current native window height back as new content.
       const cssWidth = shell.getBoundingClientRect().width;
@@ -69,14 +69,21 @@ export function useMenuPanelHeight(compact: boolean, ref: RefObject<HTMLElement 
       const scale = width / cssWidth;
       const natural = naturalHeight(menuPanelMaximumHeight / scale);
       const height = Math.min(menuPanelMaximumHeight, Math.ceil(natural * scale));
-      if (height > 0 && (height !== lastHeight || width !== lastWidth)) {
+      if (
+        height > 0 &&
+        (force || opening !== undefined || height !== lastHeight || width !== lastWidth)
+      ) {
         lastHeight = height;
         lastWidth = width;
-        void window.baseline.setMenuPanelHeight(height, width).catch(() => {
+        void window.baseline.setMenuPanelHeight(height, width, opening).catch(() => {
           // The native panel may already have been destroyed during teardown.
         });
       }
     };
+    const measure = () => report();
+    // A warm opening needs live geometry, even if no observer fired since the
+    // last DOM commit, or the last delivered size happens to be identical.
+    const unsubscribe = window.baseline.onMenuPanelMeasure(report);
     const layout = new ResizeObserver(measure);
     [header, body, notices].forEach((element) => layout.observe(element));
     // Portaled overlays do not contribute to the natural flow. Ignore DOM
@@ -100,13 +107,18 @@ export function useMenuPanelHeight(compact: boolean, ref: RefObject<HTMLElement 
     // observer notification (or skip the latter entirely). In particular,
     // a width-only change must refresh the width-keyed native cache.
     window.addEventListener("resize", measure);
-    document.addEventListener("visibilitychange", measure);
+    // If an opening timed out (including during a display switch), the
+    // native panel may have fallen back to loading size despite the last
+    // ordinary report. Replay current dimensions without requiring a change.
+    const onVisibility = () => report(undefined, !document.hidden);
+    document.addEventListener("visibilitychange", onVisibility);
     measure();
     return () => {
+      unsubscribe();
       layout.disconnect();
       overlays.disconnect();
       window.removeEventListener("resize", measure);
-      document.removeEventListener("visibilitychange", measure);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [compact, ref]);
 }

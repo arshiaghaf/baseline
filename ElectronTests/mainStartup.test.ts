@@ -58,7 +58,10 @@ describe("main startup activation", () => {
         visible = false;
         destroyed = false;
         currentURL = "";
-        webContents = Object.assign(new EventEmitter(), { getURL: () => this.currentURL });
+        webContents = Object.assign(new EventEmitter(), {
+          getURL: () => this.currentURL,
+          send: vi.fn()
+        });
         constructor(readonly options: { webPreferences?: { preload?: string } }) {
           super();
           windows.push(this);
@@ -194,7 +197,7 @@ describe("main startup activation", () => {
         "./appMetadata": { appMetadata: () => ({ version: "1", buildNumber: "1" }) },
         "../shared/diagnostics": {},
         "./trayStatus": {},
-        "../shared/ipc": {},
+        "../shared/ipc": { ipcChannels: { menuPanelMeasure: "baseline:menuPanelMeasure" } },
         "../shared/security": {},
         "./persistence": {
           SnapshotPersistence: class {
@@ -213,6 +216,8 @@ describe("main startup activation", () => {
       };
       const errors = vi.fn();
       const context = createContext({
+        setTimeout: (...args: Parameters<typeof setTimeout>) => setTimeout(...args),
+        clearTimeout: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
         exports: {},
         require: (name: string) => {
           if (!(name in modules)) throw new Error(`Unexpected startup import: ${name}`);
@@ -359,21 +364,33 @@ describe("main startup activation", () => {
         expect(replacement.getBounds()).toEqual({ x: 98, y: 65, width: 440, height: 320 });
         runInContext("updateMenuPanelHeight(560,440)", context);
         expect(replacement.getBounds()).toEqual({ x: 98, y: 0, width: 440, height: 500 });
-        runInContext(
-          "toggleMenuWindow(); updateMenuPanelHeight(177,440); toggleMenuWindow()",
-          context
-        );
+        runInContext("toggleMenuWindow(); toggleMenuWindow()", context);
+        expect(replacement.isVisible()).toBe(false);
+        const cancelled = replacement.webContents.send.mock.lastCall![1];
+        // Double click cancels a pending open. Its late response must neither
+        // present that panel nor satisfy the next opening.
+        runInContext("toggleMenuWindow(); toggleMenuWindow()", context);
+        runInContext(`updateMenuPanelHeight(400,440,${cancelled})`, context);
+        expect(replacement.isVisible()).toBe(false);
+        const opening = replacement.webContents.send.mock.lastCall![1];
+        runInContext(`updateMenuPanelHeight(177,440,${opening})`, context);
+        expect(replacement.isVisible()).toBe(true);
         expect(replacement.getBounds()).toEqual({ x: 170, y: 24, width: 440, height: 177 });
         runInContext("toggleMenuWindow()", context);
         workWidth = 350;
         runInContext(
-          "toggleMenuWindow(); updateMenuPanelHeight(460,350); toggleMenuWindow()",
+          "toggleMenuWindow(); updateMenuPanelHeight(460,350,menuOpening); toggleMenuWindow()",
           context
         );
         workWidth = 800;
         runInContext("toggleMenuWindow(); updateMenuPanelHeight(460,350)", context);
+        await vi.advanceTimersByTimeAsync(80);
+        expect(replacement.isVisible()).toBe(true);
         expect(replacement.getBounds().height).toBe(72);
-        runInContext("updateMenuPanelHeight(142,440); tray = undefined", context);
+        runInContext(
+          "updateMenuPanelHeight(142,440,menuOpening); updateMenuPanelHeight(99,440); tray = undefined",
+          context
+        );
         expect(replacement.getBounds().height).toBe(142);
         // The initial load succeeded; losing the renderer later must also let
         // the next tray click create a usable window without restarting Baseline.

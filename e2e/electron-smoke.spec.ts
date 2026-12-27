@@ -91,6 +91,7 @@ const expectedBaselineAPI = [
   "getSnapshot",
   "getToolStatus",
   "installHomebrewItem",
+  "onMenuPanelMeasure",
   "onSnapshotChanged",
   "onSnapshotProgress",
   "openApp",
@@ -873,6 +874,15 @@ test("fits menu panel content on opening, grows without focus loss, and shrinks 
       .nativeTrayProbe!.tray!;
     tray.emit("click");
   });
+  await expect
+    .poll(() =>
+      application.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()
+          .find((window) => window.webContents.getURL().endsWith("#/menubar"))!
+          .isVisible()
+      )
+    )
+    .toBe(true);
   await expect.poll(async () => (await compactBounds()).height).toBeLessThan(cap);
   await expect
     .poll(() =>

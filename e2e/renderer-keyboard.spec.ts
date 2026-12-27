@@ -110,6 +110,7 @@ async function withKeyboardFixture(
     const record = (name) => ipcRenderer.invoke('fixture:intent', name);
     contextBridge.exposeInMainWorld('baseline', {
       getSnapshot: async () => snapshot,
+      onMenuPanelMeasure: () => () => {},
       setMenuPanelHeight: (height, width) => ipcRenderer.invoke('fixture:menu-height', height, width),
       getAppMetadata: async () => ({ version: '0.0.0', displayVersion: 'Fixture' }),
       onSnapshotChanged: (listener) => { receive = listener; return () => {}; },

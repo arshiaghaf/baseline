@@ -6,7 +6,6 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import electronEntrypoints from "../build-support/electron-entrypoints.json";
-import type { BaselineAPI } from "../src/shared/ipc";
 import { ipcChannels } from "../src/shared/ipc";
 import type { ReleaseNotesResult } from "../src/shared/releaseNotes";
 import { backendIpcRegistrar } from "../src/main/backendIpc";
@@ -122,9 +121,14 @@ async function start(): Promise<void> {
     if (!isTrustedBackendSender(event, [window.webContents], documentURL))
       throw new Error("Untrusted preview caller");
   });
-  type Method = Exclude<keyof BaselineAPI, "onSnapshotChanged" | "onSnapshotProgress">;
+  type Method = Parameters<typeof handle>[0];
   for (const method of Object.keys(ipcChannels) as Array<keyof typeof ipcChannels>) {
-    if (method === "snapshotChanged" || method === "snapshotProgress") continue;
+    if (
+      method === "snapshotChanged" ||
+      method === "snapshotProgress" ||
+      method === "menuPanelMeasure"
+    )
+      continue;
     handle(method as Method, async (event, ...args: unknown[]) => {
       switch (method) {
         case "getSnapshot":

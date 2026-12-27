@@ -55,6 +55,7 @@ export const ipcChannels = {
   showMainWindow: "baseline:showMainWindow",
   showSettings: "baseline:showSettings",
   snapshotChanged: "baseline:snapshotChanged",
+  menuPanelMeasure: "baseline:menuPanelMeasure",
   snapshotProgress: "baseline:snapshotProgress"
 } as const;
 
@@ -115,7 +116,8 @@ export type BaselineAPI = {
   removeDirectory(path: string): Promise<void>;
   copyOperationFailure(id: string, attemptID: string): Promise<boolean>;
   copyDiagnostics(): Promise<void>;
-  setMenuPanelHeight(height: number, width: number): Promise<void>;
+  onMenuPanelMeasure(callback: (opening: number) => void): () => void;
+  setMenuPanelHeight(height: number, width: number, opening?: number): Promise<void>;
   showMainWindow(): Promise<void>;
   showSettings(): Promise<void>;
   onSnapshotChanged(callback: (snapshot: BaselineSnapshot) => void): () => void;

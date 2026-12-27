@@ -13,7 +13,10 @@ import {
   type ValueValidator
 } from "./preferenceValidation";
 
-type InvokeMethod = Exclude<keyof BaselineAPI, "onSnapshotChanged" | "onSnapshotProgress">;
+type InvokeMethod = Exclude<
+  keyof BaselineAPI,
+  "onSnapshotChanged" | "onSnapshotProgress" | "onMenuPanelMeasure"
+>;
 const optional =
   (validate: ValueValidator): ValueValidator =>
   (value) =>
@@ -106,7 +109,8 @@ const argumentValidators: Record<InvokeMethod, ValueValidator[]> = {
       value > 0 &&
       value <= menuPanelMaximumHeight,
     (value) =>
-      typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= 16384
+      typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= 16384,
+    optional((value) => typeof value === "number" && Number.isSafeInteger(value) && value > 0)
   ],
   showMainWindow: [],
   showSettings: []

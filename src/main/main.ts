@@ -83,6 +83,8 @@ let profileStatsVerificationStarted = false;
 // shell even with both lists collapsed. A cold opening therefore only grows.
 const menuWindowLoadingSize = { width: 440, height: 72 };
 let latestMenuMeasurement: { width: number; height: number } | undefined;
+let menuOpening = 0;
+let pendingMenuOpen: ReturnType<typeof setTimeout> | undefined;
 let openMenuHeight = menuWindowLoadingSize.height;
 
 const trayRefreshIconDataURL =
@@ -470,6 +472,7 @@ function createMenuWindow(): BrowserWindow {
   menuWindow.on("closed", () => {
     screen.removeListener("display-metrics-changed", handleMenuDisplayMetrics);
     screen.removeListener("display-removed", fitMenuWindow);
+    cancelMenuOpening();
     menuWindow = undefined;
     latestMenuMeasurement = undefined;
     openMenuHeight = menuWindowLoadingSize.height;
@@ -522,7 +525,7 @@ function createTray(): void {
   tray.setToolTip("Baseline");
   tray.on("click", toggleMenuWindow);
   tray.on("right-click", () => {
-    menuWindow?.hide();
+    hideMenuWindow();
     tray?.popUpContextMenu(createTrayContextMenu());
   });
 }
@@ -603,10 +606,41 @@ function toggleMenuWindow(): void {
     return;
   }
   const window = createMenuWindow();
-  if (window.isVisible()) {
-    window.hide();
+  if (window.isVisible() || pendingMenuOpen !== undefined) {
+    hideMenuWindow();
     return;
   }
+  ++menuOpening;
+  if (latestMenuMeasurement) {
+    positionMenuWindow(true);
+    // Get a fresh layout at the target display width *before* showing. The
+    // last observer delivery may predate a DOM update immediately before hide.
+    pendingMenuOpen = setTimeout(() => {
+      cancelMenuOpening();
+      // A stalled renderer must not hold a tray click hostage. Start small;
+      // a late reply for this opening can grow normally, never shrink.
+      latestMenuMeasurement = undefined;
+      showMeasuredMenuWindow();
+    }, 80);
+    window.webContents.send(ipcChannels.menuPanelMeasure, menuOpening);
+    return;
+  }
+  showMeasuredMenuWindow();
+}
+
+function cancelMenuOpening(): void {
+  clearTimeout(pendingMenuOpen);
+  pendingMenuOpen = undefined;
+}
+
+function hideMenuWindow(): void {
+  cancelMenuOpening();
+  menuWindow?.hide();
+}
+
+function showMeasuredMenuWindow(): void {
+  const window = menuWindow;
+  if (!tray || !window || window.isDestroyed() || isQuitting || quitTask) return;
   positionMenuWindow(true);
   window.setAlwaysOnTop(true, "pop-up-menu");
   window.show();
@@ -650,12 +684,18 @@ function positionMenuWindow(opening: boolean): void {
   );
 }
 
-function updateMenuPanelHeight(height: number, width: number): void {
+function updateMenuPanelHeight(height: number, width: number, opening?: number): void {
+  if (opening !== undefined && opening !== menuOpening) return;
   if (!menuWindow || menuWindow.isDestroyed()) return;
   const bounds = menuWindow.getBounds();
   // A previous monitor's wrapped content can arrive after a display switch.
   if (bounds.width !== width) return;
   latestMenuMeasurement = { height, width };
+  if (opening !== undefined && pendingMenuOpen !== undefined) {
+    cancelMenuOpening();
+    showMeasuredMenuWindow();
+    return;
+  }
   if (!menuWindow.isVisible() || height <= openMenuHeight) return;
   openMenuHeight = height;
   const area = screen.getDisplayMatching(bounds).workArea;
@@ -668,7 +708,7 @@ function updateMenuPanelHeight(height: number, width: number): void {
 
 function hideMenuWindowForNativeDismissal(): void {
   if (!isDevelopment) {
-    menuWindow?.hide();
+    hideMenuWindow();
   }
 }
 
@@ -710,7 +750,7 @@ function mainWindowRouteFromURL(url?: string): "main" | "settings" | undefined {
 }
 
 function showMainWindow(route: "main" | "settings"): void {
-  menuWindow?.hide();
+  hideMenuWindow();
   const window = createMainWindow(route);
   const currentRoute =
     mainWindowNavigation?.window === window
@@ -916,8 +956,8 @@ function wireIpc(): void {
         store.getCatalogueDiagnostics()
     );
   });
-  handle("setMenuPanelHeight", (event, height, width) => {
-    if (event.sender === menuWindow?.webContents) updateMenuPanelHeight(height, width);
+  handle("setMenuPanelHeight", (event, height, width, opening) => {
+    if (event.sender === menuWindow?.webContents) updateMenuPanelHeight(height, width, opening);
   });
   handle("showMainWindow", () => showMainWindow("main"));
   handle("showSettings", () => showMainWindow("settings"));
