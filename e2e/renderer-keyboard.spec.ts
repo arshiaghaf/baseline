@@ -224,6 +224,7 @@ for (const route of ["main", "menubar"] as const) {
           }
         ]
       });
+      await expect(page.getByText("Example", { exact: true })).toHaveCount(0);
       await page.getByRole("button", { name: "Search", exact: true }).click();
       await page.getByRole("textbox").fill("org.example.desktop");
       const results = route === "main" ? page.getByRole("dialog", { name: "Search" }) : page;
@@ -236,12 +237,14 @@ for (const route of ["main", "menubar"] as const) {
 
 test("desktop search returns focus after an update disappears while the palette is open", async () => {
   await withKeyboardFixture("main", async (page, _intents, publish) => {
-    const previous = page.getByRole("button", { name: "Update", exact: true });
+    const previous = page.locator("button.update-action-button").filter({ hasText: /^Update$/ });
+    await expect(previous).toBeVisible();
     await previous.focus();
     await page.keyboard.press("Meta+k");
     await expect(page.getByRole("textbox")).toBeFocused();
     await publish({ updates: [], homebrewItems: [] });
     // The app remains installed, but its prior update action is no longer mounted.
+    // Use a DOM locator (including inert nodes) so this cannot pass before IPC publishes the removal.
     await expect(previous).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name: "Search", exact: true })).toBeFocused();
