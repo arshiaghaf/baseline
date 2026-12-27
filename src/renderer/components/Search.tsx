@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import type { SearchDraft } from "../hooks/useSearchDraft";
-import React, { useEffect, useId, useRef } from "react";
+import React, { useEffect, useEffectEvent, useId, useRef } from "react";
 import { Search, X } from "lucide-react";
 import type { BaselineSnapshot } from "../../shared/domain";
 import { toolbarIconStrokeWidth } from "../constants";
@@ -25,6 +25,7 @@ export function ToolbarSearch({
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
+  const dismissSearch = useEffectEvent(() => onClose());
 
   useEffect(() => {
     if (open) {
@@ -38,16 +39,22 @@ export function ToolbarSearch({
       return undefined;
     }
 
+    let dismissTimer: number | undefined;
     const handleClick = (event: MouseEvent) => {
       const target = event.target;
       if (target instanceof Node && !rootRef.current?.contains(target)) {
-        window.setTimeout(onClose, 0);
+        window.clearTimeout(dismissTimer);
+        dismissTimer = window.setTimeout(() => dismissSearch(), 0);
       }
     };
 
     document.addEventListener("click", handleClick);
-    return () => document.removeEventListener("click", handleClick);
-  }, [onClose, open]);
+    return () => {
+      document.removeEventListener("click", handleClick);
+      // Do not let a deferred outside click dismiss a subsequent opening.
+      window.clearTimeout(dismissTimer);
+    };
+  }, [open]);
 
   const clearSearch = () => {
     searchDraft.change("");
