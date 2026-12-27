@@ -2160,6 +2160,53 @@ describe("renderer button parity", () => {
     expect(window.baseline.setSearchText).not.toHaveBeenCalled();
   });
 
+  it("closes compact search on Escape, restoring focus and preserving the query", () => {
+    render(
+      <Dashboard
+        compact
+        onOpenSettings={() => undefined}
+        snapshot={snapshot({ searchText: "example" })}
+      />
+    );
+
+    const input = screen.getByRole("textbox", { name: "Search" });
+    const trigger = screen.getByRole("button", { name: "Close Search" });
+    expect(input).toHaveFocus();
+    fireEvent.keyDown(input, { key: "Escape", isComposing: true });
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(input).toHaveFocus();
+
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(trigger).toHaveFocus();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+
+    fireEvent.click(trigger);
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("example");
+    expect(window.baseline.setSearchText).not.toHaveBeenCalled();
+  });
+
+  it("lets Escape dismiss an open row menu before the compact search", () => {
+    render(
+      <Dashboard
+        compact
+        onOpenSettings={() => undefined}
+        snapshot={snapshot({ searchText: "example" })}
+      />
+    );
+    const input = screen.getByRole("textbox", { name: "Search" });
+    const trigger = screen.getByRole("button", { name: "Close Search" });
+    const actions = screen.getByRole("button", { name: "Actions" });
+    fireEvent.click(actions, { detail: 1 });
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    expect(input).toHaveFocus();
+
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+  });
+
   it("opens compact toolbar search and collapses it on outside click without clearing text", async () => {
     render(
       <Dashboard

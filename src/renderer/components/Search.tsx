@@ -24,6 +24,7 @@ export function ToolbarSearch({
   const fieldID = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (open) {
@@ -58,6 +59,21 @@ export function ToolbarSearch({
       ref={rootRef}
       className={open ? "toolbar-search open" : "toolbar-search"}
       onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        if (
+          !open ||
+          event.key !== "Escape" ||
+          event.nativeEvent.isComposing ||
+          event.defaultPrevented ||
+          event.currentTarget.closest("[inert]") ||
+          hasOpenNestedMenu(event.currentTarget.closest(".app-shell"))
+        )
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+        toggleRef.current?.focus();
+      }}
     >
       <div id={fieldID} className="toolbar-search-field" inert={!open} aria-hidden={!open}>
         <input
@@ -91,6 +107,7 @@ export function ToolbarSearch({
         ) : null}
       </div>
       <button
+        ref={toggleRef}
         className="toolbar-button"
         onClick={onToggle}
         aria-expanded={open}
