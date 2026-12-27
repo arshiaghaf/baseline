@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { describe, expect, it, vi } from "vitest";
+import { trayUpdateTitle } from "../src/main/trayStatus";
 import { CLIService } from "../src/main/cliService";
 import {
   defaultPersistedSnapshot,
@@ -183,3 +184,32 @@ if (process.env.BASELINE_CLI_BENCHMARK === "1") {
     }
   }, 30_000);
 }
+
+describe("tray inventory projection", () => {
+  it("counts a mixed inventory without rescanning apps and casks for each update", () => {
+    const { snapshot } = fixture(1000);
+    let tokenReads = 0;
+    let appIDReads = 0;
+    for (const item of snapshot.homebrewItems) {
+      const token = item.token;
+      Object.defineProperty(item, "token", {
+        get: () => {
+          tokenReads++;
+          return token;
+        }
+      });
+    }
+    for (const app of snapshot.apps) {
+      const id = app.id;
+      Object.defineProperty(app, "id", {
+        get: () => {
+          appIDReads++;
+          return id;
+        }
+      });
+    }
+    expect(trayUpdateTitle(snapshot)).toBe("500\u2009↓");
+    expect(tokenReads).toBeLessThanOrEqual(2 * snapshot.homebrewItems.length);
+    expect(appIDReads).toBeLessThanOrEqual(3 * snapshot.apps.length);
+  });
+});

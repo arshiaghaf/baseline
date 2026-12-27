@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { createHash, randomUUID } from "node:crypto";
-import type { BaselineSnapshot, HomebrewManagedItem, UpdateRecord } from "../shared/domain";
+import type { BaselineSnapshot, UpdateRecord } from "../shared/domain";
+import { indexHomebrewCasksByToken } from "../shared/homebrewAppLinking";
 import { homebrewCommandToken } from "../shared/homebrewIdentity";
 import { compareVersions } from "../shared/version";
 import { renderDiagnostics } from "../shared/diagnostics";
@@ -247,12 +248,7 @@ export class CLIService {
     for (const update of s.updates) {
       if (!updates.has(update.appID)) updates.set(update.appID, update);
     }
-    const casks = new Map<string, HomebrewManagedItem>();
-    for (const item of s.homebrewItems) {
-      if (item.kind !== "cask") continue;
-      const token = item.token.toLowerCase();
-      if (!casks.has(token)) casks.set(token, item);
-    }
+    let casks: ReturnType<typeof indexHomebrewCasksByToken> | undefined;
     const ignoredApps = new Set(s.ignoredIDs);
     const ignoredPackages = new Set(s.ignoredHomebrewItemIDs);
     const apps: CLITarget[] = s.apps.map((app) => {
@@ -261,7 +257,9 @@ export class CLIService {
       const self = app.bundleIdentifier?.toLowerCase() === "com.arshiaghaf.baseline";
       const selectedCask =
         update?.source === "homebrew" && update.homebrewToken !== undefined
-          ? casks.get(update.homebrewToken.toLowerCase())
+          ? (casks ??= indexHomebrewCasksByToken(s.homebrewItems)).get(
+              update.homebrewToken.toLowerCase()
+            )
           : undefined;
       const pinned = selectedCask?.pinned === true;
       const ignoredRoute = Boolean(selectedCask && ignoredPackages.has(selectedCask.id));
