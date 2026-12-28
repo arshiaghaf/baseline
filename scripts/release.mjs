@@ -75,8 +75,7 @@ function requireNewVersion() {
   const prior = latest();
   assert.equal(prior.draft, false);
   assert.equal(prior.prerelease, false);
-  const priorCalendar =
-    historicalTitles[prior.tag_name]?.replace(/^Baseline /u, "") ?? prior.tag_name.slice(1);
+  const priorCalendar = historicalTitles[prior.tag_name] ?? prior.tag_name.slice(1);
   verifyCalendarTransition(priorCalendar, version);
   assert.ok(
     build(version) > build(prior.tag_name.slice(1)),
@@ -343,8 +342,7 @@ async function main() {
     assert.notEqual(releaseSha, sha, "No unreleased commits");
     releaseNotes(readFileSync("CHANGELOG.md", "utf8"), previous.slice(1));
     build(previous.slice(1));
-    const priorCalendar =
-      historicalTitles[previous]?.replace(/^Baseline /u, "") ?? previous.slice(1);
+    const priorCalendar = historicalTitles[previous] ?? previous.slice(1);
     const versions = [nextCalendarVersion(priorCalendar)];
     console.log(
       JSON.stringify(
@@ -397,7 +395,7 @@ async function main() {
           "--verify-tag",
           "--draft",
           "--title",
-          `Baseline ${version}`,
+          version,
           "--notes-file",
           path.join(stage, names[3])
         );

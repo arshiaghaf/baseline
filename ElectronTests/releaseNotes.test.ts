@@ -7,6 +7,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, copyFileSy
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import historicalTitles from "../scripts/historical-release-titles.json";
 
 function prepareNotes(changelog: string, version = "0.8.0"): string {
   const root = mkdtempSync(path.join(tmpdir(), "baseline-release-notes-"));
@@ -97,7 +98,7 @@ describe("release asset and note contract", () => {
         : `Baseline-${version}.dmg`;
     return {
       tagName: `v${version}`,
-      name: `Baseline ${version}`,
+      name: Object.hasOwn(historicalTitles, `v${version}`) ? `Baseline ${version}` : version,
       assets: [
         dmg,
         `${dmg}.sha256`,
@@ -225,12 +226,12 @@ describe("release asset and note contract", () => {
   });
 
   it("accepts the mapped title, with the same stable asset and notes checks", () => {
-    expect(checkRelease({ name: "Baseline 2026.1018.1" }).status).toBe(0);
-    expect(checkRelease({ name: "Baseline 2026.1018.2" }).status).toBe(1);
-    expect(checkRelease({ name: "Baseline 2026.1016.1" }).status).toBe(1);
-    expect(checkRelease({ name: "Baseline 2026.1018.1", isDraft: true }).status).toBe(1);
-    expect(checkRelease({ name: "Baseline 2026.1018.1", assets: [] }).status).toBe(1);
-    expect(checkRelease({ name: "Baseline 2026.1018.1", body: "not a changelog" }).status).toBe(1);
+    expect(checkRelease({ name: "2026.1018.1" }).status).toBe(0);
+    expect(checkRelease({ name: "2026.1018.2" }).status).toBe(1);
+    expect(checkRelease({ name: "2026.1016.1" }).status).toBe(1);
+    expect(checkRelease({ name: "2026.1018.1", isDraft: true }).status).toBe(1);
+    expect(checkRelease({ name: "2026.1018.1", assets: [] }).status).toBe(1);
+    expect(checkRelease({ name: "2026.1018.1", body: "not a changelog" }).status).toBe(1);
   });
 
   it.each([
@@ -244,6 +245,10 @@ describe("release asset and note contract", () => {
 
   it("accepts calendar versions with all normal modern assets", () => {
     expect(checkRelease(release("2026.1228.2"), "v2026.1228.2").status).toBe(0);
+    expect(
+      checkRelease({ ...release("2026.1228.2"), name: "Baseline 2026.1228.2" }, "v2026.1228.2")
+        .status
+    ).toBe(1);
     expect(checkRelease(release("2026.229.1"), "v2026.229.1").status).toBe(1);
   });
 

@@ -38,8 +38,9 @@ function fail(message) {
   process.exitCode = 1;
 }
 if (tagName !== `v${version}`) fail(`Release tag is ${tagName}, expected v${version}`);
-if (name !== `Baseline ${version}` && (typeof name !== "string" || historicalTitles[`v${version}`] !== name)) {
-  fail(`Release title is ${name}, expected Baseline ${version} or its registered historical title`);
+const historicalTitle = historicalTitles[`v${version}`];
+if (typeof historicalTitle === "string" ? name !== historicalTitle && name !== `Baseline ${version}` : name !== version) {
+  fail(`Release title is ${name}, expected ${version} or its registered historical title`);
 }
 if (isDraft !== false || isPrerelease !== false) fail("Expected a published stable release.");
 

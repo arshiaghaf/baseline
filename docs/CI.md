@@ -51,4 +51,4 @@ titles in `scripts/historical-release-titles.json`. Dates use the original publi
 date in America/Toronto, and same-day sequence numbers follow publication order. This
 metadata is not an application version: tags, staged release assets, checksums,
 Sparkle versions, cask versions and release notes remain authoritative and unchanged.
-Drafts and new releases require the actual version-based title; future releases use calendar versions.
+Drafts and new releases require only the actual version as the title, without an app-name prefix. Future releases use calendar versions. Published historical releases may retain their original prefixed title until renamed.

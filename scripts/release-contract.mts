@@ -56,8 +56,9 @@ export function verifyReleaseContract(
   assert.equal(release.prerelease, false);
   const historicalTitle = (historicalTitles as Record<string, string>)[release.tag_name];
   assert.ok(
-    release.name === `Baseline ${version}` ||
-      (!draft && typeof historicalTitle === "string" && historicalTitle === release.name),
+    !draft && typeof historicalTitle === "string"
+      ? release.name === historicalTitle || release.name === `Baseline ${version}`
+      : release.name === version,
     "Unexpected release title for this tag"
   );
   assert.equal(release.body.trimEnd() + "\n", prepared.notes);
