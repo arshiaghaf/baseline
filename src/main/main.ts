@@ -84,7 +84,13 @@ let closeCLI: (() => Promise<void>) | undefined;
 let cliBackground = process.argv.includes("--baseline-cli-background");
 let backgroundChecksStarted = false;
 let profileStatsVerificationStarted = false;
-const menuWindowSize = { width: 440, height: 560 };
+// Enough for the initial status / Retry button, but smaller than the populated
+// shell even with both lists collapsed. A cold opening therefore only grows.
+const menuWindowLoadingSize = { width: 440, height: 72 };
+let latestMenuMeasurement: { width: number; height: number } | undefined;
+let menuOpening = 0;
+let pendingMenuOpen: ReturnType<typeof setTimeout> | undefined;
+let openMenuHeight = menuWindowLoadingSize.height;
 
 const trayRefreshIconDataURL =
   "data:image/png;base64," +
@@ -440,7 +446,7 @@ function createMenuWindow(): BrowserWindow {
   }
 
   menuWindow = new BrowserWindow({
-    ...menuWindowSize,
+    ...menuWindowLoadingSize,
     resizable: false,
     movable: true,
     title: "Baseline",
@@ -466,15 +472,23 @@ function createMenuWindow(): BrowserWindow {
   menuWindow.on("blur", hideMenuWindowForNativeDismissal);
   const notesSenderID = menuWindow.webContents.id;
   menuWindow.webContents.once("destroyed", () => releaseNotesRequests.close(notesSenderID));
-  screen.on("display-metrics-changed", fitMenuWindow);
+  screen.on("display-metrics-changed", handleMenuDisplayMetrics);
   screen.on("display-removed", fitMenuWindow);
   menuWindow.on("closed", () => {
-    screen.removeListener("display-metrics-changed", fitMenuWindow);
+    screen.removeListener("display-metrics-changed", handleMenuDisplayMetrics);
     screen.removeListener("display-removed", fitMenuWindow);
+    cancelMenuOpening();
     menuWindow = undefined;
+    latestMenuMeasurement = undefined;
+    openMenuHeight = menuWindowLoadingSize.height;
   });
 
   const window = menuWindow;
+  // A crashed renderer can leave its native panel alive. Discard it just as
+  // we do for a failed initial load; only reopen when the user clicks again.
+  window.webContents.once("render-process-gone", () => {
+    if (menuWindow === window && !window.isDestroyed()) window.destroy();
+  });
   void loadRenderer(window, "menubar").catch((error: unknown) => {
     if (menuWindow !== window) return;
     console.error("Could not open the Baseline menu bar:", error);
@@ -513,7 +527,7 @@ function createTray(): void {
   tray.setToolTip("Baseline");
   tray.on("click", toggleMenuWindow);
   tray.on("right-click", () => {
-    menuWindow?.hide();
+    hideMenuWindow();
     tray?.popUpContextMenu(createTrayContextMenu());
   });
 }
@@ -594,27 +608,109 @@ function toggleMenuWindow(): void {
     return;
   }
   const window = createMenuWindow();
-  if (window.isVisible()) {
-    window.hide();
+  if (window.isVisible() || pendingMenuOpen !== undefined) {
+    hideMenuWindow();
     return;
   }
-  fitMenuWindow();
+  ++menuOpening;
+  if (latestMenuMeasurement) {
+    positionMenuWindow(true);
+    // Get a fresh layout at the target display width *before* showing. The
+    // last observer delivery may predate a DOM update immediately before hide.
+    pendingMenuOpen = setTimeout(() => {
+      cancelMenuOpening();
+      // A stalled renderer must not hold a tray click hostage. Start small;
+      // a late reply for this opening can grow normally, never shrink.
+      latestMenuMeasurement = undefined;
+      showMeasuredMenuWindow();
+    }, 80);
+    window.webContents.send(ipcChannels.menuPanelMeasure, menuOpening);
+    return;
+  }
+  showMeasuredMenuWindow();
+}
+
+function cancelMenuOpening(): void {
+  clearTimeout(pendingMenuOpen);
+  pendingMenuOpen = undefined;
+}
+
+function hideMenuWindow(): void {
+  cancelMenuOpening();
+  menuWindow?.hide();
+}
+
+function showMeasuredMenuWindow(): void {
+  const window = menuWindow;
+  if (!tray || !window || window.isDestroyed() || isQuitting || quitTask) return;
+  positionMenuWindow(true);
   window.setAlwaysOnTop(true, "pop-up-menu");
   window.show();
   focusCurrentAdminPrompt();
 }
 
+function handleMenuDisplayMetrics(_event: Electron.Event, changed: Electron.Display): void {
+  if (!tray || !menuWindow || menuWindow.isDestroyed() || !menuWindow.isVisible()) return;
+  // A change on an unrelated screen is not a reason to move a dragged panel.
+  if (
+    screen.getDisplayMatching(menuWindow.getBounds()).id !== changed.id &&
+    screen.getDisplayMatching(tray.getBounds()).id !== changed.id
+  )
+    return;
+  fitMenuWindow();
+}
+
 function fitMenuWindow(): void {
+  positionMenuWindow(false);
+}
+
+function positionMenuWindow(opening: boolean): void {
   if (!tray || !menuWindow || menuWindow.isDestroyed()) return;
   const bounds = tray.getBounds();
   const display = screen.getDisplayMatching(bounds);
+  if (opening) {
+    const width = Math.min(menuWindowLoadingSize.width, display.workArea.width);
+    openMenuHeight =
+      latestMenuMeasurement?.width === width
+        ? latestMenuMeasurement.height
+        : menuWindowLoadingSize.height;
+  }
   // Start from the preferred size so a previously constrained popover can grow again.
-  menuWindow.setBounds(calculateTrayWindowBounds(bounds, menuWindowSize, display), false);
+  menuWindow.setBounds(
+    calculateTrayWindowBounds(
+      bounds,
+      { width: menuWindowLoadingSize.width, height: openMenuHeight },
+      display
+    ),
+    false
+  );
+}
+
+function updateMenuPanelHeight(height: number, width: number, opening?: number): void {
+  if (opening !== undefined && opening !== menuOpening) return;
+  if (!menuWindow || menuWindow.isDestroyed()) return;
+  const bounds = menuWindow.getBounds();
+  // A previous monitor's wrapped content can arrive after a display switch.
+  if (bounds.width !== width) return;
+  latestMenuMeasurement = { height, width };
+  if (opening !== undefined && pendingMenuOpen !== undefined) {
+    cancelMenuOpening();
+    showMeasuredMenuWindow();
+    return;
+  }
+  if (!menuWindow.isVisible() || height <= openMenuHeight) return;
+  openMenuHeight = height;
+  const area = screen.getDisplayMatching(bounds).workArea;
+  const fitted = Math.min(area.height, height);
+  if (fitted <= bounds.height) return;
+  // Preserve the current position, including after dragging the panel to a different display.
+  const y = Math.max(area.y, Math.min(bounds.y, area.y + area.height - fitted));
+  menuWindow.setBounds({ ...bounds, y, height: fitted }, false);
 }
 
 function hideMenuWindowForNativeDismissal(): void {
   if (!isDevelopment) {
-    menuWindow?.hide();
+    hideMenuWindow();
   }
 }
 
@@ -656,7 +752,7 @@ function mainWindowRouteFromURL(url?: string): MainWindowRoute | undefined {
 }
 
 function showMainWindow(route: MainWindowRoute): void {
-  menuWindow?.hide();
+  hideMenuWindow();
   const window = createMainWindow(route);
   const currentRoute =
     mainWindowNavigation?.window === window
@@ -676,10 +772,8 @@ function showWindow(window?: BrowserWindow): void {
 }
 
 function focusCurrentAdminPrompt(): boolean {
-  const operation = store?.getSnapshot().homebrewOperation;
-  return operation?.phase === "waiting" && operation.waitingPromptID
-    ? focusAdminAskpass(operation.id, operation.waitingPromptID)
-    : false;
+  const prompt = store?.waitingAdminPrompt();
+  return prompt ? focusAdminAskpass(prompt.operationID, prompt.promptID) : false;
 }
 
 function wireStoreEvents(): void {
@@ -863,6 +957,9 @@ function wireIpc(): void {
       renderDiagnostics(store.getSnapshot(), metadata, process.platform) +
         store.getCatalogueDiagnostics()
     );
+  });
+  handle("setMenuPanelHeight", (event, height, width, opening) => {
+    if (event.sender === menuWindow?.webContents) updateMenuPanelHeight(height, width, opening);
   });
   handle("showMainWindow", () => showMainWindow("main"));
   handle("showSettings", () => showMainWindow("settings"));

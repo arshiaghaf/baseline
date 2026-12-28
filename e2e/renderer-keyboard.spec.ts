@@ -18,7 +18,10 @@ async function withKeyboardFixture(
   run: (
     page: Page,
     intents: () => Promise<string[]>,
-    publish: (patch: Partial<BaselineSnapshot>) => Promise<void>
+    publish: (patch: Partial<BaselineSnapshot>) => Promise<void>,
+    panelSizes: () => Promise<{ height: number; width: number; opening?: number }[]>,
+    resizeWindow: (width: number, height: number) => Promise<void>,
+    measureOpening: (opening: number) => Promise<void>
   ) => Promise<void>,
   options: {
     liveIgnore?: boolean;
@@ -108,6 +111,12 @@ async function withKeyboardFixture(
     const record = (name) => ipcRenderer.invoke('fixture:intent', name);
     contextBridge.exposeInMainWorld('baseline', {
       getSnapshot: async () => snapshot,
+      onMenuPanelMeasure: (callback) => {
+        const listener = (_event, opening) => callback(opening);
+        ipcRenderer.on('fixture:menu-measure', listener);
+        return () => ipcRenderer.off('fixture:menu-measure', listener);
+      },
+      setMenuPanelHeight: (height, width, opening) => ipcRenderer.invoke('fixture:menu-height', height, width, opening),
       getAppMetadata: async () => ({ version: '0.0.0', displayVersion: 'Fixture' }),
       onSnapshotChanged: (listener) => { receive = listener; return () => {}; },
       onSnapshotProgress: () => () => {},
@@ -147,6 +156,10 @@ async function withKeyboardFixture(
     app.disableHardwareAcceleration();
     app.dock?.hide();
     global.fixtureIntents = [];
+    global.fixtureMenuHeights = [];
+    ipcMain.handle('fixture:menu-height', (_event, height, width, opening) => {
+      global.fixtureMenuHeights.push({ height, width, opening });
+    });
     ipcMain.handle('fixture:intent', (_event, name) => { global.fixtureIntents.push(name); });
     app.whenReady().then(async () => {
       session.defaultSession.webRequest.onBeforeRequest((request, done) =>
@@ -186,7 +199,27 @@ async function withKeyboardFixture(
         (patch) =>
           application!.evaluate(({ BrowserWindow }, state) => {
             BrowserWindow.getAllWindows()[0]!.webContents.send("fixture:snapshot-patch", state);
-          }, patch)
+          }, patch),
+        () =>
+          application!.evaluate(
+            () =>
+              (
+                globalThis as typeof globalThis & {
+                  fixtureMenuHeights: { height: number; width: number; opening?: number }[];
+                }
+              ).fixtureMenuHeights
+          ),
+        (width, height) =>
+          application!.evaluate(
+            ({ BrowserWindow }, size) => {
+              BrowserWindow.getAllWindows()[0]!.setContentSize(size.width, size.height);
+            },
+            { width, height }
+          ),
+        (opening) =>
+          application!.evaluate(({ BrowserWindow }, token) => {
+            BrowserWindow.getAllWindows()[0]!.webContents.send("fixture:menu-measure", token);
+          }, opening)
       );
       expect(errors).toEqual([]);
     },
@@ -251,6 +284,141 @@ test("desktop search returns focus after an update disappears while the palette 
   });
 });
 
+test("compact reports intrinsic panel height regardless of viewport size", async () => {
+  await withKeyboardFixture(
+    "menubar",
+    async (page, _intents, publish, panelSizes, resizeWindow, measureOpening) => {
+      const latestSize = async () => (await panelSizes()).at(-1);
+      const latestHeight = async () => (await latestSize())?.height;
+      await expect.poll(latestHeight).toBeGreaterThan(0);
+      await expect.poll(latestHeight).toBeLessThan(560);
+      const one = (await latestHeight())!;
+      const initial = await page.evaluate(() => window.baseline.getSnapshot());
+      await expect.poll(async () => (await latestSize())?.width).toBe(400);
+      await resizeWindow(360, 180);
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(360);
+      // Chromium may coalesce resize events for a fully hidden window. Each
+      // committed content mutation must still measure at the current width.
+      await publish({ apps: [], updates: [], homebrewItems: [] });
+      await expect(page.getByText("Example", { exact: true })).toHaveCount(0);
+      await expect.poll(async () => (await latestSize())?.width).toBe(360);
+      await expect.poll(latestHeight).toBeLessThan(one);
+      await resizeWindow(400, 180);
+      await expect
+        .poll(() => page.evaluate(() => ({ innerWidth, outerWidth })))
+        .toEqual({ innerWidth: 400, outerWidth: 400 });
+      await expect.poll(() => page.evaluate(() => innerHeight)).toBe(180);
+      await publish(initial);
+      await expect(page.getByText("Example", { exact: true })).toBeVisible();
+      await expect.poll(async () => (await latestSize())?.width).toBe(400);
+      await expect.poll(latestHeight).toBe(one);
+      const actions = page.getByRole("button", { name: "Actions" });
+      await actions.focus();
+      await page.keyboard.press("ArrowDown");
+      await page.getByRole("menuitem", { name: "Uninstall", exact: true }).press("Enter");
+      const confirmation = page.getByRole("dialog", { name: "Uninstall Example?", exact: true });
+      await expect(confirmation).toBeVisible();
+      const dialogHeight = await confirmation.evaluate((dialog) => dialog.scrollHeight);
+      await expect.poll(latestHeight).toBeGreaterThanOrEqual(Math.max(one, dialogHeight));
+      expect((await latestHeight())!).toBeLessThanOrEqual(560);
+      await page.keyboard.press("Escape");
+      await expect(confirmation).toHaveCount(0);
+      await expect.poll(latestHeight).toBe(one);
+      const apps = Array.from({ length: 24 }, (_, index) => ({
+        id: `fixture-${index}`,
+        displayName: `Fixture Example ${index}`,
+        bundlePath: `/synthetic/Fixture Example ${index}.app`,
+        sourceHint: "sparkle" as const,
+        localVersion: version("1.0")
+      }));
+      const updates = apps.map((app) => ({
+        id: app.id,
+        appID: app.id,
+        source: "sparkle" as const,
+        supportLevel: "supported" as const,
+        localVersion: version("1.0"),
+        remoteVersion: version("2.0"),
+        checkedAt: "2026-10-22T12:00:00.000Z"
+      }));
+      await publish({ apps, updates });
+      await expect(page.getByText("Fixture Example 23", { exact: true })).toBeVisible();
+      await expect.poll(latestHeight).toBe(560);
+      await publish({ apps: [], updates: [] });
+      await expect(page.getByText("Fixture Example 23", { exact: true })).toHaveCount(0);
+      await expect.poll(latestHeight).toBeLessThan(560);
+      const settled = (await panelSizes()).slice(-1)[0]!;
+      const sizeCount = (await panelSizes()).length;
+      // Electron can report a never-shown BrowserWindow as document.visible.
+      // Exercise the hidden dedup branch explicitly without activating it.
+      await page.evaluate(() => {
+        Object.defineProperty(document, "hidden", { configurable: true, value: true });
+        document.dispatchEvent(new Event("visibilitychange"));
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await publish(initial);
+      await expect.poll(latestHeight).toBe(one);
+      expect(
+        (await panelSizes())
+          .slice(sizeCount)
+          .some((size) => size.height === settled.height && size.width === settled.width)
+      ).toBe(false);
+
+      // Visibility replay is deliberately unconditional when becoming visible:
+      // main may have used its loading-size fallback after a missed hidden event.
+      const beforeReveal = (await panelSizes()).length;
+      await page.evaluate(() => {
+        Object.defineProperty(document, "hidden", { configurable: true, value: false });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await expect.poll(async () => (await panelSizes()).length).toBe(beforeReveal + 1);
+      expect(await latestSize()).toMatchObject({ height: one, width: 400 });
+      await measureOpening(17);
+      await expect.poll(latestSize).toMatchObject({ height: one, width: 400, opening: 17 });
+    }
+  );
+});
+
+test("Escape closes compact search from its field and restores keyboard focus", async () => {
+  await withKeyboardFixture("menubar", async (page, intents) => {
+    const toggle = page.getByRole("button", { name: "Search", exact: true });
+    await toggle.focus();
+    await page.keyboard.press("Enter");
+    const input = page.getByRole("textbox");
+    await expect(input).toBeFocused();
+    await input.fill("example");
+    await page.keyboard.press("Escape");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(toggle).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(input).toHaveValue("example");
+    await expect(input).toBeFocused();
+    expect(await intents()).toEqual([]);
+  });
+});
+
+test("closing compact search by pointer cannot edit its hidden draft", async () => {
+  await withKeyboardFixture("menubar", async (page) => {
+    const toggle = page.getByRole("button", { name: "Search", exact: true });
+    await toggle.click();
+    const input = page.getByRole("textbox");
+    await expect(input).toBeFocused();
+    await input.fill("example");
+    await page.getByRole("button", { name: "Close Search" }).click();
+    await expect(toggle).toBeVisible();
+
+    // A pointer click normally does not focus compact toolbar buttons. Typing
+    // must not keep changing the now-invisible input or its shared search draft.
+    await page.keyboard.type("oops");
+    await toggle.click();
+    await expect(input).toHaveValue("example");
+
+    await page.getByRole("button", { name: "Close Search" }).click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByRole("textbox")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Clear Search" })).toHaveCount(0);
+  });
+});
+
 test("compact tray keeps keyboard focus through toolbar and row actions", async () => {
   await withKeyboardFixture("menubar", async (page, intents) => {
     await page.keyboard.press("Tab");
@@ -290,6 +458,70 @@ test("compact tray keeps keyboard focus through toolbar and row actions", async 
     await page.keyboard.press("Enter");
     await expect.poll(intents).toContain("ignore");
     await expect(actions).toBeFocused();
+  });
+});
+
+test("compact last-row actions stay inside the panel without another scroll", async () => {
+  await withKeyboardFixture("menubar", async (page, intents, publish) => {
+    const items = Array.from({ length: 15 }, (_, index) => ({
+      id: `cask:title-${index}`,
+      token: `title-${index}`,
+      name: `Title ${String(index).padStart(2, "0")}`,
+      kind: "cask" as const,
+      installedVersion: version("1.0"),
+      latestVersion: version("2.0"),
+      isOutdated: true
+    }));
+    await publish({ apps: [], updates: [], homebrewItems: items });
+    const lastRow = page.getByRole("article").filter({ hasText: items.at(-1)!.name });
+    const actions = lastRow.getByRole("button", { name: "Actions" });
+    await expect(actions).toBeAttached();
+    await page.locator(".content.single").evaluate((content) => {
+      content.scrollTop = content.scrollHeight;
+    });
+    await actions.click();
+
+    // Do not let Playwright auto-scroll the menu into view and mask clipping.
+    const menu = lastRow.getByRole("menu");
+    await expect(menu.getByRole("menuitem", { name: "Uninstall" })).toBeAttached();
+    expect(
+      await menu.evaluate((element) => {
+        const bounds = element.closest(".content.single")!.getBoundingClientRect();
+        const rect = element.getBoundingClientRect();
+        return rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+      })
+    ).toBe(true);
+    await menu.getByRole("menuitem", { name: "Ignore" }).click();
+    await expect.poll(intents).toEqual(["ignore"]);
+  });
+});
+
+test("compact long errors remain readable without hiding the update rows", async () => {
+  await withKeyboardFixture("menubar", async (page, _intents, publish) => {
+    const message = `Homebrew uninstall failed. /usr/local/Caskroom/${"X".repeat(260)} ${"Could not complete the operation. ".repeat(8)}`;
+    const failures = Array.from({ length: 13 }, (_, index) => ({
+      id: `uninstall:cask:error-${index}`,
+      entityID: `cask:error-${index}`,
+      operation: "uninstall" as const,
+      reason: "command" as const,
+      status: 1,
+      occurredAt: "2026-10-22T12:00:00.000Z"
+    }));
+    await publish({ refreshErrorMessage: message, operationFailures: failures });
+    const notice = page.locator(".notice");
+    await expect(notice).toHaveText(message.trim());
+    expect(await notice.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    const content = page.locator(".content.single");
+    const usableHeight = await content.evaluate((el) => el.clientHeight);
+    const row = page.getByRole("article").filter({ hasText: "Example" }).first();
+    expect(usableHeight).toBeGreaterThan((await row.boundingBox())!.height);
+    // All failures are reachable inside the same panel, including expanded details.
+    const lastFailure = page.locator(".operation-failure").last();
+    await lastFailure.locator("summary").click();
+    const copy = lastFailure.getByRole("button", { name: "Copy", exact: true });
+    await copy.scrollIntoViewIfNeeded();
+    await expect(copy).toBeInViewport();
+    await expect(row).toBeInViewport();
   });
 });
 
@@ -537,3 +769,81 @@ for (const [surface, standaloneCask, arrival] of [
     );
   });
 }
+
+test("compact uninstall confirmation keeps long names and actions inside the panel", async () => {
+  await withKeyboardFixture("menubar", async (page, intents, publish, panelSizes, resizeWindow) => {
+    const name = "AnUnbrokenApplicationName".repeat(10);
+    await publish({
+      apps: [],
+      updates: [],
+      homebrewItems: [
+        {
+          id: "cask:longname",
+          token: "longname",
+          name,
+          kind: "cask",
+          installedVersion: version("1.0"),
+          latestVersion: version("2.0"),
+          isOutdated: true
+        }
+      ]
+    });
+    const actions = page.getByRole("button", { name: "Actions" });
+    await resizeWindow(360, 160);
+    await expect.poll(() => page.evaluate(() => innerHeight)).toBe(160);
+    const initialHeight = (await panelSizes()).at(-1)!.height;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await actions.focus();
+      await page.keyboard.press("ArrowUp");
+      await page.getByRole("menuitem", { name: "Uninstall", exact: true }).press("Enter");
+      const dialog = page.getByRole("dialog", { name: "Uninstall " + name + "?" });
+      await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+      expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      await expect
+        .poll(async () => (await panelSizes()).at(-1)!.height)
+        .toBeGreaterThan(initialHeight);
+      await resizeWindow(360, (await panelSizes()).at(-1)!.height);
+      const cancel = dialog.getByRole("button", { name: "Cancel" });
+      // Use native focus scrolling rather than Playwright's click auto-scroll.
+      for (const button of [cancel, dialog.getByRole("button", { name: "Uninstall " + name })]) {
+        await button.focus();
+        expect(
+          await button.evaluate((el) => {
+            const r = el.getBoundingClientRect();
+            return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+          })
+        ).toBe(true);
+      }
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      await expect(actions).toBeFocused();
+      expect(await intents()).toEqual([]);
+      await expect.poll(async () => (await panelSizes()).at(-1)!.height).toBe(initialHeight);
+      await resizeWindow(360, initialHeight);
+    }
+  });
+});
+
+test("compact refresh respects Reduce Motion without hiding its busy state", async () => {
+  await withKeyboardFixture("menubar", async (page, _intents, publish) => {
+    await publish({ isRefreshing: true });
+    const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+    const glyph = refresh.locator(".spin");
+    const staticBusy = refresh.locator(".refresh-static-busy");
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme, reducedMotion: "no-preference" });
+      await expect(glyph).toBeVisible();
+      await expect(staticBusy).toBeHidden();
+      await expect(glyph).toHaveCSS("animation-name", "spin");
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await expect(glyph).toHaveCSS("animation-name", "none");
+      await expect(refresh).toHaveAttribute("aria-busy", "true");
+      await expect(staticBusy).toBeVisible();
+      await expect(glyph).toBeHidden();
+    }
+    await publish({ isRefreshing: false });
+    await expect(staticBusy).toHaveCount(0);
+    await expect(refresh.locator("svg")).toBeVisible();
+    await expect(refresh).not.toHaveAttribute("aria-busy", "true");
+  });
+});

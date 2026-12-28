@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import type { SearchDraft } from "../hooks/useSearchDraft";
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useEffectEvent, useId, useRef } from "react";
 import { Search, X } from "lucide-react";
 import { toolbarIconStrokeWidth } from "../constants";
 import type { DashboardViewData } from "../types";
@@ -20,8 +20,11 @@ export function ToolbarSearch({
   onClose: () => void;
   searchDraft: SearchDraft;
 }) {
+  const fieldID = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const dismissSearch = useEffectEvent(() => onClose());
 
   useEffect(() => {
     if (open) {
@@ -35,16 +38,22 @@ export function ToolbarSearch({
       return undefined;
     }
 
+    let dismissTimer: number | undefined;
     const handleClick = (event: MouseEvent) => {
       const target = event.target;
       if (target instanceof Node && !rootRef.current?.contains(target)) {
-        window.setTimeout(onClose, 0);
+        window.clearTimeout(dismissTimer);
+        dismissTimer = window.setTimeout(() => dismissSearch(), 0);
       }
     };
 
     document.addEventListener("click", handleClick);
-    return () => document.removeEventListener("click", handleClick);
-  }, [onClose, open]);
+    return () => {
+      document.removeEventListener("click", handleClick);
+      // Do not let a deferred outside click dismiss a subsequent opening.
+      window.clearTimeout(dismissTimer);
+    };
+  }, [open]);
 
   const clearSearch = () => {
     searchDraft.change("");
@@ -56,8 +65,23 @@ export function ToolbarSearch({
       ref={rootRef}
       className={open ? "toolbar-search open" : "toolbar-search"}
       onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        if (
+          !open ||
+          event.key !== "Escape" ||
+          event.nativeEvent.isComposing ||
+          event.defaultPrevented ||
+          event.currentTarget.closest("[inert]") ||
+          hasOpenNestedMenu(event.currentTarget.closest(".app-shell"))
+        )
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+        toggleRef.current?.focus();
+      }}
     >
-      <div className="toolbar-search-field">
+      <div id={fieldID} className="toolbar-search-field" inert={!open} aria-hidden={!open}>
         <input
           ref={inputRef}
           value={searchDraft.text}
@@ -70,7 +94,7 @@ export function ToolbarSearch({
           onCompositionEnd={(event) => searchDraft.compositionEnd(event.currentTarget.value)}
           placeholder="Search"
           tabIndex={open ? 0 : -1}
-          aria-hidden={!open}
+          aria-label="Search"
         />
         {searchDraft.error && (
           <span role="alert">Could not update search. Press Enter to try again.</span>
@@ -89,8 +113,11 @@ export function ToolbarSearch({
         ) : null}
       </div>
       <button
+        ref={toggleRef}
         className="toolbar-button"
         onClick={onToggle}
+        aria-expanded={open}
+        aria-controls={fieldID}
         title={open ? "Close Search" : "Search"}
       >
         <Search size={16} strokeWidth={toolbarIconStrokeWidth} />

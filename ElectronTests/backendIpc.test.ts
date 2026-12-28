@@ -52,6 +52,7 @@ const validArguments = {
   removeDirectory: ["/Applications/Extra"],
   copyOperationFailure: ["failure", "attempt"],
   copyDiagnostics: [],
+  setMenuPanelHeight: [212, 440],
   showMainWindow: [],
   showSettings: []
 } satisfies Record<string, unknown[]>;
@@ -116,6 +117,7 @@ beforeEach(async () => {
     "renderDiagnostics",
     "dialog",
     "clipboard",
+    "updateMenuPanelHeight",
     "showMainWindow",
     "BrowserWindow",
     "confirmHomebrewCleanup",
@@ -142,6 +144,7 @@ beforeEach(async () => {
     effect("Sanitized diagnostics"),
     { showOpenDialog: effect(Promise.resolve({ canceled: true, filePaths: [] })) },
     { writeText: effect() },
+    store.setMenuPanelHeight,
     showMain,
     { fromWebContents: effect() },
     effect(),
@@ -171,7 +174,9 @@ function expectNoEffects() {
 it("registers every invoke channel, excluding outbound events", () => {
   expect([...handlers.keys()].sort()).toEqual(
     Object.entries(ipcChannels)
-      .filter(([name]) => !["snapshotChanged", "snapshotProgress"].includes(name))
+      .filter(
+        ([name]) => !["snapshotChanged", "snapshotProgress", "menuPanelMeasure"].includes(name)
+      )
       .map(([, channel]) => channel)
       .sort()
   );
@@ -227,6 +232,16 @@ it.each(Object.keys(validArguments) as Method[])(
 it.each(Object.keys(validArguments) as Method[])(
   "accepts valid %s calls from main and tray documents",
   async (method) => {
+    if (method === "setMenuPanelHeight") {
+      await invoke(method, event(windows[0]!), [350, 400]);
+      expectNoEffects();
+      await invoke(method, event(windows[1]!), validArguments[method]);
+      expect(store[method]).toHaveBeenCalledTimes(1);
+      expect(store[method]).toHaveBeenCalledWith(212, 440, undefined);
+      await invoke(method, event(windows[1]!), [212, 440, 7]);
+      expect(store[method]).toHaveBeenCalledWith(212, 440, 7);
+      return;
+    }
     for (const window of windows) await invoke(method, event(window), validArguments[method]);
     if (
       ![
@@ -253,6 +268,10 @@ it.each(Object.keys(validArguments) as Method[])(
 );
 
 it.each([
+  ...[-1, 0, 561, 1.2, Infinity, NaN, "560"].map((height) => ["setMenuPanelHeight", [height, 440]]),
+  ["setMenuPanelHeight", [182, 0]],
+  ["setMenuPanelHeight", [182, 2.4]],
+  ...[-1, 0, 1.2, Infinity, NaN, "1"].map((token) => ["setMenuPanelHeight", [182, 440, token]]),
   ["refresh", ["false"]],
   [
     "getReleaseNotes",

@@ -765,6 +765,13 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
     return this.state.homebrewOperation?.phase === "waiting";
   }
 
+  waitingAdminPrompt(): { operationID: string; promptID: string } | undefined {
+    const operation = this.state.homebrewOperation;
+    return operation?.phase === "waiting" && operation.waitingPromptID
+      ? { operationID: operation.id, promptID: operation.waitingPromptID }
+      : undefined;
+  }
+
   hasActiveUpdateOperation(): boolean {
     return (
       this.homebrewWorkLock.activeCommandCount > 0 ||

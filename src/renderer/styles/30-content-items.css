@@ -300,6 +300,10 @@
   gap: 10px;
 }
 
+.compact .row .row-main p {
+  overflow-wrap: anywhere;
+}
+
 .compact .app-icon,
 .compact .app-icon img {
   width: 48px;

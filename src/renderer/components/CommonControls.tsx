@@ -151,7 +151,9 @@ export function RowMoreActionButton({
 
     const updatePopoverPlacement = () => {
       const trigger = triggerRef.current;
+      const compactScrollport = menuRef.current?.closest(".app-shell.compact .content.single");
       const clippingContainer =
+        compactScrollport ??
         menuRef.current?.closest(".search-palette-results") ??
         menuRef.current?.closest(".search-palette");
       if (!trigger || !(clippingContainer instanceof HTMLElement)) {
@@ -171,7 +173,12 @@ export function RowMoreActionButton({
       const availableBelow = clippingRect.bottom - triggerRect.bottom - gap - viewportPadding;
       const availableAbove = triggerRect.top - clippingRect.top - gap - viewportPadding;
 
-      if (availableBelow >= popoverHeight) {
+      // Keep compact actions in their row's keyboard order. If a tiny scrollport
+      // fits neither side, opening downward lets its overflow scroll into reach.
+      if (
+        availableBelow >= popoverHeight ||
+        (compactScrollport && availableAbove < popoverHeight)
+      ) {
         setPopoverPlacement("below");
         setFloatingPopoverPosition(undefined);
         return;

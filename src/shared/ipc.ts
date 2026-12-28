@@ -19,6 +19,7 @@ import type { ReleaseNotesRequest, ReleaseNotesResult } from "./releaseNotes";
 export type WindowRoute = "main" | "menubar" | "settings" | "permission-guide";
 export type MainWindowRoute = Extract<WindowRoute, "main" | "settings">;
 export type CollapsibleSectionKind = "app" | "homebrew";
+export const menuPanelMaximumHeight = 560;
 
 export const ipcChannels = {
   permissionGuide: "baseline:permissionGuide",
@@ -53,9 +54,11 @@ export const ipcChannels = {
   removeDirectory: "baseline:removeDirectory",
   copyOperationFailure: "baseline:copyOperationFailure",
   copyDiagnostics: "baseline:copyDiagnostics",
+  setMenuPanelHeight: "baseline:setMenuPanelHeight",
   showMainWindow: "baseline:showMainWindow",
   showSettings: "baseline:showSettings",
   snapshotChanged: "baseline:snapshotChanged",
+  menuPanelMeasure: "baseline:menuPanelMeasure",
   snapshotProgress: "baseline:snapshotProgress"
 } as const;
 
@@ -119,6 +122,8 @@ export type BaselineAPI = {
   removeDirectory(path: string): Promise<void>;
   copyOperationFailure(id: string, attemptID: string): Promise<boolean>;
   copyDiagnostics(): Promise<void>;
+  onMenuPanelMeasure(callback: (opening: number) => void): () => void;
+  setMenuPanelHeight(height: number, width: number, opening?: number): Promise<void>;
   showMainWindow(): Promise<void>;
   showSettings(): Promise<void>;
   onSnapshotChanged(callback: (snapshot: BaselineSnapshot) => void): () => void;

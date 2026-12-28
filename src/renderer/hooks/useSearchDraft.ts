@@ -6,7 +6,7 @@ import type { BaselineSnapshot } from "../../shared/domain";
 import { baseline } from "../ipc";
 
 /** Keep edits synchronous; snapshots acknowledge edits without rolling the caret backwards. */
-export function useSearchDraft(snapshot: BaselineSnapshot) {
+export function useSearchDraft(snapshot: BaselineSnapshot, onExternalSearchStarted?: () => void) {
   const [text, setText] = useState(snapshot.searchText);
   const [error, setError] = useState(false);
   const clientID = useRef<string>(undefined);
@@ -23,13 +23,18 @@ export function useSearchDraft(snapshot: BaselineSnapshot) {
   const pending = useRef<{
     requestID: string;
     snapshotRevision?: number;
+    value: string;
     baseText: string;
     baseRequestID?: string;
   }>(undefined);
 
+  const isOwnRequestID = (requestID: string | undefined) =>
+    Boolean(clientID.current && requestID?.startsWith(`${clientID.current}:`));
+
   const synchronize = (incoming: BaselineSnapshot) => {
     if (composing.current) return;
     const requestID = incoming.searchTextRequestID;
+    let previousText = lastSynchronizedQuery.current.text;
     if (pending.current) {
       const ownAcknowledgement = requestID === pending.current.requestID;
       const afterAcknowledgement =
@@ -41,9 +46,12 @@ export function useSearchDraft(snapshot: BaselineSnapshot) {
       // invoke revision also handles React coalescing the own echo with a later
       // external edit, so we do not wait forever for a skipped acknowledgement.
       if (!ownAcknowledgement && !afterAcknowledgement) return;
+      // If React coalesced the own echo with a later external edit, compare the
+      // transition to the acknowledged local value as if its echo had arrived.
+      if (!ownAcknowledgement && afterAcknowledgement) previousText = pending.current.value;
       pending.current = undefined;
     }
-    if (clientID.current && requestID?.startsWith(`${clientID.current}:`)) {
+    if (isOwnRequestID(requestID)) {
       if (requestID !== `${clientID.current}:${sequence.current}`) return;
     }
     if (
@@ -51,6 +59,11 @@ export function useSearchDraft(snapshot: BaselineSnapshot) {
       lastSynchronizedQuery.current.requestID === requestID
     )
       return;
+    // Reveal compact search only for an accepted external transition, never a
+    // delayed snapshot that was older than the user's pending edit or dismissal.
+    if (!isOwnRequestID(requestID) && !previousText.trim() && incoming.searchText.trim()) {
+      onExternalSearchStarted?.();
+    }
     lastSynchronizedQuery.current = { text: incoming.searchText, requestID };
     errorOwner.current = requestID;
     setText(incoming.searchText);
@@ -66,6 +79,7 @@ export function useSearchDraft(snapshot: BaselineSnapshot) {
     const requestID = `${clientID.current}:${++sequence.current}`;
     pending.current = {
       requestID,
+      value,
       baseText: latestSnapshot.current.searchText,
       baseRequestID: latestSnapshot.current.searchTextRequestID
     };

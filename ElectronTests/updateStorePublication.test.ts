@@ -332,11 +332,16 @@ describe("store snapshot publications", () => {
 
       waiting("a".repeat(32));
       expect(current.homebrewOperation?.phase).toBe("waiting");
+      expect(store.waitingAdminPrompt()).toEqual({
+        operationID: current.homebrewOperation!.id,
+        promptID: "a".repeat(32)
+      });
       const waitingRevision = current.snapshotRevision;
       waiting("a".repeat(32));
       expect(current.snapshotRevision).toBe(waitingRevision);
       waiting(undefined);
       expect(current.homebrewOperation?.phase).toBe("running");
+      expect(store.waitingAdminPrompt()).toBeUndefined();
     } finally {
       vi.useRealTimers();
       release();

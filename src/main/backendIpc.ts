@@ -3,7 +3,7 @@
 
 import { permissionGuideActions } from "../shared/permissionGuide";
 import type { IpcMain, IpcMainInvokeEvent } from "electron";
-import { ipcChannels, type BaselineAPI } from "../shared/ipc";
+import { ipcChannels, menuPanelMaximumHeight, type BaselineAPI } from "../shared/ipc";
 import {
   isBoolean,
   isPlainRecord,
@@ -13,7 +13,10 @@ import {
   type ValueValidator
 } from "./preferenceValidation";
 
-type InvokeMethod = Exclude<keyof BaselineAPI, "onSnapshotChanged" | "onSnapshotProgress">;
+type InvokeMethod = Exclude<
+  keyof BaselineAPI,
+  "onSnapshotChanged" | "onSnapshotProgress" | "onMenuPanelMeasure"
+>;
 const optional =
   (validate: ValueValidator): ValueValidator =>
   (value) =>
@@ -99,6 +102,16 @@ const argumentValidators: Record<InvokeMethod, ValueValidator[]> = {
   removeDirectory: [isString],
   copyOperationFailure: [isString, isString],
   copyDiagnostics: [],
+  setMenuPanelHeight: [
+    (value) =>
+      typeof value === "number" &&
+      Number.isSafeInteger(value) &&
+      value > 0 &&
+      value <= menuPanelMaximumHeight,
+    (value) =>
+      typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= 16384,
+    optional((value) => typeof value === "number" && Number.isSafeInteger(value) && value > 0)
+  ],
   showMainWindow: [],
   showSettings: []
 };

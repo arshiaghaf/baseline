@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { useMenuPanelHeight } from "../hooks/useMenuPanelHeight";
 import { useSearchDraft } from "../hooks/useSearchDraft";
 import { baseline } from "../ipc";
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -67,7 +68,15 @@ export function Dashboard({
   searchActive?: boolean;
   onOpenSettings: () => void;
 }) {
-  const searchDraft = useSearchDraft(backendSnapshot);
+  const [uncontrolledSearchActive, setUncontrolledSearchActive] = useState(
+    compact && Boolean(backendSnapshot.searchText)
+  );
+  const searchDraft = useSearchDraft(
+    backendSnapshot,
+    compact && controlledSearchActive === undefined
+      ? () => setUncontrolledSearchActive(true)
+      : undefined
+  );
   const snapshot = {
     ...backendSnapshot,
     searchText: searchDraft.text,
@@ -75,15 +84,11 @@ export function Dashboard({
       searchDraft.text === backendSnapshot.searchText ? backendSnapshot.homebrewDiscoverItems : []
   };
   const selectedTab = snapshot.selectedTab;
-  const [uncontrolledSearchActive, setUncontrolledSearchActive] = useState(
-    compact && Boolean(snapshot.searchText)
-  );
   const searchActive = controlledSearchActive ?? uncontrolledSearchActive;
   const setSearchActive = (active: boolean) => {
     if (!active) searchDraft.finishComposition();
     setUncontrolledSearchActive(active);
   };
-  const previousSearchTextRef = useRef(backendSnapshot.searchText);
   const sectionInputs = useMemo(
     () => ({
       apps: snapshot.apps,
@@ -105,8 +110,8 @@ export function Dashboard({
     ]
   );
   const sidebarDerived = useMemo(
-    () => deriveSections({ ...sectionInputs, searchText: "" }),
-    [sectionInputs]
+    () => deriveSections({ ...sectionInputs, searchText: "" }, compact ? "menuPanel" : "desktop"),
+    [sectionInputs, compact]
   );
   const searchDerived = useMemo(
     () =>
@@ -154,6 +159,7 @@ export function Dashboard({
   const keyboardFocusRef = useRef(false);
   const lastKeyboardControlRef = useRef<HTMLElement | null>(null);
   const compactShellRef = useRef<HTMLElement>(null);
+  useMenuPanelHeight(compact, compactShellRef);
   const searchButtonRef = useRef<HTMLButtonElement>(null);
   const searchPaletteReturnFocusRef = useRef<HTMLElement | null>(null);
   const confirmationReturnFocusRef = useRef<HTMLElement | null>(null);
@@ -180,17 +186,6 @@ export function Dashboard({
     }
     openSearchPalette();
   };
-
-  useEffect(() => {
-    if (!compact || controlledSearchActive !== undefined) {
-      return;
-    }
-    const previousSearchText = previousSearchTextRef.current;
-    previousSearchTextRef.current = backendSnapshot.searchText;
-    if (!previousSearchText.trim() && backendSnapshot.searchText.trim()) {
-      setSearchActive(true);
-    }
-  }, [compact, controlledSearchActive, backendSnapshot.searchText]);
 
   useEffect(() => {
     if (compact) {
@@ -307,7 +302,7 @@ export function Dashboard({
               }}
             />
             <UpdateCheckStatus snapshot={snapshot} />
-            <RefreshControl snapshot={snapshot} />
+            <RefreshControl compact snapshot={snapshot} />
             <button
               className="toolbar-button"
               onClick={() => {
@@ -320,8 +315,12 @@ export function Dashboard({
             </button>
           </div>
         </header>
-        <RefreshFeedback snapshot={snapshot} />
-        <OperationFailures snapshot={snapshot} />
+        <div className="compact-feedback">
+          <div className="compact-feedback-body">
+            <RefreshFeedback snapshot={snapshot} />
+            <OperationFailures snapshot={snapshot} />
+          </div>
+        </div>
         <section
           className="content single"
           onClick={(event) => {
@@ -329,12 +328,14 @@ export function Dashboard({
             if (searchActive && snapshot.searchText.trim()) event.stopPropagation();
           }}
         >
-          <SelectedTabContent
-            snapshot={snapshot}
-            derived={derived}
-            compact={compact}
-            searchActive={searchActive}
-          />
+          <div className="compact-panel-body">
+            <SelectedTabContent
+              snapshot={snapshot}
+              derived={derived}
+              compact={compact}
+              searchActive={searchActive}
+            />
+          </div>
         </section>
       </main>
     );

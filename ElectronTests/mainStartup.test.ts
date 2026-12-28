@@ -11,6 +11,7 @@ import { pathToFileURL } from "node:url";
 import { ModuleKind, transpileModule } from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import electronEntrypoints from "../build-support/electron-entrypoints.json";
+import { calculateTrayWindowBounds } from "../src/main/trayWindowPosition";
 import { RefreshLifecycle } from "../src/main/refreshLifecycle";
 import { defaultPersistedSnapshot } from "../src/shared/domain";
 
@@ -55,8 +56,12 @@ describe("main startup activation", () => {
       const loads: { url: string; finish: () => void; fail: () => void }[] = [];
       class FakeWindow extends EventEmitter {
         visible = false;
+        destroyed = false;
         currentURL = "";
-        webContents = Object.assign(new EventEmitter(), { getURL: () => this.currentURL });
+        webContents = Object.assign(new EventEmitter(), {
+          getURL: () => this.currentURL,
+          send: vi.fn()
+        });
         constructor(readonly options: { webPreferences?: { preload?: string } }) {
           super();
           windows.push(this);
@@ -84,11 +89,26 @@ describe("main startup activation", () => {
         show() {
           this.visible = true;
         }
+        bounds = { x: 0, y: 0, width: 440, height: 72 };
+        getBounds() {
+          return { ...this.bounds };
+        }
+        setBounds(bounds: typeof this.bounds) {
+          this.bounds = bounds;
+        }
+        isVisible() {
+          return this.visible;
+        }
+        setAlwaysOnTop() {}
         focus() {}
         hide() {
           this.visible = false;
         }
+        isDestroyed() {
+          return this.destroyed;
+        }
         destroy() {
+          this.destroyed = true;
           this.webContents.emit("destroyed");
           this.emit("closed");
         }
@@ -117,6 +137,7 @@ describe("main startup activation", () => {
       const snapshot = { ...defaultPersistedSnapshot(), showMenuBarIcon: false };
       class FakeStore extends EventEmitter {
         catchUpAutoRefresh = catchUpAutoRefresh;
+        waitingAdminPrompt = () => undefined;
         getSnapshot() {
           return snapshot;
         }
@@ -128,6 +149,7 @@ describe("main startup activation", () => {
         }
       }
       const showErrorBox = vi.fn();
+      let workWidth = 800;
       const modules: Record<string, unknown> = {
         electron: {
           app: electronApp,
@@ -135,7 +157,12 @@ describe("main startup activation", () => {
           BrowserWindow: FakeWindow,
           nativeTheme: {},
           powerMonitor,
-          screen: new EventEmitter()
+          screen: Object.assign(new EventEmitter(), {
+            getDisplayMatching: () => ({
+              id: 1,
+              workArea: { x: 0, y: 0, width: workWidth, height: 500 }
+            })
+          })
         },
         "node:path": path,
         "node:fs/promises": {},
@@ -170,7 +197,7 @@ describe("main startup activation", () => {
         "./appMetadata": { appMetadata: () => ({ version: "1", buildNumber: "1" }) },
         "../shared/diagnostics": {},
         "./trayStatus": {},
-        "../shared/ipc": {},
+        "../shared/ipc": { ipcChannels: { menuPanelMeasure: "baseline:menuPanelMeasure" } },
         "../shared/security": {},
         "./persistence": {
           SnapshotPersistence: class {
@@ -180,7 +207,7 @@ describe("main startup activation", () => {
             }
           }
         },
-        "./trayWindowPosition": {},
+        "./trayWindowPosition": { calculateTrayWindowBounds },
         "./updateStore": { UpdateStore: FakeStore },
         "./catalogueCacheDirectory": { catalogueCacheDirectory: () => "/fixture/cache" },
         "./backendIpcAuthorization": {},
@@ -189,6 +216,8 @@ describe("main startup activation", () => {
       };
       const errors = vi.fn();
       const context = createContext({
+        setTimeout: (...args: Parameters<typeof setTimeout>) => setTimeout(...args),
+        clearTimeout: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
         exports: {},
         require: (name: string) => {
           if (!(name in modules)) throw new Error(`Unexpected startup import: ${name}`);
@@ -314,8 +343,88 @@ describe("main startup activation", () => {
         expect(runInContext("menuWindow", context)).toBeUndefined();
         const replacement = runInContext("createMenuWindow()", context);
         expect(replacement).not.toBe(trayWindow);
-        replacement.destroy();
-        loads[5]!.fail();
+        loads[5]!.finish();
+        await vi.advanceTimersByTimeAsync(0);
+        // Opening uses the latest intrinsic height; interaction may grow (without moving
+        // a dragged panel back to the tray) but not shrink it until the next opening.
+        runInContext(
+          "tray = {getBounds: () => ({x: 380,y: 0,width: 20,height: 24})}; toggleMenuWindow()",
+          context
+        );
+        expect(replacement.getBounds()).toEqual({ x: 170, y: 24, width: 440, height: 72 });
+        replacement.setBounds({ x: 98, y: 65, width: 440, height: 72 });
+        // Adjusting an unrelated monitor must not pull a dragged panel back to its tray.
+        const nativeScreen = (modules.electron as { screen: EventEmitter }).screen;
+        nativeScreen.emit("display-metrics-changed", {}, { id: 1 }, ["workArea"]);
+        expect(replacement.getBounds()).toEqual({ x: 170, y: 24, width: 440, height: 72 });
+        replacement.setBounds({ x: 98, y: 65, width: 440, height: 72 });
+        nativeScreen.emit("display-metrics-changed", {}, { id: 2 }, ["scaleFactor"]);
+        expect(replacement.getBounds()).toEqual({ x: 98, y: 65, width: 440, height: 72 });
+        runInContext("updateMenuPanelHeight(320,440); updateMenuPanelHeight(188,440)", context);
+        expect(replacement.getBounds()).toEqual({ x: 98, y: 65, width: 440, height: 320 });
+        runInContext("updateMenuPanelHeight(560,440)", context);
+        expect(replacement.getBounds()).toEqual({ x: 98, y: 0, width: 440, height: 500 });
+        runInContext("toggleMenuWindow(); toggleMenuWindow()", context);
+        expect(replacement.isVisible()).toBe(false);
+        const cancelled = replacement.webContents.send.mock.lastCall![1];
+        // Double click cancels a pending open. Its late response must neither
+        // present that panel nor satisfy the next opening.
+        runInContext("toggleMenuWindow(); toggleMenuWindow()", context);
+        runInContext(`updateMenuPanelHeight(400,440,${cancelled})`, context);
+        expect(replacement.isVisible()).toBe(false);
+        const opening = replacement.webContents.send.mock.lastCall![1];
+        runInContext(`updateMenuPanelHeight(177,440,${opening})`, context);
+        expect(replacement.isVisible()).toBe(true);
+        expect(replacement.getBounds()).toEqual({ x: 170, y: 24, width: 440, height: 177 });
+        runInContext("toggleMenuWindow()", context);
+        workWidth = 350;
+        runInContext(
+          "toggleMenuWindow(); updateMenuPanelHeight(460,350,menuOpening); toggleMenuWindow()",
+          context
+        );
+        workWidth = 800;
+        runInContext("toggleMenuWindow(); updateMenuPanelHeight(460,350)", context);
+        await vi.advanceTimersByTimeAsync(80);
+        expect(replacement.isVisible()).toBe(true);
+        expect(replacement.getBounds().height).toBe(72);
+        runInContext(
+          "updateMenuPanelHeight(142,440,menuOpening); updateMenuPanelHeight(99,440); tray = undefined",
+          context
+        );
+        expect(replacement.getBounds().height).toBe(142);
+        // The initial load succeeded; losing the renderer later must also let
+        // the next tray click create a usable window without restarting Baseline.
+        replacement.webContents.emit("render-process-gone", {}, { reason: "crashed", exitCode: 1 });
+        expect(runInContext("menuWindow", context)).toBeUndefined();
+        const recovered = runInContext("createMenuWindow()", context);
+        expect(recovered).not.toBe(replacement);
+        // Rapid toggling while the renderer is still loading reuses one panel.
+        runInContext(
+          "tray = {getBounds: () => ({x: 380,y: 0,width: 20,height: 24}), destroy: () => {}}; toggleMenuWindow()",
+          context
+        );
+        expect(recovered.getBounds().height).toBe(72);
+        expect(recovered.isVisible()).toBe(true);
+        runInContext("toggleMenuWindow()", context);
+        expect(recovered.isVisible()).toBe(false);
+        runInContext("toggleMenuWindow()", context);
+        expect(recovered.isVisible()).toBe(true);
+        expect(runInContext("menuWindow", context)).toBe(recovered);
+        expect(loads).toHaveLength(7);
+        // Dev builds intentionally keep the panel open to permit inspection.
+        recovered.emit("blur");
+        expect(recovered.isVisible()).toBe(true);
+        // A tray removed while loading must not let its late rejection close
+        // the replacement created by the next tray or log a misleading error.
+        runInContext("destroyTray()", context);
+        expect(recovered.isDestroyed()).toBe(true);
+        const next = runInContext("createMenuWindow()", context);
+        expect(next).not.toBe(recovered);
+        loads[6]!.fail();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(runInContext("menuWindow", context)).toBe(next);
+        expect(next.isDestroyed()).toBe(false);
+        loads[7]!.finish();
         await vi.advanceTimersByTimeAsync(0);
         expect(errors).toHaveBeenCalledTimes(outcome === "reject" ? 2 : 1);
       } finally {

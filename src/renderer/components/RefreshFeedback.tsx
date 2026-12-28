@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { AlertTriangle, ChevronDown, Info, RefreshCcw } from "lucide-react";
+import { AlertTriangle, ChevronDown, Hourglass, Info, RefreshCcw } from "lucide-react";
 import { useMemo } from "react";
 import type { AppProviderCheck, BaselineSnapshot } from "../../shared/domain";
 import { baseline } from "../ipc";
@@ -117,13 +117,20 @@ function UpdateCheckList({
   );
 }
 
-export function RefreshControl({ snapshot }: { snapshot: BaselineSnapshot }) {
+export function RefreshControl({
+  snapshot,
+  compact = false
+}: {
+  snapshot: BaselineSnapshot;
+  compact?: boolean;
+}) {
   const disabled = snapshot.isRefreshing || snapshot.isHomebrewCleanupLocked;
   return (
     <div className="refresh-control">
       <button
         className="toolbar-button refresh-button"
         onClick={() => void baseline.refresh(false)}
+        aria-busy={compact && snapshot.isRefreshing ? true : undefined}
         title="Refresh"
       >
         <RefreshCcw
@@ -131,6 +138,13 @@ export function RefreshControl({ snapshot }: { snapshot: BaselineSnapshot }) {
           size={16}
           strokeWidth={toolbarIconStrokeWidth}
         />
+        {compact && snapshot.isRefreshing && (
+          <Hourglass
+            className="refresh-static-busy"
+            size={16}
+            strokeWidth={toolbarIconStrokeWidth}
+          />
+        )}
       </button>
       <ToolbarPopover label="Refresh options" icon={<ChevronDown size={12} />} menu>
         {(close) => (

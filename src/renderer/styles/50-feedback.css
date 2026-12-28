@@ -109,6 +109,13 @@
   backdrop-filter: blur(18px) saturate(1.2);
 }
 
+.action-surface:has(.app-shell.compact) ~ .confirmation-backdrop > .confirmation-card {
+  width: min(270px, 100%);
+  max-height: calc(100vh - 24px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
 .confirmation-card h2 {
   margin: 0;
   color: #0d0d0d;
@@ -258,6 +265,33 @@
   overflow-y: auto;
   margin: 8px 14px;
   font-size: 14px;
+}
+
+/* Bound the whole notice area, not each error separately: the compact panel
+   must still leave room to reach the update rows after several failures. */
+.compact-feedback {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 50%;
+  overflow: auto;
+}
+
+.compact-feedback-body {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+}
+
+.compact-feedback-body > .notice {
+  flex: none;
+  overflow-wrap: anywhere;
+}
+
+.compact-feedback-body > .operation-failures {
+  max-height: none;
+  overflow: visible;
 }
 
 .app-shell:not(.compact):not(.settings-shell) .content > .operation-failures {

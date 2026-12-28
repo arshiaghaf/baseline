@@ -224,6 +224,8 @@ function installBaselineMock() {
     removeDirectory: vi.fn(),
     copyOperationFailure: vi.fn(async () => true),
     copyDiagnostics: vi.fn(),
+    onMenuPanelMeasure: vi.fn(() => () => undefined),
+    setMenuPanelHeight: vi.fn(async () => {}),
     showMainWindow: vi.fn(),
     showSettings: vi.fn(),
     onSnapshotChanged: vi.fn(() => () => undefined),
@@ -2130,6 +2132,228 @@ describe("renderer button parity", () => {
     expect(screen.getByText("Current version")).toBeInTheDocument();
     expect(await screen.findByText("0.1.0")).toBeInTheDocument();
     expect(screen.getByText("Diagnostic report")).toBeInTheDocument();
+  });
+
+  it("keeps a collapsed tray search out of the accessibility tree without losing its query", () => {
+    render(
+      <Dashboard
+        compact
+        onOpenSettings={() => undefined}
+        snapshot={snapshot({ searchText: "obsidian" })}
+      />
+    );
+    const toggle = screen.getByRole("button", { name: "Close Search" });
+    const input = screen.getByPlaceholderText("Search");
+    expect(input).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Clear Search" })).toBeInTheDocument();
+
+    fireEvent.mouseDown(toggle);
+    fireEvent.click(toggle, { detail: 1 });
+
+    expect(screen.queryByRole("button", { name: "Clear Search" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    const field = document.getElementById(toggle.getAttribute("aria-controls")!);
+    expect(field).toHaveAttribute("inert");
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("textbox", { name: "Search" })).toHaveFocus();
+    expect(input).toHaveValue("obsidian");
+    expect(window.baseline.setSearchText).not.toHaveBeenCalled();
+  });
+
+  it("closes compact search on Escape, restoring focus and preserving the query", () => {
+    render(
+      <Dashboard
+        compact
+        onOpenSettings={() => undefined}
+        snapshot={snapshot({ searchText: "example" })}
+      />
+    );
+
+    const input = screen.getByRole("textbox", { name: "Search" });
+    const trigger = screen.getByRole("button", { name: "Close Search" });
+    expect(input).toHaveFocus();
+    fireEvent.keyDown(input, { key: "Escape", isComposing: true });
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(input).toHaveFocus();
+
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(trigger).toHaveFocus();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+
+    fireEvent.click(trigger);
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("example");
+    expect(window.baseline.setSearchText).not.toHaveBeenCalled();
+  });
+
+  it("lets Escape dismiss an open row menu before the compact search", () => {
+    render(
+      <Dashboard
+        compact
+        onOpenSettings={() => undefined}
+        snapshot={snapshot({ searchText: "example" })}
+      />
+    );
+    const input = screen.getByRole("textbox", { name: "Search" });
+    const trigger = screen.getByRole("button", { name: "Close Search" });
+    const actions = screen.getByRole("button", { name: "Actions" });
+    fireEvent.click(actions, { detail: 1 });
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    expect(input).toHaveFocus();
+
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("does not reopen compact search for a delayed acknowledgement of its own edit", () => {
+    const view = (state: BaselineSnapshot) => (
+      <Dashboard compact snapshot={state} onOpenSettings={() => undefined} />
+    );
+    const { rerender } = render(view(snapshot({ snapshotRevision: 0 })));
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Search" }), {
+      target: { value: "a" }
+    });
+    const firstID = vi.mocked(window.baseline.setSearchText).mock.calls.at(-1)![1];
+    fireEvent.change(screen.getByRole("textbox", { name: "Search" }), {
+      target: { value: "app" }
+    });
+    const latestID = vi.mocked(window.baseline.setSearchText).mock.calls.at(-1)![1];
+    fireEvent.click(screen.getByRole("button", { name: "Close Search" }));
+
+    rerender(
+      view(snapshot({ searchText: "a", searchTextRequestID: firstID, snapshotRevision: 1 }))
+    );
+    expect(screen.getByRole("button", { name: "Search" })).toBeInTheDocument();
+    rerender(
+      view(snapshot({ searchText: "app", searchTextRequestID: latestID, snapshotRevision: 2 }))
+    );
+    expect(screen.getByRole("button", { name: "Search" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(screen.getByRole("textbox", { name: "Search" })).toHaveValue("app");
+  });
+
+  it("does not reopen dismissed search for an older external query while a local edit is pending", () => {
+    const view = (state: BaselineSnapshot) => (
+      <Dashboard compact snapshot={state} onOpenSettings={() => undefined} />
+    );
+    const { rerender } = render(view(snapshot({ snapshotRevision: 0 })));
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Search" }), {
+      target: { value: "my newer query" }
+    });
+    const localID = vi.mocked(window.baseline.setSearchText).mock.calls.at(-1)![1];
+    fireEvent.click(screen.getByRole("button", { name: "Close Search" }));
+
+    rerender(
+      view(snapshot({ searchText: "older", searchTextRequestID: "other:1", snapshotRevision: 1 }))
+    );
+    expect(screen.queryByRole("textbox", { name: "Search" })).not.toBeInTheDocument();
+    rerender(
+      view(
+        snapshot({
+          searchText: "my newer query",
+          searchTextRequestID: localID,
+          snapshotRevision: 2
+        })
+      )
+    );
+    expect(screen.queryByRole("textbox", { name: "Search" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(screen.getByRole("textbox", { name: "Search" })).toHaveValue("my newer query");
+  });
+
+  it.each([true, false])(
+    "keeps coalesced local acknowledgement consistent with sequential dismissal (response first=%s)",
+    async (responseFirst) => {
+      let acknowledge!: (value: { requestID: string; snapshotRevision: number }) => void;
+      vi.mocked(window.baseline.setSearchText).mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            acknowledge = resolve;
+          })
+      );
+      const view = (state: BaselineSnapshot) => (
+        <Dashboard compact snapshot={state} onOpenSettings={() => undefined} />
+      );
+      const { rerender } = render(view(snapshot({ snapshotRevision: 0 })));
+      fireEvent.click(screen.getByRole("button", { name: "Search" }));
+      fireEvent.change(screen.getByRole("textbox", { name: "Search" }), {
+        target: { value: "local" }
+      });
+      const requestID = vi.mocked(window.baseline.setSearchText).mock.calls.at(-1)![1]!;
+      fireEvent.click(screen.getByRole("button", { name: "Close Search" }));
+      if (responseFirst) await act(async () => acknowledge({ requestID, snapshotRevision: 1 }));
+      rerender(
+        view(snapshot({ searchText: "newer", searchTextRequestID: "other:1", snapshotRevision: 2 }))
+      );
+      if (!responseFirst) await act(async () => acknowledge({ requestID, snapshotRevision: 1 }));
+      expect(screen.queryByRole("textbox", { name: "Search" })).not.toBeInTheDocument();
+
+      // Once an external clear is accepted, a subsequent external query reveals the field again.
+      rerender(
+        view(snapshot({ searchText: "", searchTextRequestID: "other:2", snapshotRevision: 3 }))
+      );
+      expect(screen.queryByRole("textbox", { name: "Search" })).not.toBeInTheDocument();
+      rerender(
+        view(
+          snapshot({
+            searchText: "new search",
+            searchTextRequestID: "other:3",
+            snapshotRevision: 4
+          })
+        )
+      );
+      expect(screen.getByRole("textbox", { name: "Search" })).toHaveValue("new search");
+    }
+  );
+
+  it("still opens compact search for an external empty-to-nonempty query", () => {
+    const view = (state: BaselineSnapshot) => (
+      <Dashboard compact snapshot={state} onOpenSettings={() => undefined} />
+    );
+    const { rerender } = render(view(snapshot({ snapshotRevision: 0 })));
+    expect(screen.getByRole("button", { name: "Search" })).toBeInTheDocument();
+
+    rerender(
+      view(
+        snapshot({
+          searchText: "example",
+          searchTextRequestID: "other-renderer:1",
+          snapshotRevision: 1
+        })
+      )
+    );
+    expect(screen.getByRole("button", { name: "Close Search" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Search" })).toHaveValue("example");
+    expect(screen.getByRole("textbox", { name: "Search" })).toHaveFocus();
+  });
+
+  it("cancels a deferred outside dismissal when compact search is explicitly reopened", async () => {
+    vi.useFakeTimers();
+    try {
+      render(
+        <Dashboard
+          compact
+          snapshot={snapshot({ searchText: "query" })}
+          onOpenSettings={() => undefined}
+        />
+      );
+      fireEvent.click(document.body);
+      fireEvent.click(screen.getByRole("button", { name: "Close Search" }));
+      fireEvent.click(screen.getByRole("button", { name: "Search" }));
+      await act(async () => {
+        vi.runOnlyPendingTimers();
+      });
+      expect(screen.getByRole("textbox", { name: "Search" })).toHaveValue("query");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("opens compact toolbar search and collapses it on outside click without clearing text", async () => {

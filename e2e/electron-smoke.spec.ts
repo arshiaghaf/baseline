@@ -11,6 +11,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { defaultPersistedSnapshot } from "../src/shared/domain";
 import { version } from "../src/shared/version";
+import { ipcChannels } from "../src/shared/ipc";
 import { visualSnapshot } from "./visualSnapshot";
 import type { E2ECommandControl } from "./commandRunner";
 import { cleanupApplications, type OwnedApplication } from "./applicationCleanup";
@@ -90,6 +91,7 @@ const expectedBaselineAPI = [
   "getSnapshot",
   "getToolStatus",
   "installHomebrewItem",
+  "onMenuPanelMeasure",
   "onSnapshotChanged",
   "onSnapshotProgress",
   "openApp",
@@ -101,6 +103,7 @@ const expectedBaselineAPI = [
   "refresh",
   "refreshToolStatus",
   "removeDirectory",
+  "setMenuPanelHeight",
   "setSearchText",
   "setSelectedTab",
   "showMainWindow",
@@ -706,9 +709,223 @@ test("routes native tray events with the Dock hidden and protects a running upda
   launchedApps.delete(application);
 });
 
-test("fits the compact window to changing work areas and restores its preferred size", async () => {
+test("fits menu panel content on opening, grows without focus loss, and shrinks on reopening", async () => {
   const userData = await mkdtemp(path.join(os.tmpdir(), "baseline-e2e-"));
-  await writeFile(path.join(userData, "baseline-snapshot.json"), JSON.stringify(visualSnapshot()));
+  await writeFile(
+    path.join(userData, "baseline-snapshot.json"),
+    JSON.stringify({ ...defaultPersistedSnapshot(), autoRefreshEnabled: false })
+  );
+  const application = await launchBaseline({ packaged: true, userData });
+  const main = await application.firstWindow();
+  await expect(main.locator("h1")).toContainText("All");
+  await expect
+    .poll(() =>
+      application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isVisible())
+    )
+    .toBe(true);
+  await application.evaluate(({ Tray }) => {
+    const probe: NativeTrayProbe = { dialogs: [], selfUpdateChecks: 0, command: { commands: [] } };
+    (globalThis as typeof globalThis & { nativeTrayProbe?: NativeTrayProbe }).nativeTrayProbe =
+      probe;
+    const setTitle = Tray.prototype.setTitle;
+    Tray.prototype.setTitle = function (title, options) {
+      probe.tray = this;
+      if (options) setTitle.call(this, title, options);
+      else setTitle.call(this, title);
+    };
+  });
+  await main.evaluate(() => window.baseline.updatePreferences({ appearancePreference: "dark" }));
+  const baseline = await main.evaluate(() => window.baseline.getSnapshot());
+  const compactReady = application.waitForEvent("window");
+  const mainBounds = await application.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0]!.getBounds()
+  );
+  const workArea = await application.evaluate(({ screen }) => {
+    const display = screen.getPrimaryDisplay();
+    screen.getDisplayMatching = () => display;
+    const area = display.workArea;
+    const tray = (globalThis as typeof globalThis & { nativeTrayProbe?: NativeTrayProbe })
+      .nativeTrayProbe!.tray!;
+    tray.getBounds = () => ({
+      x: area.x + area.width - 26,
+      y: area.y - 22,
+      width: 24,
+      height: 22
+    });
+    tray.emit("click");
+    return area;
+  });
+  const compact = await compactReady;
+  const compactBounds = () =>
+    application.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()
+        .find((window) => window.webContents.getURL().endsWith("#/menubar"))!
+        .getBounds()
+    );
+  const cap = Math.min(560, workArea.height);
+  const width = Math.min(440, workArea.width);
+  await expect(compact.locator(".compact")).toBeVisible();
+  await expect(compact.getByText("Refresh to check app updates.", { exact: true })).toBeVisible();
+  await expect.poll(async () => (await compactBounds()).height).toBeLessThan(cap);
+  // The cold window may start at a short loading fallback. Wait until
+  // both empty sections are fitted before observing the settled bounds.
+  await expect
+    .poll(() =>
+      compact.locator(".content").evaluate((el) => el.scrollHeight <= el.clientHeight + 1)
+    )
+    .toBe(true);
+  // Layout visibility alone does not guarantee that content is within the
+  // brief cold-start viewport. Require the guidance to be actually readable.
+  await expect(compact.getByText("Refresh to check app updates.", { exact: true })).toBeInViewport({
+    ratio: 0.99
+  });
+  const empty = await compactBounds();
+  expect(empty.width).toBe(width);
+  expect(empty.x).toBe(workArea.x + workArea.width - width);
+  expect(empty.y).toBe(workArea.y);
+
+  // Publish only disposable renderer snapshots. No actual install, scan or
+  // refresh is necessary to exercise the production measurement and IPC path.
+  let revision = baseline.snapshotRevision ?? 0;
+  const publish = async (count: number, query = "", refreshErrorMessage?: string) => {
+    const apps = Array.from({ length: count }, (_, index) => ({
+      ...visualSnapshot().apps[0]!,
+      id: `adaptive-${index}`,
+      displayName: `Adaptive Example ${index}`,
+      bundlePath: `/synthetic/Adaptive Example ${index}.app`
+    }));
+    const updates = apps.map((app) => ({
+      ...visualSnapshot().updates[0]!,
+      id: app.id,
+      appID: app.id
+    }));
+    await application.evaluate(
+      ({ BrowserWindow }, { channel, state }) => {
+        BrowserWindow.getAllWindows()
+          .find((window) => window.webContents.getURL().endsWith("#/menubar"))!
+          .webContents.send(channel, state);
+      },
+      {
+        channel: ipcChannels.snapshotChanged,
+        state: {
+          ...baseline,
+          apps,
+          updates,
+          homebrewItems: [],
+          searchText: query,
+          refreshErrorMessage,
+          snapshotRevision: ++revision
+        }
+      }
+    );
+  };
+
+  await publish(1);
+  await expect(compact.getByText("Adaptive Example 0", { exact: true })).toBeVisible();
+  await expect.poll(async () => (await compactBounds()).height).toBeLessThan(cap);
+  await expect
+    .poll(() =>
+      compact.locator(".content").evaluate((el) => el.scrollHeight <= el.clientHeight + 1)
+    )
+    .toBe(true);
+  await expect(compact.getByText("Adaptive Example 0", { exact: true })).toBeInViewport({
+    ratio: 0.99
+  });
+  const search = compact.getByRole("button", { name: "Search", exact: true });
+  await search.click();
+  const input = compact.getByRole("textbox", { name: "Search" });
+  await expect(input).toBeFocused();
+  await publish(24, "Adaptive Example");
+  await expect(compact.getByText("Adaptive Example 23", { exact: true })).toBeVisible();
+  await expect.poll(compactBounds).toEqual({
+    x: empty.x,
+    y: empty.y,
+    width,
+    height: cap
+  });
+  await expect(input).toBeFocused();
+  const content = compact.locator(".content");
+  expect(await content.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+
+  // Closing the search and removing all rows must not unexpectedly move the
+  // controls while the panel remains open. Shrink only after a fresh opening.
+  await compact.keyboard.press("Escape");
+  await expect(search).toBeFocused();
+  await publish(0);
+  await expect(compact.getByText("Refresh to check app updates.", { exact: true })).toBeVisible();
+  expect((await compactBounds()).height).toBe(cap);
+  await application.evaluate(({ BrowserWindow }) => {
+    const panel = BrowserWindow.getAllWindows().find((window) =>
+      window.webContents.getURL().endsWith("#/menubar")
+    )!;
+    panel.hide();
+  });
+  await expect
+    .poll(() =>
+      application.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()
+          .find((window) => window.webContents.getURL().endsWith("#/menubar"))!
+          .isVisible()
+      )
+    )
+    .toBe(false);
+  await application.evaluate(() => {
+    const tray = (globalThis as typeof globalThis & { nativeTrayProbe?: NativeTrayProbe })
+      .nativeTrayProbe!.tray!;
+    tray.emit("click");
+  });
+  await expect
+    .poll(() =>
+      application.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()
+          .find((window) => window.webContents.getURL().endsWith("#/menubar"))!
+          .isVisible()
+      )
+    )
+    .toBe(true);
+  await expect.poll(async () => (await compactBounds()).height).toBeLessThan(cap);
+  await expect
+    .poll(() =>
+      compact.locator(".content").evaluate((el) => el.scrollHeight <= el.clientHeight + 1)
+    )
+    .toBe(true);
+  await expect(compact.getByText("Refresh to check app updates.", { exact: true })).toBeInViewport({
+    ratio: 0.99
+  });
+  const reopened = await compactBounds();
+  expect(reopened).toMatchObject({ x: empty.x, y: empty.y, width });
+  expect(reopened.height).toBeLessThan(cap);
+  const message = `Update check failed. ${"Retry the update check. ".repeat(12)}`;
+  await publish(0, "", message.trim());
+  await expect(compact.locator(".notice")).toHaveText(message.trim());
+  await expect.poll(async () => (await compactBounds()).height).toBeGreaterThan(reopened.height);
+  expect((await compactBounds()).height).toBeLessThanOrEqual(cap);
+  expect(
+    await application.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()
+        .find((window) => window.webContents.getURL().endsWith("#/main"))!
+        .getBounds()
+    )
+  ).toEqual(mainBounds);
+  await closeApp(application);
+});
+
+test("fits a full compact window to changing work areas and restores its maximum size", async () => {
+  const userData = await mkdtemp(path.join(os.tmpdir(), "baseline-e2e-"));
+  const snapshot = visualSnapshot();
+  // Guarantee the natural content exceeds the panel maximum, independently
+  // of typography, density, or the shared visual fixture's ordinary inventory.
+  for (let index = 0; index < 24; index++) {
+    const id = `display-fixture-${index}`;
+    snapshot.apps.push({
+      ...snapshot.apps[0]!,
+      id,
+      displayName: `Display Fixture ${index}`,
+      bundlePath: `/synthetic/Display Fixture ${index}.app`
+    });
+    snapshot.updates.push({ ...snapshot.updates[0]!, id, appID: id });
+  }
+  await writeFile(path.join(userData, "baseline-snapshot.json"), JSON.stringify(snapshot));
   const application = await launchBaseline({ packaged: true, userData });
   const main = await application.firstWindow();
   await expect(main.locator("h1")).toContainText("All");
@@ -768,7 +985,7 @@ test("fits the compact window to changing work areas and restores its preferred 
       return element.scrollTop;
     })
   ).toBeGreaterThan(0);
-  await application.evaluate(({ screen }) => {
+  const restoredArea = await application.evaluate(({ screen }) => {
     const real = screen.getPrimaryDisplay();
     screen.getDisplayMatching = () => real;
     const tray = (globalThis as typeof globalThis & { nativeTrayProbe?: NativeTrayProbe })
@@ -780,13 +997,17 @@ test("fits the compact window to changing work areas and restores its preferred 
       height: 24
     });
     screen.emit("display-metrics-changed", {}, real, ["workArea", "scaleFactor"]);
+    return real.workArea;
   });
   await expect
     .poll(async () => {
       const bounds = await compactBounds();
       return { width: bounds.width, height: bounds.height };
     })
-    .toEqual({ width: 440, height: 560 });
+    .toEqual({
+      width: Math.min(440, restoredArea.width),
+      height: Math.min(560, restoredArea.height)
+    });
   await application.evaluate(({ screen }) => {
     const real = screen.getPrimaryDisplay();
     const workArea = { x: real.workArea.x + 20, y: real.workArea.y + 20, width: 360, height: 380 };

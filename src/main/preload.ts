@@ -58,6 +58,13 @@ const api: BaselineAPI = {
   copyOperationFailure: (id, attemptID) =>
     ipcRenderer.invoke(ipcChannels.copyOperationFailure, id, attemptID),
   copyDiagnostics: () => ipcRenderer.invoke(ipcChannels.copyDiagnostics),
+  onMenuPanelMeasure: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, opening: number) => callback(opening);
+    ipcRenderer.on(ipcChannels.menuPanelMeasure, listener);
+    return () => ipcRenderer.off(ipcChannels.menuPanelMeasure, listener);
+  },
+  setMenuPanelHeight: (height, width, opening) =>
+    ipcRenderer.invoke(ipcChannels.setMenuPanelHeight, height, width, opening),
   showMainWindow: () => ipcRenderer.invoke(ipcChannels.showMainWindow),
   showSettings: () => ipcRenderer.invoke(ipcChannels.showSettings),
   onSnapshotChanged: (callback) => {
