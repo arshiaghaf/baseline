@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.13.3 — 2026-12-28
+
+### Highlights
+
+- **A menu bar panel that fits its contents.** It opens at the right height for the available content and grows when needed, keeping controls and release notes reachable without shifting unnecessarily. ([#470](https://github.com/arshiaghaf/baseline/pull/470))
+- **Faster update checks and a more responsive app.** Installed app scans make better use of parallel reads, and large Homebrew inventories, search results and CLI responses require less repeated work. ([#469](https://github.com/arshiaghaf/baseline/pull/469))
+
+### Added
+
+- The menu bar panel adapts to its display and content, keeps its existing appearance, and respects Reduce Motion during refresh feedback. ([#470](https://github.com/arshiaghaf/baseline/pull/470))
+- A permanent direct download link always points to the current notarized Baseline release. ([#465](https://github.com/arshiaghaf/baseline/pull/465))
+
+### Fixed
+
+- Menu bar search retains keyboard focus, long version labels and confirmation text stay readable, and quickly closing and reopening the panel no longer leaves stale layout or search state. The panel can recover from a renderer crash without restarting Baseline. ([#470](https://github.com/arshiaghaf/baseline/pull/470))
+- Search now finds installed Homebrew casks by linked app names and bundle identifiers, preserves keyboard focus and text composition, and Settings resets its scroll position when changing sections. ([#469](https://github.com/arshiaghaf/baseline/pull/469))
+- Improved the accuracy of Homebrew update results, including dependency changes, partial failures and already-current packages. App Store updates no longer retry when the previous updater process may still be running. ([#469](https://github.com/arshiaghaf/baseline/pull/469))
+- Update checks handle slow or temporarily unavailable sources more reliably, respect publisher retry windows, and preserve saved inventory and history during recovery. ([#469](https://github.com/arshiaghaf/baseline/pull/469))
+
 ## 0.13.2 — 2026-12-23
 
 ### Fixed
