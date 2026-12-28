@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import React, { useEffect, useLayoutEffect, useId, useRef, useState } from "react";
+import type { FloatingPopoverPosition } from "../types";
 
 /** A nonmodal toolbar disclosure, using the same surface as row action menus. */
 export function ToolbarPopover({
@@ -22,7 +23,7 @@ export function ToolbarPopover({
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  const [position, setPosition] = useState<{ left: number; top: number }>();
+  const [position, setPosition] = useState<FloatingPopoverPosition>();
   useLayoutEffect(() => {
     if (!open) return;
     const place = () => {

@@ -6,6 +6,7 @@ import type {
   AppRecord,
   BaselineSnapshot,
   HomebrewManagedItem,
+  HomebrewManagedItemKind,
   UpdateRecord
 } from "../shared/domain";
 import type {
@@ -267,7 +268,7 @@ export class ReleaseNotesService {
   }
 
   private content(
-    base: { title: string; version: string },
+    base: Pick<ReleaseNotesResult, "title" | "version">,
     source: ReleaseNotesResult["source"],
     text: string,
     format: ReleaseNotesFormat,
@@ -294,7 +295,7 @@ export class ReleaseNotesService {
   }
 
   private async remote(
-    base: { title: string; version: string },
+    base: Pick<ReleaseNotesResult, "title" | "version">,
     raw: string,
     signal: AbortSignal
   ): Promise<ReleaseNotesResult> {
@@ -327,7 +328,7 @@ export class ReleaseNotesService {
   }
 
   private async feed(
-    base: { title: string; version: string },
+    base: Pick<ReleaseNotesResult, "title" | "version">,
     url: string,
     target: ReleaseNotesTarget,
     signal: AbortSignal
@@ -353,7 +354,7 @@ export class ReleaseNotesService {
   }
 
   private async homebrew(
-    base: { title: string; version: string },
+    base: Pick<ReleaseNotesResult, "title" | "version">,
     item: HomebrewManagedItem,
     signal: AbortSignal
   ): Promise<ReleaseNotesResult> {
@@ -512,7 +513,7 @@ class NotesRateLimit extends Error {}
 /** A versioned source/download URL proves both the repository and the exact release tag. */
 export function githubReleaseFromMetadata(
   metadata: any,
-  kind: "formula" | "cask",
+  kind: HomebrewManagedItemKind,
   version: string
 ): { owner: string; repo: string; tag: string } | undefined {
   const raw = kind === "formula" ? metadata.urls?.stable?.url : metadata.url;

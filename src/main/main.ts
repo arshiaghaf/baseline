@@ -32,7 +32,12 @@ import type {
   MenuTab
 } from "../shared/domain";
 import { trayUpdateTitle } from "./trayStatus";
-import { ipcChannels, type PreferencePatch } from "../shared/ipc";
+import {
+  ipcChannels,
+  type PreferencePatch,
+  type WindowRoute,
+  type MainWindowRoute
+} from "../shared/ipc";
 import { isAllowedExternalURL } from "../shared/security";
 import { SnapshotPersistence } from "./persistence";
 import { calculateTrayWindowBounds } from "./trayWindowPosition";
@@ -54,7 +59,7 @@ declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined;
 declare const MAIN_WINDOW_VITE_NAME: string;
 
 let mainWindow: BrowserWindow | undefined;
-let mainWindowNavigation: { window: BrowserWindow; route: "main" | "settings" } | undefined;
+let mainWindowNavigation: { window: BrowserWindow; route: MainWindowRoute } | undefined;
 let menuWindow: BrowserWindow | undefined;
 let permissionGuideWindow: BrowserWindow | undefined;
 let tray: Tray | undefined;
@@ -290,7 +295,7 @@ async function verifyProfileStatsIntegrityAfterLaunch(): Promise<void> {
   }
 }
 
-function createMainWindow(route: "main" | "settings"): BrowserWindow {
+function createMainWindow(route: MainWindowRoute): BrowserWindow {
   if (mainWindow) {
     return mainWindow;
   }
@@ -479,10 +484,7 @@ function createMenuWindow(): BrowserWindow {
   return window;
 }
 
-async function loadRenderer(
-  window: BrowserWindow,
-  route: "main" | "menubar" | "settings" | "permission-guide"
-): Promise<void> {
+async function loadRenderer(window: BrowserWindow, route: WindowRoute): Promise<void> {
   if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
     await window.loadURL(`${MAIN_WINDOW_VITE_DEV_SERVER_URL}#/${route}`);
   } else {
@@ -623,7 +625,7 @@ function handleMainWindowClose(event: Electron.Event): void {
   }
 }
 
-function navigateMainWindow(window: BrowserWindow, route: "main" | "settings"): void {
+function navigateMainWindow(window: BrowserWindow, route: MainWindowRoute): void {
   // While a load is pending, getURL() can still describe the previous page.
   // Remember the latest intent and ignore superseded navigation failures.
   const navigation = { window, route };
@@ -638,7 +640,7 @@ function navigateMainWindow(window: BrowserWindow, route: "main" | "settings"): 
     });
 }
 
-function mainWindowRouteFromURL(url?: string): "main" | "settings" | undefined {
+function mainWindowRouteFromURL(url?: string): MainWindowRoute | undefined {
   if (!url) {
     return undefined;
   }
@@ -653,7 +655,7 @@ function mainWindowRouteFromURL(url?: string): "main" | "settings" | undefined {
   return undefined;
 }
 
-function showMainWindow(route: "main" | "settings"): void {
+function showMainWindow(route: MainWindowRoute): void {
   menuWindow?.hide();
   const window = createMainWindow(route);
   const currentRoute =

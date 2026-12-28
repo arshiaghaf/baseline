@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
+import type { CommandResult } from "../src/main/commandRunner";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -58,9 +59,7 @@ async function setup(
   const dir = await mkdtemp(path.join(os.tmpdir(), "baseline-sol-review-state-"));
   dirs.push(dir);
   const persistence = new SnapshotPersistence(dir);
-  const runBrewCommand = vi.fn<
-    (args: string[]) => Promise<{ success: boolean; status: number; output: string }>
-  >(async () => ({
+  const runBrewCommand = vi.fn<(args: string[]) => Promise<CommandResult>>(async () => ({
     success: false,
     status: 1,
     output: "Synthetic failure"

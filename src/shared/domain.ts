@@ -48,32 +48,30 @@ export type AppProviderCheck = {
   /** Last successful App Store source search, including a confirmed no-match. */
   discoveryCheckedAt?: string;
   status: "pending" | "checked" | "failed" | "unresolved";
-  source?: "appStore" | "sparkle" | "homebrew";
+  source?: Extract<UpdateSource, "appStore" | "sparkle" | "homebrew">;
   /** Successful version check; never advanced by a failed request or reused discovery. */
   checkedAt?: string;
 };
 
-export type AppStoreLookupResult = {
-  remoteVersion: VersionValue;
-  updateURL?: string;
-  releaseNotesSummary?: string;
-  releaseDate?: string;
-  appStoreItemID?: number;
-};
+export type AppStoreLookupResult = Pick<
+  UpdateRecord,
+  "remoteVersion" | "updateURL" | "releaseNotesSummary" | "releaseDate" | "appStoreItemID"
+>;
 
 export type SparkleVersionComparison = "marketing" | "build";
 
-export type SparkleLookupResult = {
-  remoteVersion: VersionValue;
-  remoteBuildVersion?: VersionValue;
+export type SparkleLookupResult = Pick<
+  UpdateRecord,
+  | "remoteVersion"
+  | "remoteBuildVersion"
+  | "updateURL"
+  | "updateURLKind"
+  | "releaseNotesURL"
+  | "releaseNotesContent"
+  | "releaseNotesFormat"
+  | "releaseDate"
+> & {
   versionComparison?: SparkleVersionComparison;
-  updateURL?: string;
-  // Provider metadata identifies an installer/archive enclosure, independently of its URL shape.
-  updateURLKind?: "download";
-  releaseNotesURL?: string;
-  releaseNotesContent?: string;
-  releaseNotesFormat?: import("./releaseNotes").ReleaseNotesFormat;
-  releaseDate?: string;
 };
 
 export type HomebrewLookupResult = {
@@ -82,12 +80,15 @@ export type HomebrewLookupResult = {
   homepageURL?: string;
 };
 
-export type HomebrewCaskEntry = {
+type HomebrewCatalogueEntry = {
   token: string;
-  fullToken?: string;
-  tap?: string;
   version: VersionValue;
   homepageURL?: string;
+};
+
+export type HomebrewCaskEntry = HomebrewCatalogueEntry & {
+  fullToken?: string;
+  tap?: string;
   presentation: HomebrewPresentation;
   bundleIdentifiers: string[];
   inferredBundleIdentifiers?: string[];
@@ -95,14 +96,14 @@ export type HomebrewCaskEntry = {
   installedAppPaths?: string[];
 };
 
-export type HomebrewCaskDiscoveryItem = {
+export type HomebrewCaskDiscoveryItem = Pick<
+  HomebrewCatalogueEntry,
+  "token" | "version" | "homepageURL"
+> & {
   id: string;
   kind: HomebrewManagedItemKind;
-  token: string;
   displayName: string;
   presentation?: HomebrewPresentation;
-  version: VersionValue;
-  homepageURL?: string;
 };
 
 export type HomebrewCaskIndex = {
@@ -111,10 +112,7 @@ export type HomebrewCaskIndex = {
   byAppBundleName: Record<string, HomebrewCaskEntry[]>;
 };
 
-export type HomebrewFormulaEntry = {
-  token: string;
-  version: VersionValue;
-  homepageURL?: string;
+export type HomebrewFormulaEntry = HomebrewCatalogueEntry & {
   description?: string;
 };
 
@@ -146,16 +144,20 @@ export type UpdateRecord = {
   checkedAt: string;
 };
 
-export type RecentlyUpdatedRecord = {
+/** Common history display fields, independent of app or package identity. */
+export type UpdateHistoryFields = {
   id: string;
-  appID: string;
   displayName: string;
-  source?: UpdateSource;
   fromVersion: VersionValue;
   toVersion: VersionValue;
+  updatedAt: string;
+};
+
+export type RecentlyUpdatedRecord = UpdateHistoryFields & {
+  appID: string;
+  source?: UpdateSource;
   fromBuildVersion?: VersionValue;
   toBuildVersion?: VersionValue;
-  updatedAt: string;
 };
 
 /** Historical comparison evidence only; never an update action or source authority. */
@@ -164,17 +166,13 @@ export type AppUpdateComparison = Pick<
   "appID" | "source" | "localVersion" | "localBuildVersion"
 >;
 
-export type HomebrewRecentlyUpdatedRecord = {
-  id: string;
+export type HomebrewRecentlyUpdatedRecord = UpdateHistoryFields & {
   itemID: string;
   token: string;
   kind: HomebrewManagedItemKind;
-  displayName: string;
-  fromVersion: VersionValue;
-  toVersion: VersionValue;
-  updatedAt: string;
 };
 
+// Persisted historical vocabulary; new update routes require explicit history support.
 export type ProfileStatsChannel = "appStore" | "sparkle" | "homebrew" | "web" | "unknown";
 
 export type ProfileStatsEventType = "appUpdate" | "homebrewUpdate" | "homebrewInstall";
@@ -336,7 +334,7 @@ export type HomebrewConfigurationReason = {
   setting?: HomebrewConfigurationSetting;
 };
 
-export type RefreshState = {
+export type RefreshState = Pick<PersistedSnapshot, "lastRefreshDate"> & {
   /** Current-session app discovery health; never inferred from notices or persisted. */
   appDiscoveryComplete?: boolean;
   /** Runtime-only failure of refresh computation, independent of operation errors. */
@@ -348,7 +346,6 @@ export type RefreshState = {
   isRefreshing: boolean;
   refreshErrorMessage?: string;
   lastRefreshNoticeMessage?: string;
-  lastRefreshDate?: string;
 };
 
 export type BaselineSnapshot = PersistedSnapshot &

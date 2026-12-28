@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
+import type { CommandResult } from "../src/main/commandRunner";
 import { mkdtemp, mkdir, symlink, rm, realpath } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -8,10 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const commandMock = vi.hoisted(() => ({
   calls: [] as string[][],
-  results: new Map<
-    string,
-    { success: boolean; status: number | null; output: string; stdout?: string; stderr?: string }
-  >()
+  results: new Map<string, CommandResult>()
 }));
 
 vi.mock("../src/main/commandRunner", () => ({

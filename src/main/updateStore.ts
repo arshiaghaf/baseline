@@ -24,7 +24,12 @@ import type {
 import { emptyHomebrewCaskIndex, normalizeAppearancePreference } from "../shared/domain";
 import type { HomebrewMaintenanceRunEvent } from "../shared/homebrewProgress";
 import { homebrewCommandToken, installedCaskEntry } from "../shared/homebrewIdentity";
-import type { PreferencePatch, SearchEditAcknowledgement } from "../shared/ipc";
+import type {
+  CollapsibleSectionKind,
+  PreferencePatch,
+  SearchEditAcknowledgement,
+  SnapshotAcknowledgement
+} from "../shared/ipc";
 import { validatedPreferencePatch } from "./preferenceValidation";
 import { isAllowedExternalURL, isValidHomebrewToken } from "../shared/security";
 import {
@@ -68,7 +73,8 @@ import { homebrewConfigurationValidatedMessage } from "../shared/homebrewConfigu
 import { HomebrewWorkLock } from "./homebrewWorkLock";
 import {
   HomebrewOperationsService,
-  type HomebrewOperationsState
+  type HomebrewOperationsState,
+  type PendingOperationFailure
 } from "./homebrewOperationsService";
 import { SnapshotPersistence } from "./persistence";
 import { KeychainProfileStatsIntegrity, type ProfileStatsIntegrity } from "./profileStatsIntegrity";
@@ -99,6 +105,7 @@ import { RefreshLifecycle } from "./refreshLifecycle";
 import {
   RefreshComputationService,
   homebrewInventoryIsComplete,
+  type RefreshClients,
   type RefreshOptions,
   type RefreshReadState
 } from "./refreshComputationService";
@@ -113,30 +120,25 @@ type StoreEvents = {
   homebrewCommand: [HomebrewMaintenanceRunEvent];
 };
 
-type HomebrewCaskSource = Pick<HomebrewCaskClient, "fetchIndex" | "lookupUpdate" | "searchCasks"> &
-  Partial<Pick<HomebrewCaskClient, "cacheStatus">>;
-type HomebrewFormulaSource = Pick<HomebrewFormulaClient, "fetchIndex" | "searchFormulae"> &
-  Partial<Pick<HomebrewFormulaClient, "cacheStatus">>;
-
 type RefreshRecoveryRequest = Required<Pick<RefreshOptions, "forceMetadata" | "forceAppDiscovery">>;
 
 const successfulUpdateHoldMs = 2000;
 
 export class UpdateStore extends EventEmitter<StoreEvents> {
   private readonly persistence: SnapshotPersistence;
-  private readonly scanner: Pick<BundleScannerClient, "scanApplications">;
+  private readonly scanner: RefreshClients["scanner"];
   private regionWrite?: Promise<void>;
   private regionRevision = 0;
-  private readonly sparkle: Pick<SparkleAppcastClient, "lookupOutcome">;
-  private readonly homebrew: HomebrewCaskSource;
-  private readonly homebrewFormula: HomebrewFormulaSource;
+  private readonly sparkle: RefreshClients["sparkle"];
+  private readonly homebrew: RefreshClients["homebrew"];
+  private readonly homebrewFormula: RefreshClients["homebrewFormula"];
   private readonly homebrewInventory: Pick<HomebrewInventoryClient, "fetchInventory">;
   private readonly selfUpdate: Pick<SelfUpdateClient, "lookup">;
   private selfUpdateCheckTask?: Promise<SelfUpdateRecord | undefined>;
   private selfUpdateSequence = 0;
   private latestSelfUpdateLookup?: Promise<SelfUpdateRecord | undefined>;
   private readonly currentAppVersion: VersionValue;
-  private readonly currentAppIdentity?: { bundlePath?: string; bundleIdentifier?: string };
+  private readonly currentAppIdentity?: Partial<Pick<AppRecord, "bundlePath" | "bundleIdentifier">>;
   private readonly runBrewCommand: typeof defaultRunBrewCommand;
   private readonly runMasCommand: typeof defaultRunMasCommand;
   private readonly isHomebrewCleanupUnconfirmed: () => boolean;
@@ -200,18 +202,14 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
     persisted: PersistedSnapshot;
     openExternalURL: (url: string) => Promise<boolean>;
     openAppBundle: (bundlePath: string) => Promise<void>;
-    clients?: Partial<{
-      scanner: Pick<BundleScannerClient, "scanApplications">;
-      appStore: Pick<AppStoreLookupClient, "lookupOutcome"> &
-        Partial<Pick<AppStoreLookupClient, "lookupOutcomes" | "storefront">>;
-      sparkle: Pick<SparkleAppcastClient, "lookupOutcome">;
-      homebrew: HomebrewCaskSource;
-      homebrewFormula: HomebrewFormulaSource;
-      homebrewInventory: Pick<HomebrewInventoryClient, "fetchInventory">;
-      selfUpdate: Pick<SelfUpdateClient, "lookup">;
-    }>;
+    clients?: Partial<
+      RefreshClients & {
+        homebrewInventory: Pick<HomebrewInventoryClient, "fetchInventory">;
+        selfUpdate: Pick<SelfUpdateClient, "lookup">;
+      }
+    >;
     currentAppVersion?: string;
-    currentAppIdentity?: { bundlePath?: string; bundleIdentifier?: string };
+    currentAppIdentity?: Partial<Pick<AppRecord, "bundlePath" | "bundleIdentifier">>;
     runBrewCommand?: typeof defaultRunBrewCommand;
     runMasCommand?: typeof defaultRunMasCommand;
     isHomebrewCleanupUnconfirmed?: () => boolean;
@@ -685,7 +683,7 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
     this.patch({ selectedTab });
   }
 
-  async toggleCollapsedSection(kind: "app" | "homebrew", sectionID: string): Promise<void> {
+  async toggleCollapsedSection(kind: CollapsibleSectionKind, sectionID: string): Promise<void> {
     this.requireOpen();
     if (
       (kind !== "app" && kind !== "homebrew") ||
@@ -707,7 +705,7 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
   async updatePreferences(
     patch: PreferencePatch,
     acknowledge = false
-  ): Promise<{ snapshotRevision: number } | void> {
+  ): Promise<SnapshotAcknowledgement | void> {
     this.requireOpen();
     patch = validatedPreferencePatch(patch);
     while (this.regionWrite) {
@@ -929,12 +927,7 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
   }
 
   private async recordOperationFailures(
-    failures: Array<{
-      entityID: string;
-      operation: OperationFailure["operation"];
-      result: CommandResult;
-      reason?: OperationFailure["reason"];
-    }>
+    failures: PendingOperationFailure[]
   ): Promise<string | undefined> {
     failures = failures.filter(
       ({ result }) =>

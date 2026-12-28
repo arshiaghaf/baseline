@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
+import type { SparkleProbeResult } from "../src/main/signedSelfUpdater";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -992,8 +993,8 @@ describe("self-update information checks", () => {
 
   it("drops a cancelled refresh's wait without aborting a shared native check", async () => {
     const controller = new AbortController();
-    let finish!: (value: { available: true; version: string }) => void;
-    const result = new Promise<{ available: true; version: string }>((resolve) => {
+    let finish!: (value: Extract<SparkleProbeResult, { available: true }>) => void;
+    const result = new Promise<Extract<SparkleProbeResult, { available: true }>>((resolve) => {
       finish = resolve;
     });
     const client = new SelfUpdateClient(() => result);

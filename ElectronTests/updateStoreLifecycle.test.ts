@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
+import type { CommandResult } from "../src/main/commandRunner";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -415,8 +416,8 @@ describe("update store lifecycle boundaries", () => {
   );
 
   it("starts app refresh after Homebrew settles while mas is still pending", async () => {
-    const brew = deferred<{ success: boolean; status: number; output: string }>();
-    const mas = deferred<{ success: boolean; status: number; output: string }>();
+    const brew = deferred<CommandResult>();
+    const mas = deferred<CommandResult>();
     const scanApplications = vi.fn(async () => [app("1")]);
     const store = await makeStore(
       { scanner: { scanApplications } },
@@ -447,7 +448,7 @@ describe("update store lifecycle boundaries", () => {
 
   it("does not let a slow mas probe block app checks or schedule work after quitting", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    const mas = deferred<{ success: boolean; status: number; output: string }>();
+    const mas = deferred<CommandResult>();
     const scanApplications = vi.fn(async () => []);
     const store = await makeStore(
       { scanner: { scanApplications } },
@@ -476,7 +477,7 @@ describe("update store lifecycle boundaries", () => {
   });
 
   it("preserves the quit reservation while the startup Homebrew probe is running", async () => {
-    const brew = deferred<{ success: boolean; status: number; output: string }>();
+    const brew = deferred<CommandResult>();
     const runBrewCommand = vi.fn(() => brew.promise);
     const scanApplications = vi.fn(async () => []);
     const store = await makeStore({ scanner: { scanApplications } }, { runBrewCommand });

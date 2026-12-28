@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
-import type { BaselineSnapshot, UpdateSource } from "./domain";
+import type { BaselineSnapshot, UpdateRecord, UpdateSource } from "./domain";
 import { homebrewPresentationLabel, sourceDisplayName } from "./domain";
 import { homebrewItemHasAppRepresentation } from "./homebrewAppLinking";
 import { formatAppDisplayVersion, type AppMetadata } from "./appMetadata";
@@ -206,7 +206,7 @@ function routeExceptionRows(
 
 function linkedHomebrewCaskForUpdate(
   snapshot: BaselineSnapshot,
-  update: { appID: string; homebrewToken?: string }
+  update: Pick<UpdateRecord, "appID" | "homebrewToken">
 ) {
   return snapshot.homebrewItems.find(
     (item) =>
@@ -218,13 +218,7 @@ function linkedHomebrewCaskForUpdate(
 
 function actionRouteForUpdate(
   snapshot: BaselineSnapshot,
-  update: {
-    appID: string;
-    source: UpdateSource;
-    appStoreItemID?: number;
-    homebrewToken?: string;
-    updateURL?: string;
-  }
+  update: Pick<UpdateRecord, "appID" | "source" | "appStoreItemID" | "homebrewToken" | "updateURL">
 ): string {
   if (update.source === "homebrew") {
     return linkedHomebrewCaskForUpdate(snapshot, update)
@@ -244,7 +238,7 @@ function actionRouteForUpdate(
   return externalOrAppRoute(update);
 }
 
-function externalOrAppRoute(update: { source: UpdateSource; updateURL?: string }): string {
+function externalOrAppRoute(update: Pick<UpdateRecord, "source" | "updateURL">): string {
   if (!update.updateURL) {
     return "Open app";
   }

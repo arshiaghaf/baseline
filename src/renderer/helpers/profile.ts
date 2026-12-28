@@ -6,16 +6,15 @@ import type {
   BaselineSnapshot,
   HomebrewManagedItem,
   ProfileStatsChannel,
-  ProfileStatsEvent
+  ProfileStatsAggregate
 } from "../../shared/domain";
 import { homebrewPresentationLabel, sourceDisplayName } from "../../shared/domain";
 import { profileStatsLifetimeFromEvents } from "../../shared/profileStats";
 import { homebrewItemHasAppRepresentation } from "../../shared/homebrewAppLinking";
 import { localCalendarDay } from "./calendar";
 
-type SummaryEvent = Pick<ProfileStatsEvent, "type" | "targetID" | "displayName" | "channel"> & {
-  count?: number;
-};
+type SummaryEvent = Pick<ProfileStatsAggregate, "type" | "targetID" | "displayName" | "channel"> &
+  Partial<Pick<ProfileStatsAggregate, "count">>;
 
 export type ProfileSummary = {
   incompleteHistory: boolean;
@@ -143,10 +142,7 @@ export function buildTopUpdatedApps(
   apps: AppRecord[]
 ): ProfileSummary["topApps"] {
   const appByID = new Map(apps.map((app) => [app.id, app]));
-  const counts = new Map<
-    string,
-    { targetID: string; displayName: string; count: number; iconDataURL?: string; rank: number }
-  >();
+  const counts = new Map<string, ProfileSummary["topApps"][number]>();
   for (const event of events) {
     if (event.type !== "appUpdate") {
       continue;
@@ -176,16 +172,7 @@ export function buildTopUpdatedHomebrewItems(
   apps: AppRecord[]
 ): ProfileSummary["topHomebrewItems"] {
   const itemsByID = new Map(homebrewItems.map((item) => [item.id, item]));
-  const counts = new Map<
-    string,
-    {
-      targetID: string;
-      displayName: string;
-      count: number;
-      kindLabel: string;
-      rank: number;
-    }
-  >();
+  const counts = new Map<string, ProfileSummary["topHomebrewItems"][number]>();
   for (const event of events) {
     if (event.type !== "homebrewUpdate") {
       continue;

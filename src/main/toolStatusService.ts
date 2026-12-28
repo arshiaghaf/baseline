@@ -2,17 +2,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { runBrewCommand, runMasCommand, type CommandResult } from "./commandRunner";
-import type { HomebrewConfigurationReason, RefreshState, ToolStatus } from "../shared/domain";
+import type { RefreshState, ToolStatus } from "../shared/domain";
 
-export type ToolStatusPatch = {
-  isChecking?: boolean;
-  isHomebrewInstalled?: boolean;
-  homebrewCheckStatus?: RefreshState["homebrewCheckStatus"];
-  homebrewConfigurationBlocked?: boolean;
-  homebrewConfigurationReason?: HomebrewConfigurationReason;
-  isMasInstalled?: boolean;
-  masAvailability?: ToolStatus["masAvailability"];
-};
+export type ToolStatusPatch = Partial<
+  Pick<
+    ToolStatus,
+    | "isChecking"
+    | "isHomebrewInstalled"
+    | "homebrewConfigurationBlocked"
+    | "homebrewConfigurationReason"
+    | "isMasInstalled"
+    | "masAvailability"
+  > &
+    Pick<RefreshState, "homebrewCheckStatus">
+>;
 
 type ToolCheck = {
   completion: Promise<void>;

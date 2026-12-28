@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { _electron as electron, expect, test } from "@playwright/test";
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { access, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
@@ -13,7 +13,7 @@ import { defaultPersistedSnapshot } from "../src/shared/domain";
 import { version } from "../src/shared/version";
 import { visualSnapshot } from "./visualSnapshot";
 import type { E2ECommandControl } from "./commandRunner";
-import { cleanupApplications } from "./applicationCleanup";
+import { cleanupApplications, type OwnedApplication } from "./applicationCleanup";
 import {
   attachElectronDiagnostics,
   recordElectronLaunch,
@@ -23,7 +23,7 @@ import {
 
 const profileTestSecret = randomBytes(32).toString("base64url");
 const launchedApps = new Set<Awaited<ReturnType<typeof electron.launch>>>();
-const nativeFixtures = new Set<{ process(): ChildProcess; close(): Promise<void> }>();
+const nativeFixtures = new Set<OwnedApplication>();
 const userDataDirectories = new Set<string>();
 
 type NativeTrayProbe = {

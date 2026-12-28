@@ -1,9 +1,20 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
-import type { HomebrewCaskDiscoveryItem, HomebrewManagedItem } from "../shared/domain";
+import type {
+  BaselineSnapshot,
+  HomebrewCaskDiscoveryItem,
+  HomebrewManagedItem
+} from "../shared/domain";
 
-export type Route = "main" | "menubar" | "settings" | "permission-guide";
+import type { DerivedSections } from "./helpers/sections";
+
+export type DashboardViewData = {
+  snapshot: BaselineSnapshot;
+  derived: DerivedSections;
+};
+
+export type { WindowRoute as Route } from "../shared/ipc";
 
 export type ActionState =
   | { type: "ready" }
@@ -27,7 +38,7 @@ export type RowUpdateMenuAction = {
 
 export type RowActionMenuPlacement = "below" | "above" | "floating";
 
-export type RowActionMenuFloatingPosition = {
+export type FloatingPopoverPosition = {
   left: number;
   top: number;
 };

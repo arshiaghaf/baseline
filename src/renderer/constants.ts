@@ -12,10 +12,12 @@ export const toolbarIconStrokeWidth = 1.5;
 
 export const compactVersionLabelMaxLength = 9;
 
+type SettingsIcon = React.ComponentType<{ size?: number; strokeWidth?: number }>;
+
 export const settingsSidebarItems: Array<{
   id: SettingsSectionID;
   label: string;
-  icon: React.ComponentType<{ size?: number; strokeWidth?: number }>;
+  icon: SettingsIcon;
 }> = [
   { id: "general", label: "General", icon: Settings },
   { id: "profile", label: "Profile", icon: CircleUserRound },
@@ -30,7 +32,7 @@ export const primarySettingsSidebarItems = settingsSidebarItems.filter(
 export const appearanceOptions: Array<{
   value: AppearancePreference;
   label: string;
-  icon: React.ComponentType<{ size?: number; strokeWidth?: number }>;
+  icon: SettingsIcon;
 }> = [
   { value: "system", label: "System", icon: Monitor },
   { value: "light", label: "Light", icon: Sun },

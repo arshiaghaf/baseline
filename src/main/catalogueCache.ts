@@ -39,7 +39,7 @@ export class CatalogueCache<T> {
   private retryAfter = 0;
   private publisherPausedUntil = 0;
   private lastRequestFailed = false;
-  private uncachedResponse?: { checkedAt: number; freshUntil: number; staleUntil: number };
+  private uncachedResponse?: Pick<Entry<T>, "checkedAt" | "freshUntil" | "staleUntil">;
 
   constructor(
     private readonly url: string,

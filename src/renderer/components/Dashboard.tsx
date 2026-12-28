@@ -5,9 +5,10 @@ import { useSearchDraft } from "../hooks/useSearchDraft";
 import { baseline } from "../ipc";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AppWindowMac, Beer, CheckCircle2, EyeOff, Search, Server, Settings } from "lucide-react";
+import type { MainWindowRoute } from "../../shared/ipc";
 import type { BaselineSnapshot, MenuTab } from "../../shared/domain";
-import { deriveSections, type DerivedSections, combinedAvailableCount } from "../helpers/sections";
-import type { ActionConfirmation } from "../types";
+import { deriveSections, combinedAvailableCount } from "../helpers/sections";
+import type { ActionConfirmation, DashboardViewData } from "../types";
 import { focusableElementsIn, suppressCompactPopoverControlFocus } from "../helpers/focus";
 import { ToolbarSearch, SearchPalette } from "./Search";
 import { sidebarIconStrokeWidth } from "../constants";
@@ -27,13 +28,7 @@ import { dismissReleaseNotesPreviews } from "./ReleaseNotesPreview";
 // Desktop search renders in a separate palette. Editing it must not rebuild
 // the full inventory behind it. Keep all other fields live, including progress.
 const DesktopTab = React.memo(
-  function DesktopTab({
-    snapshot,
-    derived
-  }: {
-    snapshot: BaselineSnapshot;
-    derived: DerivedSections;
-  }) {
+  function DesktopTab({ snapshot, derived }: DashboardViewData) {
     return (
       <SelectedTabContent
         snapshot={snapshot}
@@ -460,10 +455,8 @@ export function Sidebar({
   onSelectSearch,
   onDismissSearch,
   onNavigate
-}: {
-  snapshot: BaselineSnapshot;
-  derived: DerivedSections;
-  route: "main" | "settings";
+}: DashboardViewData & {
+  route: MainWindowRoute;
   searchButtonRef?: React.RefObject<HTMLButtonElement | null>;
   onSelectSearch?: () => void;
   onDismissSearch?: () => void;

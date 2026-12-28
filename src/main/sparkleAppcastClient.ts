@@ -8,7 +8,11 @@ import { byteLimits, isAllowedFeedURL, sanitizeExternalURL } from "../shared/sec
 import { compareVersions, isVersionEmpty, type VersionValue, version } from "../shared/version";
 import type { LookupOutcome } from "./appStoreLookupClient";
 import { LookupCache, type LookupRequestOptions } from "./lookupCache";
-import { isSparkleVersionNewer, sparkleMarketingVersion } from "../shared/sparkleVersion";
+import {
+  isSparkleVersionNewer,
+  sparkleMarketingVersion,
+  type SparkleVersionEvidence
+} from "../shared/sparkleVersion";
 import type { ReleaseNotesFormat } from "../shared/releaseNotes";
 
 type AppcastItem = {
@@ -38,11 +42,8 @@ type SparkleSelectionOptions = {
 
 type SparkleLookupOptions = LookupRequestOptions & SparkleSelectionOptions;
 
-type AppcastCandidate = {
+type AppcastCandidate = SparkleVersionEvidence & {
   item: AppcastItem;
-  hasMarketingVersion: boolean;
-  buildVersion: VersionValue;
-  parsedVersion: VersionValue;
   updateURL?: string;
   releaseNotesURL?: string;
 };
