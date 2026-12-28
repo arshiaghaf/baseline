@@ -3,7 +3,12 @@
 import { chmod, mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import path from "node:path";
-import { AdminAskpassLifecycle, type AdminInvocationEvidence } from "./adminAskpassLifecycle";
+import {
+  AdminAskpassLifecycle,
+  type AdminInvocationEvidence,
+  type AdminCleanupReason,
+  type AdminStopReason
+} from "./adminAskpassLifecycle";
 import {
   AskpassFrameReader,
   AskpassMessage as M,
@@ -11,7 +16,7 @@ import {
   type AskpassFrame
 } from "./adminAskpassProtocol";
 
-export type AdminCleanupReason = "cancelled" | "error" | "command-exit";
+export type { AdminCleanupReason } from "./adminAskpassLifecycle";
 type Peer = {
   socket: Socket;
   reader: AskpassFrameReader;
@@ -20,10 +25,13 @@ type Peer = {
   deferred?: AskpassFrame;
   terminationReason?: AdminCleanupReason;
 };
-type CoordinatorOptions = {
+export type AdminOperation = {
   operationID: string;
   onWaitingChanged(promptID: string | undefined): void;
-  onStopRequested(reason: "cancelled" | "error"): void;
+};
+
+type CoordinatorOptions = AdminOperation & {
+  onStopRequested(reason: AdminStopReason): void;
 };
 
 /** Status transport only. It never launches a helper or receives its stdout.
@@ -198,7 +206,7 @@ export class AdminAskpassCoordinator {
     this.requestStop("error");
   }
 
-  private requestStop(reason: "cancelled" | "error"): void {
+  private requestStop(reason: AdminStopReason): void {
     if (this.stopNotified) return;
     this.stopNotified = true;
     try {

@@ -19,7 +19,7 @@ import type { AppStoreLookupClient } from "./appStoreLookupClient";
 import type { SparkleAppcastClient } from "./sparkleAppcastClient";
 import type { HomebrewCaskClient } from "./homebrewCaskClient";
 
-type LookupClients = {
+export type LookupClients = {
   appStore: Pick<AppStoreLookupClient, "lookupOutcome"> &
     Partial<Pick<AppStoreLookupClient, "lookupOutcomes" | "storefront">>;
   sparkle: Pick<SparkleAppcastClient, "lookupOutcome">;
@@ -686,7 +686,7 @@ export function appProviderFingerprint(app: AppRecord): string {
   );
 }
 
-type AppLookupSource = Extract<UpdateRecord["source"], "appStore" | "sparkle" | "homebrew">;
+type AppLookupSource = NonNullable<AppProviderCheck["source"]>;
 
 function previousAppUpdateForTransientLookup(
   previousUpdates: Map<string, UpdateRecord>,

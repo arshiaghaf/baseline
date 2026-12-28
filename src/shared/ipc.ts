@@ -4,7 +4,7 @@
 import type { PermissionGuideAction, PermissionGuideInfo } from "./permissionGuide";
 import type {
   BaselineSnapshot,
-  AppearancePreference,
+  PersistedSnapshot,
   HomebrewCaskDiscoveryItem,
   HomebrewManagedItem,
   MenuTab,
@@ -15,6 +15,10 @@ import type { AppMetadata } from "./appMetadata";
 import type { HomebrewDiagnosticsRequest, HomebrewDiagnosticsReport } from "./homebrewDiagnostics";
 import type { HomebrewInstalledContext } from "./homebrewInstalledContext";
 import type { ReleaseNotesRequest, ReleaseNotesResult } from "./releaseNotes";
+
+export type WindowRoute = "main" | "menubar" | "settings" | "permission-guide";
+export type MainWindowRoute = Extract<WindowRoute, "main" | "settings">;
+export type CollapsibleSectionKind = "app" | "homebrew";
 
 export const ipcChannels = {
   permissionGuide: "baseline:permissionGuide",
@@ -55,24 +59,27 @@ export const ipcChannels = {
   snapshotProgress: "baseline:snapshotProgress"
 } as const;
 
-export type PreferencePatch = Partial<{
-  collapsedAppSectionIDs: string[];
-  collapsedHomebrewSectionIDs: string[];
-  welcomeDismissed: boolean;
-  updateIntroductionDismissed: boolean;
-  autoRefreshEnabled: boolean;
-  refreshIntervalMinutes: number;
-  appearancePreference: AppearancePreference;
-  appStoreRegion: string;
-  useMasForAppStoreUpdates: boolean;
-  showMenuBarIcon: boolean;
-  showDockIcon: boolean;
-}>;
+// Keep the writable IPC allowlist explicit; the persisted schema owns field types.
+export type PreferencePatch = Partial<
+  Pick<
+    PersistedSnapshot,
+    | "collapsedAppSectionIDs"
+    | "collapsedHomebrewSectionIDs"
+    | "welcomeDismissed"
+    | "updateIntroductionDismissed"
+    | "autoRefreshEnabled"
+    | "refreshIntervalMinutes"
+    | "appearancePreference"
+    | "appStoreRegion"
+    | "useMasForAppStoreUpdates"
+    | "showMenuBarIcon"
+    | "showDockIcon"
+  >
+>;
 
-export type SearchEditAcknowledgement = {
-  requestID: string;
-  snapshotRevision: number;
-};
+export type SnapshotAcknowledgement = Required<Pick<BaselineSnapshot, "snapshotRevision">>;
+
+export type SearchEditAcknowledgement = SnapshotAcknowledgement & { requestID: string };
 
 export type BaselineAPI = {
   permissionGuide(action: PermissionGuideAction): Promise<PermissionGuideInfo>;
@@ -91,12 +98,12 @@ export type BaselineAPI = {
   cleanUpHomebrew(): Promise<string>;
   refresh(lightweight?: boolean, forceAppDiscovery?: boolean): Promise<void>;
   setSearchText(searchText: string, requestID?: string): Promise<SearchEditAcknowledgement | void>;
-  toggleCollapsedSection(kind: "app" | "homebrew", sectionID: string): Promise<void>;
+  toggleCollapsedSection(kind: CollapsibleSectionKind, sectionID: string): Promise<void>;
   setSelectedTab(tab: MenuTab): Promise<void>;
   updatePreferences(
     patch: PreferencePatch,
     acknowledge?: boolean
-  ): Promise<{ snapshotRevision: number } | void>;
+  ): Promise<SnapshotAcknowledgement | void>;
   acknowledgeProfileStatsReset(): Promise<void>;
   dismissOperationFailure(id: string): Promise<void>;
   toggleIgnoredApp(appID: string): Promise<void>;

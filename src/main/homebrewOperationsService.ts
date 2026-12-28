@@ -84,15 +84,26 @@ export type HomebrewOperationsLock = Pick<
   "isCommandActive" | "reserveCommand"
 >;
 
-type HomebrewUpdateQueueEntry = {
-  item: HomebrewManagedItem;
+type HomebrewItemUpdateOptions = {
   profileStatsEvent?: ProfileStatsEvent;
   appUpdateAppID?: string;
   requiredRemoteVersion?: VersionValue;
-  requireOutdated: boolean;
-  resolve: () => void;
-  reject: (error: unknown) => void;
+  requireOutdated?: boolean;
 };
+
+type HomebrewUpdateQueueEntry = Pick<
+  HomebrewItemUpdateOptions,
+  "profileStatsEvent" | "appUpdateAppID" | "requiredRemoteVersion"
+> &
+  Required<Pick<HomebrewItemUpdateOptions, "requireOutdated">> & {
+    item: HomebrewManagedItem;
+    resolve: () => void;
+    reject: (error: unknown) => void;
+  };
+
+// Command results never enter the shared/renderer operation-failure contract.
+export type PendingOperationFailure = Pick<OperationFailure, "entityID" | "operation"> &
+  Partial<Pick<OperationFailure, "reason">> & { result: CommandResult };
 
 const TRANSIENT_HOMEBREW_FAILURE_MS = 4000;
 const successfulUpdateHoldMs = 2000;
@@ -121,12 +132,7 @@ export class HomebrewOperationsService {
     result: CommandResult
   ) => Promise<string | void>;
   private readonly recordOperationFailures: (
-    failures: Array<{
-      entityID: string;
-      operation: OperationFailure["operation"];
-      result: CommandResult;
-      reason?: OperationFailure["reason"];
-    }>
+    failures: PendingOperationFailure[]
   ) => Promise<string | void>;
   private readonly hasCheckedHomebrewAvailability: () => boolean;
   private readonly markHomebrewAvailabilityChecked: () => void;
@@ -147,14 +153,7 @@ export class HomebrewOperationsService {
       operation: OperationFailure["operation"],
       result: CommandResult
     ) => Promise<string | void>;
-    recordOperationFailures: (
-      failures: Array<{
-        entityID: string;
-        operation: OperationFailure["operation"];
-        result: CommandResult;
-        reason?: OperationFailure["reason"];
-      }>
-    ) => Promise<string | void>;
+    recordOperationFailures: (failures: PendingOperationFailure[]) => Promise<string | void>;
     hasCheckedHomebrewAvailability: () => boolean;
     markHomebrewAvailabilityChecked: () => void;
     requiresInventory: () => boolean;
@@ -199,12 +198,7 @@ export class HomebrewOperationsService {
 
   async performHomebrewItemUpdate(
     item: HomebrewManagedItem,
-    options: {
-      profileStatsEvent?: ProfileStatsEvent;
-      appUpdateAppID?: string;
-      requiredRemoteVersion?: VersionValue;
-      requireOutdated?: boolean;
-    } = {}
+    options: HomebrewItemUpdateOptions = {}
   ): Promise<void> {
     const queuedUpdate = this.queueHomebrewItemUpdate(item, options);
     if (queuedUpdate) {
@@ -214,12 +208,7 @@ export class HomebrewOperationsService {
 
   private queueHomebrewItemUpdate(
     item: HomebrewManagedItem,
-    options: {
-      profileStatsEvent?: ProfileStatsEvent;
-      appUpdateAppID?: string;
-      requiredRemoteVersion?: VersionValue;
-      requireOutdated?: boolean;
-    } = {}
+    options: HomebrewItemUpdateOptions = {}
   ): Promise<void> | undefined {
     if (this.requiresInventory() || item.pinned || item.isSelf || !homebrewCommandToken(item)) {
       return undefined;

@@ -36,10 +36,8 @@ type IconExecFileAsync = (
   options?: { maxBuffer: number; timeout?: number; killSignal?: NodeJS.Signals }
 ) => Promise<{ stdout: string; stderr: string }>;
 type ResizedIconImage = Pick<NativeImage, "toDataURL">;
-type IconNativeImage = {
-  isEmpty: () => boolean;
+type IconNativeImage = Pick<NativeImage, "isEmpty" | "toDataURL"> & {
   resize: (options: Parameters<NativeImage["resize"]>[0]) => ResizedIconImage;
-  toDataURL: () => string;
 };
 
 const defaultIconRuntime = {

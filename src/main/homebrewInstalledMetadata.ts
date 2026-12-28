@@ -7,16 +7,18 @@ import { isValidHomebrewToken } from "../shared/security";
 import type { CommandResult } from "./commandRunner";
 import { uniqueHomebrewEntries } from "./homebrewUniqueIndex";
 
+type FormulaSpec = "stable" | "head";
+
 export type HomebrewInstalledDependency = {
   kind: HomebrewManagedItemKind;
   token: string;
   scope: "runtime" | "build" | "test" | "recommended" | "optional";
   source: "receipt" | "declaration";
   /** Formula spec of the installed keg/current declaration, when recognizable. */
-  spec?: "stable" | "head";
+  spec?: FormulaSpec;
   /** Installed keg whose receipt supplied this historical runtime reference. */
   receiptVersion?: string;
-  declarationSource?: "stable" | "head" | "shared";
+  declarationSource?: FormulaSpec | "shared";
   version?: string;
   pkgVersion?: string;
   revision?: number;
@@ -49,7 +51,7 @@ export type HomebrewInstalledMetadata = {
   installedOnRequest?: boolean;
   installedReceipts: {
     version: string;
-    spec?: "stable" | "head";
+    spec?: FormulaSpec;
     installedOnRequest?: boolean;
     time?: number;
     runtimeDependencies: HomebrewInstalledDependency[];
@@ -182,7 +184,7 @@ function entries(result: CommandResult, key: string): any[] {
 function runtimeDependencies(
   raw: unknown,
   receiptVersion: string,
-  spec: "stable" | "head" | undefined
+  spec: HomebrewInstalledDependency["spec"]
 ): HomebrewInstalledDependency[] {
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((dep: unknown) =>
@@ -229,7 +231,8 @@ function declaredDependencies(
     for (const spec of ["stable", "head"] as const) {
       if (!specs.has(spec)) continue;
       let declarations: Record<string, any> = raw;
-      let declarationSource: "stable" | "head" | "shared" = "stable";
+      let declarationSource: NonNullable<HomebrewInstalledDependency["declarationSource"]> =
+        "stable";
       if (spec === "head") {
         if (Object.hasOwn(raw, "head_dependencies")) {
           if (!object(raw.head_dependencies)) continue;
@@ -264,7 +267,7 @@ function versionText(raw: unknown): string | undefined {
   return typeof raw === "string" && raw.length > 0 && !/\s/u.test(raw) ? raw : undefined;
 }
 
-function formulaSpec(installedVersion: string): "stable" | "head" {
+function formulaSpec(installedVersion: string): FormulaSpec {
   // Match PkgVersion's revision suffix and Version#head? rather than guessing
   // commit syntax: Homebrew accepts non-hex HEAD commit strings too.
   const underlyingVersion = installedVersion.replace(/_\d+$/u, "");

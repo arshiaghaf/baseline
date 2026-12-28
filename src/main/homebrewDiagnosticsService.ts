@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
-import type { CommandResult } from "./commandRunner";
+import type { CommandOptions, CommandResult } from "./commandRunner";
 import type {
   DiagnosticFailure,
   DiagnosticSection,
@@ -19,22 +19,18 @@ const serviceLimit = 256;
 
 // Structurally compatible with the bounded command runner. Injection is required:
 // importing this service alone must never launch a process or acquire a lock.
-export type DiagnosticCommandOptions = {
-  signal?: AbortSignal;
-  timeoutMs: number;
-  env: NodeJS.ProcessEnv;
-  maxOutputBytes: number;
-  capture: "complete";
-};
+export type DiagnosticCommandOptions = Pick<CommandOptions, "signal"> &
+  Required<Pick<CommandOptions, "timeoutMs" | "env" | "maxOutputBytes">> & {
+    capture: Extract<CommandOptions["capture"], "complete">;
+  };
 // Raw runner failure messages are intentionally outside this privacy boundary.
 export type DiagnosticCommandResult = Omit<CommandResult, "failure"> & {
   failure?: { kind: DiagnosticFailure };
-  outputTruncated?: boolean;
 };
-export type DiagnosticEnvironmentPresence = {
-  proxyConfigured: boolean;
-  certificateConfigured: boolean;
-};
+export type DiagnosticEnvironmentPresence = Pick<
+  HomebrewConfigDiagnostics,
+  "proxyConfigured" | "certificateConfigured"
+>;
 export type HomebrewDiagnosticsDependencies = {
   // Inject presence booleans only; never inject or retain raw environment values.
   environmentPresence?(): DiagnosticEnvironmentPresence;
@@ -266,7 +262,7 @@ function object(value: unknown): value is Record<string, unknown> {
 
 export function parseDoctorDiagnostics(
   result: DiagnosticCommandResult,
-  format: "json" | "text"
+  format: HomebrewDoctorDiagnostics["format"]
 ): HomebrewDoctorDiagnostics {
   const base = baseSection(result);
   const report: HomebrewDoctorDiagnostics = {
