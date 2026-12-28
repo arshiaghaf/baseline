@@ -85,7 +85,10 @@ export function AppIconButton({ app }: { app: AppRecord }) {
   );
 }
 
-export function AppUpdateCard({ app, snapshot }: { app: AppRecord; snapshot: BaselineSnapshot }) {
+type AppItemProps = { app: AppRecord; snapshot: BaselineSnapshot };
+type HomebrewItemProps = { item: HomebrewManagedItem; snapshot: BaselineSnapshot };
+
+export function AppUpdateCard({ app, snapshot }: AppItemProps) {
   const requestActionConfirmation = React.useContext(ActionConfirmationContext);
   const {
     update,
@@ -192,7 +195,7 @@ export function AppUpdateCard({ app, snapshot }: { app: AppRecord; snapshot: Bas
   );
 }
 
-export function RecentAppCard({ app, snapshot }: { app: AppRecord; snapshot: BaselineSnapshot }) {
+export function RecentAppCard({ app, snapshot }: AppItemProps) {
   const requestActionConfirmation = React.useContext(ActionConfirmationContext);
   const {
     update,
@@ -267,7 +270,7 @@ export function RecentAppCard({ app, snapshot }: { app: AppRecord; snapshot: Bas
   );
 }
 
-export function IgnoredAppCard({ app, snapshot }: { app: AppRecord; snapshot: BaselineSnapshot }) {
+export function IgnoredAppCard({ app, snapshot }: AppItemProps) {
   const requestActionConfirmation = React.useContext(ActionConfirmationContext);
   const {
     update,
@@ -353,11 +356,7 @@ export function AppRow({
   app,
   snapshot,
   recentlyUpdated
-}: {
-  app: AppRecord;
-  snapshot: BaselineSnapshot;
-  recentlyUpdated: boolean;
-}) {
+}: AppItemProps & { recentlyUpdated: boolean }) {
   const requestActionConfirmation = React.useContext(ActionConfirmationContext);
   const {
     update,
@@ -544,11 +543,7 @@ export function HomebrewUpdateCard({
   item,
   snapshot,
   showUpdateHistory = false
-}: {
-  item: HomebrewManagedItem;
-  snapshot: BaselineSnapshot;
-  showUpdateHistory?: boolean;
-}) {
+}: HomebrewItemProps & { showUpdateHistory?: boolean }) {
   const requestActionConfirmation = React.useContext(ActionConfirmationContext);
   const {
     isUpdating,
@@ -666,11 +661,7 @@ export function RecentHomebrewCard({
   item,
   snapshot,
   appCaskLabel
-}: {
-  item: HomebrewManagedItem;
-  snapshot: BaselineSnapshot;
-  appCaskLabel?: string;
-}) {
+}: HomebrewItemProps & { appCaskLabel?: string }) {
   const requestActionConfirmation = React.useContext(ActionConfirmationContext);
   const {
     isUpdating,
@@ -727,13 +718,7 @@ export function RecentHomebrewCard({
   );
 }
 
-export function IgnoredHomebrewCard({
-  item,
-  snapshot
-}: {
-  item: HomebrewManagedItem;
-  snapshot: BaselineSnapshot;
-}) {
+export function IgnoredHomebrewCard({ item, snapshot }: HomebrewItemProps) {
   const requestActionConfirmation = React.useContext(ActionConfirmationContext);
   const {
     isUpdating,
@@ -799,11 +784,7 @@ export function HomebrewRow({
   item,
   snapshot,
   recentlyUpdated = false
-}: {
-  item: HomebrewManagedItem;
-  snapshot: BaselineSnapshot;
-  recentlyUpdated?: boolean;
-}) {
+}: HomebrewItemProps & { recentlyUpdated?: boolean }) {
   const requestActionConfirmation = React.useContext(ActionConfirmationContext);
   const {
     isUpdating,
@@ -952,7 +933,7 @@ function AdminPasswordStatus({ waiting }: { waiting: boolean }) {
   return waiting ? <p role="status">Waiting for admin password</p> : null;
 }
 
-function AppProviderStatus({ snapshot, app }: { snapshot: BaselineSnapshot; app: AppRecord }) {
+function AppProviderStatus({ snapshot, app }: AppItemProps) {
   const check = snapshot.appProviderChecks?.[app.id];
   const label = appCheckLabel(check);
   if (!label) return null;

@@ -6,6 +6,7 @@ import type {
   BaselineSnapshot,
   HomebrewCaskDiscoveryItem,
   HomebrewManagedItem,
+  UpdateHistoryFields,
   UpdateRecord
 } from "../../shared/domain";
 import { compareNames, sortByName } from "../../shared/nameOrder";
@@ -16,8 +17,8 @@ import {
 } from "../../shared/homebrewAppLinking";
 
 export function compareRecentRows(
-  lhs: { updatedAt: string; id: string },
-  rhs: { updatedAt: string; id: string }
+  lhs: Pick<UpdateHistoryFields, "updatedAt" | "id">,
+  rhs: Pick<UpdateHistoryFields, "updatedAt" | "id">
 ): number {
   const lhsTime = new Date(lhs.updatedAt).getTime();
   const rhsTime = new Date(rhs.updatedAt).getTime();

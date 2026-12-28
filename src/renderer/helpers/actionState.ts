@@ -12,15 +12,18 @@ import { homebrewItemForAppUpdate } from "../../shared/homebrewAppLinking";
 import type { ActionState } from "../types";
 import { uninstallableHomebrewItemForApp } from "./sections";
 
-export type AppControlState = {
-  update?: UpdateRecord;
+type ItemControlState = {
   isIgnored: boolean;
-  uninstallableItem?: HomebrewManagedItem;
   isUninstalling: boolean;
-  actionState: ActionState;
-  waitingForAdmin: boolean;
   isUpdating: boolean;
+  waitingForAdmin: boolean;
   homebrewUninstallBlocked: boolean;
+};
+
+export type AppControlState = ItemControlState & {
+  update?: UpdateRecord;
+  uninstallableItem?: HomebrewManagedItem;
+  actionState: ActionState;
   isHomebrewUpdatePinned: boolean;
 };
 
@@ -69,13 +72,8 @@ export function useAppControlState(app: AppRecord, snapshot: BaselineSnapshot): 
   };
 }
 
-export type HomebrewControlState = {
-  isUpdating: boolean;
-  isUninstalling: boolean;
-  isIgnored: boolean;
+export type HomebrewControlState = ItemControlState & {
   updateState: ActionState;
-  waitingForAdmin: boolean;
-  homebrewUninstallBlocked: boolean;
 };
 
 export function homebrewControlState(

@@ -4,9 +4,8 @@
 import type { SearchDraft } from "../hooks/useSearchDraft";
 import React, { useEffect, useRef } from "react";
 import { Search, X } from "lucide-react";
-import type { BaselineSnapshot } from "../../shared/domain";
 import { toolbarIconStrokeWidth } from "../constants";
-import type { DerivedSections } from "../helpers/sections";
+import type { DashboardViewData } from "../types";
 import { hasOpenNestedMenu, trapFocusWithin } from "../helpers/focus";
 import { DiscoverRow, AppRow, HomebrewRow } from "./ItemViews";
 
@@ -105,12 +104,7 @@ export function SearchPalette({
   derived,
   onClose,
   searchDraft
-}: {
-  snapshot: BaselineSnapshot;
-  searchDraft: SearchDraft;
-  derived: DerivedSections;
-  onClose: () => void;
-}) {
+}: DashboardViewData & { searchDraft: SearchDraft; onClose: () => void }) {
   const dialogRef = useRef<HTMLElement>(null);
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -223,13 +217,7 @@ export function SearchField({
   );
 }
 
-export function SearchPaletteResults({
-  snapshot,
-  derived
-}: {
-  snapshot: BaselineSnapshot;
-  derived: DerivedSections;
-}) {
+export function SearchPaletteResults({ snapshot, derived }: DashboardViewData) {
   const hasResults =
     snapshot.homebrewDiscoverItems.length > 0 ||
     derived.availableApps.length > 0 ||
