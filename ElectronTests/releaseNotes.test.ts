@@ -7,8 +7,9 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, copyFileSy
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import historicalTitles from "../scripts/historical-release-titles.json";
 
-function prepareNotes(changelog: string): string {
+function prepareNotes(changelog: string, version = "0.8.0"): string {
   const root = mkdtempSync(path.join(tmpdir(), "baseline-release-notes-"));
   try {
     mkdirSync(path.join(root, "scripts"));
@@ -26,14 +27,17 @@ function prepareNotes(changelog: string): string {
       { mode: 0o755 }
     );
     for (const file of ["package.json", "package-lock.json"]) {
-      writeFileSync(path.join(root, file), JSON.stringify({ version: "0.8.0" }));
+      writeFileSync(path.join(root, file), JSON.stringify({ version }));
     }
     writeFileSync(path.join(root, "CHANGELOG.md"), changelog);
-    execFileSync("bash", ["scripts/prepare-unsigned-release.sh", "0.8.0"], {
+    execFileSync("bash", ["scripts/prepare-unsigned-release.sh", version], {
       cwd: root,
       stdio: "pipe"
     });
-    return readFileSync(path.join(root, "dist/Baseline-0.8.0-unsigned-release-notes.md"), "utf8");
+    return readFileSync(
+      path.join(root, `dist/Baseline-${version}-unsigned-release-notes.md`),
+      "utf8"
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -94,7 +98,7 @@ describe("release asset and note contract", () => {
         : `Baseline-${version}.dmg`;
     return {
       tagName: `v${version}`,
-      name: `Baseline ${version}`,
+      name: Object.hasOwn(historicalTitles, `v${version}`) ? `Baseline ${version}` : version,
       assets: [
         dmg,
         `${dmg}.sha256`,
@@ -221,6 +225,15 @@ describe("release asset and note contract", () => {
     expect(result.stdout).toContain(`missing asset: ${missing}`);
   });
 
+  it("accepts the mapped title, with the same stable asset and notes checks", () => {
+    expect(checkRelease({ name: "2026.1018.1" }).status).toBe(0);
+    expect(checkRelease({ name: "2026.1018.2" }).status).toBe(1);
+    expect(checkRelease({ name: "2026.1016.1" }).status).toBe(1);
+    expect(checkRelease({ name: "2026.1018.1", isDraft: true }).status).toBe(1);
+    expect(checkRelease({ name: "2026.1018.1", assets: [] }).status).toBe(1);
+    expect(checkRelease({ name: "2026.1018.1", body: "not a changelog" }).status).toBe(1);
+  });
+
   it.each([
     [{ tagName: "v0.8.1" }, "Release tag is"],
     [{ name: "Baseline Preview" }, "Release title is"]
@@ -228,6 +241,15 @@ describe("release asset and note contract", () => {
     const result = checkRelease(overrides);
     expect(result.status).toBe(1);
     expect(result.stdout).toContain(message);
+  });
+
+  it("accepts calendar versions with all normal modern assets", () => {
+    expect(checkRelease(release("2026.1228.2"), "v2026.1228.2").status).toBe(0);
+    expect(
+      checkRelease({ ...release("2026.1228.2"), name: "Baseline 2026.1228.2" }, "v2026.1228.2")
+        .status
+    ).toBe(1);
+    expect(checkRelease(release("2026.229.1"), "v2026.229.1").status).toBe(1);
   });
 
   it("rejects an invalid requested tag", () => {
@@ -238,6 +260,14 @@ describe("release asset and note contract", () => {
 });
 
 describe("release note extraction", () => {
+  it("requires the prepared calendar date in the finalized changelog", () => {
+    const notes = "### Fixed\n\n- Corrected update display.\n";
+    expect(prepareNotes(`## 2026.1228.2 — 2026-12-28\n\n${notes}`, "2026.1228.2")).toBe(notes);
+    expect(() => prepareNotes(`## 2026.1228.2 — 2026-12-29\n\n${notes}`, "2026.1228.2")).toThrow(
+      "Calendar release date must match changelog"
+    );
+  });
+
   it("preserves Highlights and detailed sections in order, including links", () => {
     const notes = `### Highlights
 

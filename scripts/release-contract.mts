@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { lstatSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { buildNumberForAppVersion } from "./release-build-number.mjs";
+import historicalTitles from "./historical-release-titles.json" with { type: "json" };
 
 type AssetFingerprint = { size: number; digest: string };
 
@@ -51,9 +52,15 @@ export function verifyReleaseContract(
 ) {
   assert.ok(release, "Release not found");
   assert.equal(release.tag_name, `v${version}`);
-  assert.equal(release.name, `Baseline ${version}`);
   assert.equal(release.draft, draft);
   assert.equal(release.prerelease, false);
+  const historicalTitle = (historicalTitles as Record<string, string>)[release.tag_name];
+  assert.ok(
+    !draft && typeof historicalTitle === "string"
+      ? release.name === historicalTitle || release.name === `Baseline ${version}`
+      : release.name === version,
+    "Unexpected release title for this tag"
+  );
   assert.equal(release.body.trimEnd() + "\n", prepared.notes);
   const expectedNames = new Set<string>(publishedReleaseAssetNames(version));
   const seen = new Set<string>();

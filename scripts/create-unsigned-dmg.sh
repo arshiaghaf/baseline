@@ -17,9 +17,11 @@ VOLUME_NAME="${APP_NAME} ${VERSION}"
 ARCH="arm64"
 PACKAGE_APP_PATH="$ROOT_DIR/out/${APP_NAME}-darwin-${ARCH}/${APP_NAME}.app"
 
-if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)[.](0|[1-9][0-9]?)[.](0|[1-9][0-9]?)(-preview)?$ ]]; then
-  echo "Version must look like 0.1.0 or 0.0.0-preview with minor and patch below 100"
-  exit 1
+if ! node -e 'require(process.argv[1]).buildNumberForAppVersion(process.argv[2])' "$ROOT_DIR/scripts/release-build-number.mjs" "${VERSION%-preview}" >/dev/null 2>&1; then
+  if [[ "$VERSION" != "0.0.0-preview" ]]; then
+    echo "Invalid stable or preview version"
+    exit 1
+  fi
 fi
 
 command -v npm >/dev/null 2>&1 || {

@@ -28,7 +28,7 @@ const prepared: PreparedAssets = {
 function release(overrides: Partial<ReleaseMetadata> = {}): ReleaseMetadata {
   return {
     tag_name: `v${version}`,
-    name: `Baseline ${version}`,
+    name: version,
     body: notes.trimEnd(),
     draft: true,
     prerelease: false,
@@ -40,10 +40,43 @@ function release(overrides: Partial<ReleaseMetadata> = {}): ReleaseMetadata {
 describe("release publication contract", () => {
   it("accepts all six byte-matched published assets, without duplicating the staged files", () => {
     expect(verifyReleaseContract(version, release(), prepared, true).size).toBe(6);
-    expect(verifyReleaseContract(version, release({ draft: false }), prepared, false).size).toBe(6);
+    expect(
+      verifyReleaseContract(
+        version,
+        release({ draft: false, name: `Baseline ${version}` }),
+        prepared,
+        false
+      ).size
+    ).toBe(6);
     expect(names[0]).toBe("Baseline-0.13.3.dmg");
     expect(releaseAssetNames(version)).toHaveLength(5);
     expect(names.at(-1)).toBe(stableDownloadAsset);
+  });
+  it("accepts only the mapped title of the same published historical version", () => {
+    expect(
+      verifyReleaseContract(
+        version,
+        release({ draft: false, name: `Baseline ${version}` }),
+        prepared,
+        false
+      ).size
+    ).toBe(6);
+    expect(() =>
+      verifyReleaseContract(version, release({ name: `Baseline ${version}` }), prepared, true)
+    ).toThrow("Unexpected release title");
+    const historical = release({ draft: false, name: "2026.1228.1" });
+    expect(verifyReleaseContract(version, historical, prepared, false).size).toBe(6);
+    expect(() =>
+      verifyReleaseContract(version, { ...historical, draft: true }, prepared, true)
+    ).toThrow("Unexpected release title");
+    for (const name of ["2026.1223.1", "2026.1228.2", "Baseline 2026.1228.1", "Baseline Preview"]) {
+      expect(() =>
+        verifyReleaseContract(version, { ...historical, name }, prepared, false)
+      ).toThrow("Unexpected release title");
+    }
+    expect(() =>
+      verifyReleaseContract(version, { ...historical, body: "wrong" }, prepared, false)
+    ).toThrow();
   });
   it("allows completing a partial draft without overwriting existing assets", () => {
     const partial = release({ assets: release().assets.slice(0, 2) });

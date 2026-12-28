@@ -32,10 +32,11 @@ jobs:
           tag="${GITHUB_REF_NAME}"
           version="${tag#v}"
 
-          if [[ ! "$version" =~ ^(0|[1-9][0-9]*)[.](0|[1-9][0-9]?)[.](0|[1-9][0-9]?)$ ]]; then
-            echo "Tag must look like v0.1.0 with minor and patch below 100"
+          if [[ "$tag" != v* ]]; then
+            echo "Tag must start with v"
             exit 1
           fi
+          node -e 'require("./scripts/release-build-number.mjs").buildNumberForAppVersion(process.argv[1])' "$version"
 
           node -e '
             const version = process.argv[1];

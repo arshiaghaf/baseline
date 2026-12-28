@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import assert from "node:assert/strict";
+import { buildNumberForAppVersion } from "./release-build-number.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, openSync, closeSync, readFileSync, writeFileSync } from "node:fs";
@@ -10,7 +11,7 @@ import process from "node:process";
 import console from "node:console";
 
 const [version, id, directory] = process.argv.slice(2);
-assert.match(version, /^(0|[1-9]\d*)\.(0|[1-9]\d?)\.(0|[1-9]\d?)$/);
+buildNumberForAppVersion(version);
 assert.match(id, /^[1-9]\d*$/);
 const repository = "arshiaghaf/baseline";
 const tag = `v${version}`;
