@@ -10,7 +10,7 @@ import { version } from "../src/shared/version";
 const request = (
   id: number,
   local = "1",
-  platform: "mac" | "ios" = "mac"
+  platform: AppStoreLookupRequest["platform"] = "mac"
 ): AppStoreLookupRequest => ({
   bundleIdentifier: `com.example.app${id}`,
   localVersion: version(local),

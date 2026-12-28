@@ -3,7 +3,7 @@
 
 import type { ChildProcess } from "node:child_process";
 
-type OwnedApplication = {
+export type OwnedApplication = {
   process(): ChildProcess;
   close(): Promise<void>;
 };

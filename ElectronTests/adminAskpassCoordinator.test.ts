@@ -5,6 +5,7 @@ import { stat, access } from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { AdminStopReason } from "../src/main/adminAskpassLifecycle";
 import { AdminAskpassCoordinator } from "../src/main/adminAskpassCoordinator";
 import {
   AskpassFrameReader,
@@ -18,7 +19,7 @@ const operationID = "1".repeat(32),
   second = "3".repeat(32);
 let coordinator: AdminAskpassCoordinator;
 let changed: ReturnType<typeof vi.fn<(promptID: string | undefined) => void>>,
-  stopped: ReturnType<typeof vi.fn<(reason: "cancelled" | "error") => void>>;
+  stopped: ReturnType<typeof vi.fn<(reason: AdminStopReason) => void>>;
 let clients: Socket[];
 beforeEach(async () => {
   clients = [];
