@@ -45,3 +45,10 @@ Before publishing an Apple Silicon-only release, update the separate Homebrew ta
 cask with `depends_on arch: :arm64` so Intel users cannot install or upgrade to an
 incompatible download. Preserve existing installation data; do not add uninstall
 or zap actions to perform this transition.
+
+Published historical releases through v0.13.3 may use the registered calendar display
+titles in `scripts/historical-release-titles.json`. Dates use the original publication
+date in America/Toronto, and same-day sequence numbers follow publication order. This
+metadata is not an application version: tags, staged release assets, checksums,
+Sparkle versions, cask versions and release notes remain authoritative and unchanged.
+Drafts and new releases still require the ordinary version-based title.

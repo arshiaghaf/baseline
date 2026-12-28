@@ -45,6 +45,21 @@ describe("release publication contract", () => {
     expect(releaseAssetNames(version)).toHaveLength(5);
     expect(names.at(-1)).toBe(stableDownloadAsset);
   });
+  it("accepts only the mapped title of the same published historical version", () => {
+    const historical = release({ draft: false, name: "Baseline 2026.1228.1" });
+    expect(verifyReleaseContract(version, historical, prepared, false).size).toBe(6);
+    expect(() =>
+      verifyReleaseContract(version, { ...historical, draft: true }, prepared, true)
+    ).toThrow("Unexpected release title");
+    for (const name of ["Baseline 2026.1223.1", "Baseline 2026.1228.2", "Baseline Preview"]) {
+      expect(() =>
+        verifyReleaseContract(version, { ...historical, name }, prepared, false)
+      ).toThrow("Unexpected release title");
+    }
+    expect(() =>
+      verifyReleaseContract(version, { ...historical, body: "wrong" }, prepared, false)
+    ).toThrow();
+  });
   it("allows completing a partial draft without overwriting existing assets", () => {
     const partial = release({ assets: release().assets.slice(0, 2) });
     expect(verifyReleaseContract(version, partial, prepared, true, true).size).toBe(2);

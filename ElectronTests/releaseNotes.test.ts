@@ -221,6 +221,15 @@ describe("release asset and note contract", () => {
     expect(result.stdout).toContain(`missing asset: ${missing}`);
   });
 
+  it("accepts the mapped title, with the same stable asset and notes checks", () => {
+    expect(checkRelease({ name: "Baseline 2026.1018.1" }).status).toBe(0);
+    expect(checkRelease({ name: "Baseline 2026.1018.2" }).status).toBe(1);
+    expect(checkRelease({ name: "Baseline 2026.1016.1" }).status).toBe(1);
+    expect(checkRelease({ name: "Baseline 2026.1018.1", isDraft: true }).status).toBe(1);
+    expect(checkRelease({ name: "Baseline 2026.1018.1", assets: [] }).status).toBe(1);
+    expect(checkRelease({ name: "Baseline 2026.1018.1", body: "not a changelog" }).status).toBe(1);
+  });
+
   it.each([
     [{ tagName: "v0.8.1" }, "Release tag is"],
     [{ name: "Baseline Preview" }, "Release title is"]

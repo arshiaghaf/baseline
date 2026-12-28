@@ -22,11 +22,13 @@ command -v gh >/dev/null 2>&1 || {
 }
 
 VERSION="${TAG#v}"
+TITLE_MAP="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/historical-release-titles.json"
 # A draft is visible to the publisher but not available to installed clients.
 # Read the complete response once: early-exit consumers can cause SIGPIPE under pipefail.
 gh release view "$TAG" --repo "$REPOSITORY" --json assets,body,name,tagName,isDraft,isPrerelease |
   node -e '
 const version = process.argv[1];
+const historicalTitles = require(process.argv[2]);
 const { assets, tagName, name, body, isDraft, isPrerelease } =
   JSON.parse(require("node:fs").readFileSync(0, "utf8"));
 
@@ -35,7 +37,9 @@ function fail(message) {
   process.exitCode = 1;
 }
 if (tagName !== `v${version}`) fail(`Release tag is ${tagName}, expected v${version}`);
-if (name !== `Baseline ${version}`) fail(`Release title is ${name}, expected Baseline ${version}`);
+if (name !== `Baseline ${version}` && (typeof name !== "string" || historicalTitles[`v${version}`] !== name)) {
+  fail(`Release title is ${name}, expected Baseline ${version} or its registered historical title`);
+}
 if (isDraft !== false || isPrerelease !== false) fail("Expected a published stable release.");
 
 const [major, minor, patch] = version.split(".").map(Number);
@@ -73,6 +77,6 @@ if (typeof body !== "string" || !/^### (Highlights|Added|Fixed)$/m.test(body)) {
     if (body.includes(heading)) fail(`Release notes contain unexpected section: ${heading}`);
   }
 }
-' "$VERSION"
+' "$VERSION" "$TITLE_MAP"
 
 echo "Release $TAG has the expected published asset metadata and notes."
