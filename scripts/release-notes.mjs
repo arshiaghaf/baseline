@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import process from "node:process";
-import { buildNumberForAppVersion } from "./release-build-number.mjs";
+import { buildNumberForAppVersion, calendarReleaseDate } from "./release-build-number.mjs";
 
 const headings = new Set(["### Highlights", "### Added", "### Fixed"]);
 
@@ -16,6 +16,13 @@ export function releaseNotes(changelog, version) {
   const matches = lines.flatMap((line, index) => (pattern.test(line) ? [index] : []));
   assert.equal(matches.length, 1, `Expected one finalized changelog heading for ${version}`);
   const start = matches[0];
+  const date = calendarReleaseDate(version);
+  if (date)
+    assert.equal(
+      lines[start],
+      `## ${version} — ${date}`,
+      "Calendar release date must match changelog"
+    );
   const end = lines.findIndex((line, index) => index > start && line.startsWith("## "));
   const section = lines.slice(start + 1, end < 0 ? lines.length : end);
   const output = [];

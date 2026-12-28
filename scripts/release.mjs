@@ -23,7 +23,8 @@ import { Buffer } from "node:buffer";
 import {
   buildNumberForAppVersion,
   calendarVersion,
-  nextCalendarVersion
+  nextCalendarVersion,
+  verifyCalendarTransition
 } from "./release-build-number.mjs";
 import historicalTitles from "./historical-release-titles.json" with { type: "json" };
 import { releaseNotes } from "./release-notes.mjs";
@@ -76,11 +77,7 @@ function requireNewVersion() {
   assert.equal(prior.prerelease, false);
   const priorCalendar =
     historicalTitles[prior.tag_name]?.replace(/^Baseline /u, "") ?? prior.tag_name.slice(1);
-  assert.equal(
-    version,
-    nextCalendarVersion(priorCalendar),
-    "Release must match the next Toronto calendar version; replan if the date changes"
-  );
+  verifyCalendarTransition(priorCalendar, version);
   assert.ok(
     build(version) > build(prior.tag_name.slice(1)),
     "Release must be newer than latest stable"

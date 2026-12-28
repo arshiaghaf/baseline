@@ -43,7 +43,7 @@ export function buildNumberForAppVersion(version) {
   return String(build);
 }
 
-export function nextCalendarVersion(previous, now = new Date()) {
+function torontoCalendarPrefix(now) {
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat("en-US", {
       timeZone: "America/Toronto",
@@ -54,7 +54,11 @@ export function nextCalendarVersion(previous, now = new Date()) {
       .formatToParts(now)
       .map(({ type, value }) => [type, value])
   );
-  const prefix = `${parts.year}.${Number(parts.month) * 100 + Number(parts.day)}`;
+  return `${parts.year}.${Number(parts.month) * 100 + Number(parts.day)}`;
+}
+
+export function nextCalendarVersion(previous, now = new Date()) {
+  const prefix = torontoCalendarPrefix(now);
   const first = calendarVersion(`${prefix}.1`);
   const prior = calendarVersion(previous);
   if (!first || (prior && first.timestamp < prior.timestamp))
@@ -62,4 +66,27 @@ export function nextCalendarVersion(previous, now = new Date()) {
   const sequence = prior && first.timestamp === prior.timestamp ? prior.sequence + 1 : 1;
   if (sequence > 99) throw new Error("Daily release sequence exhausted");
   return `${prefix}.${sequence}`;
+}
+
+// A prepared calendar release may finish after midnight; its tag and artifacts
+// remain immutable. Validate chronology and sequence, not the wall-clock day.
+export function verifyCalendarTransition(previous, version, now = new Date()) {
+  const prior = calendarVersion(previous);
+  const candidate = calendarVersion(version);
+  const today = calendarVersion(`${torontoCalendarPrefix(now)}.1`);
+  if (
+    !candidate ||
+    !today ||
+    candidate.timestamp > today.timestamp ||
+    (prior && candidate.timestamp < prior.timestamp)
+  ) {
+    throw new Error("Invalid release calendar date");
+  }
+  const sequence = prior && candidate.timestamp === prior.timestamp ? prior.sequence + 1 : 1;
+  if (candidate.sequence !== sequence) throw new Error("Invalid daily release sequence");
+}
+
+export function calendarReleaseDate(value) {
+  const calendar = calendarVersion(value);
+  return calendar ? new Date(calendar.timestamp).toISOString().slice(0, 10) : undefined;
 }

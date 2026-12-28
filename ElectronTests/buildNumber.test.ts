@@ -5,7 +5,9 @@ import { describe, expect, it } from "vitest";
 import { buildNumberForAppVersion, validBuildNumber } from "../src/shared/buildNumber";
 import {
   buildNumberForAppVersion as releaseBuildNumber,
-  nextCalendarVersion
+  nextCalendarVersion,
+  verifyCalendarTransition,
+  calendarReleaseDate
 } from "../scripts/release-build-number.mjs";
 
 describe("build numbers", () => {
@@ -75,5 +77,24 @@ describe("calendar releases", () => {
       "Daily release sequence exhausted"
     );
     expect(() => nextCalendarVersion("2026.1229.1", late)).toThrow("Invalid release calendar date");
+  });
+
+  it("permits publishing after midnight without allowing future dates or invalid sequences", () => {
+    const now = new Date("2026-12-29T05:00:00Z");
+    expect(() => verifyCalendarTransition("2026.1228.1", "2026.1228.2", now)).not.toThrow();
+    expect(() => verifyCalendarTransition("2026.1228.1", "2026.1229.1", now)).not.toThrow();
+    expect(() => verifyCalendarTransition("2026.1228.1", "2026.1230.1", now)).toThrow(
+      "Invalid release calendar date"
+    );
+    expect(() => verifyCalendarTransition("2026.1228.1", "2026.1227.1", now)).toThrow(
+      "Invalid release calendar date"
+    );
+    expect(() => verifyCalendarTransition("2026.1228.1", "2026.1228.3", now)).toThrow(
+      "Invalid daily release sequence"
+    );
+    expect(() => verifyCalendarTransition("2026.1228.1", "2026.1229.2", now)).toThrow(
+      "Invalid daily release sequence"
+    );
+    expect(calendarReleaseDate("2026.1228.2")).toBe("2026-12-28");
   });
 });

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
-function prepareNotes(changelog: string): string {
+function prepareNotes(changelog: string, version = "0.8.0"): string {
   const root = mkdtempSync(path.join(tmpdir(), "baseline-release-notes-"));
   try {
     mkdirSync(path.join(root, "scripts"));
@@ -26,14 +26,17 @@ function prepareNotes(changelog: string): string {
       { mode: 0o755 }
     );
     for (const file of ["package.json", "package-lock.json"]) {
-      writeFileSync(path.join(root, file), JSON.stringify({ version: "0.8.0" }));
+      writeFileSync(path.join(root, file), JSON.stringify({ version }));
     }
     writeFileSync(path.join(root, "CHANGELOG.md"), changelog);
-    execFileSync("bash", ["scripts/prepare-unsigned-release.sh", "0.8.0"], {
+    execFileSync("bash", ["scripts/prepare-unsigned-release.sh", version], {
       cwd: root,
       stdio: "pipe"
     });
-    return readFileSync(path.join(root, "dist/Baseline-0.8.0-unsigned-release-notes.md"), "utf8");
+    return readFileSync(
+      path.join(root, `dist/Baseline-${version}-unsigned-release-notes.md`),
+      "utf8"
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -252,6 +255,14 @@ describe("release asset and note contract", () => {
 });
 
 describe("release note extraction", () => {
+  it("requires the prepared calendar date in the finalized changelog", () => {
+    const notes = "### Fixed\n\n- Corrected update display.\n";
+    expect(prepareNotes(`## 2026.1228.2 — 2026-12-28\n\n${notes}`, "2026.1228.2")).toBe(notes);
+    expect(() => prepareNotes(`## 2026.1228.2 — 2026-12-29\n\n${notes}`, "2026.1228.2")).toThrow(
+      "Calendar release date must match changelog"
+    );
+  });
+
   it("preserves Highlights and detailed sections in order, including links", () => {
     const notes = `### Highlights
 
