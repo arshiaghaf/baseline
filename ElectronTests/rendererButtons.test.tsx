@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
+import type { SearchEditAcknowledgement } from "../src/shared/ipc";
 import { useSearchDraft } from "../src/renderer/hooks/useSearchDraft";
 import { SearchField, ToolbarSearch } from "../src/renderer/components/Search";
 import { UpdateCheckStatus } from "../src/renderer/components/RefreshFeedback";
@@ -5775,7 +5776,7 @@ it.each([false, true])(
 it.each([true, false])(
   "reconciles a coalesced later external edit using the invoke revision (responseFirst=%s)",
   async (responseFirst) => {
-    let acknowledge!: (value: { requestID: string; snapshotRevision: number }) => void;
+    let acknowledge!: (value: SearchEditAcknowledgement) => void;
     vi.mocked(window.baseline.setSearchText).mockImplementationOnce(
       () =>
         new Promise((resolve) => {

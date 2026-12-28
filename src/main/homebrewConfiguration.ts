@@ -249,14 +249,19 @@ async function launcherPrefix(executable: string): Promise<string> {
   return prefix;
 }
 
+type ConfigurationInspection = {
+  fingerprint: string;
+  files: { file: string; fingerprint: string }[];
+};
+
 async function inspect(
   executable: string,
   environment: NodeJS.ProcessEnv,
   signal?: AbortSignal
-): Promise<{ fingerprint: string; files: { file: string; fingerprint: string }[] }> {
+): Promise<ConfigurationInspection> {
   signal?.throwIfAborted();
   const hash = createHash("sha256");
-  const files: { file: string; fingerprint: string }[] = [];
+  const files: ConfigurationInspection["files"] = [];
   let prefix: string;
   try {
     prefix = await launcherPrefix(executable);

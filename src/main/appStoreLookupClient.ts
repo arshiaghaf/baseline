@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { readLookupResponse } from "./readResponseBody";
-import type { AppStoreLookupResult, AppStoreProviderIdentity } from "../shared/domain";
+import type { AppRecord, AppStoreLookupResult, AppStoreProviderIdentity } from "../shared/domain";
 import { byteLimits, sanitizeExternalURL } from "../shared/security";
 import { isVersionGreater, type VersionValue, version } from "../shared/version";
 import { LookupCache, type LookupRequestOptions } from "./lookupCache";
@@ -36,17 +36,17 @@ type LookupOptions = LookupRequestOptions & {
   includeMacCapableAppStoreSoftware?: boolean;
   identity?: AppStoreProviderIdentity;
 };
-export type AppStoreLookupRequest = {
-  bundleIdentifier: string;
-  localVersion: VersionValue;
-  platform: "mac" | "ios";
+export type AppStoreLookupRequest = Required<
+  Pick<AppRecord, "bundleIdentifier" | "localVersion">
+> & {
+  platform: AppStoreProviderIdentity["platform"];
   identity?: AppStoreProviderIdentity;
 };
 export type AppStoreBatchLookupOptions = LookupRequestOptions & {
   onOutcome?: (index: number, outcome: LookupOutcome<AppStoreLookupResult>) => void;
 };
 
-type Scope = { platform: "mac" | "ios"; storefront: string };
+type Scope = Pick<AppStoreProviderIdentity, "platform" | "storefront">;
 type Query = Scope & { entity?: "desktopSoftware" | "macSoftware" | "software" };
 type CheckedEntries = { entries: LookupEntry[]; checkedAt?: string };
 const maxBatchIdentifiers = 32;
@@ -274,7 +274,7 @@ function normalizeStorefront(value: unknown): string | undefined {
 }
 function verifiedIdentity(
   identity: AppStoreProviderIdentity | undefined,
-  platform: "mac" | "ios",
+  platform: AppStoreProviderIdentity["platform"],
   currentStorefront: string
 ): AppStoreProviderIdentity | undefined {
   const storefront = normalizeStorefront(identity?.storefront);
@@ -291,7 +291,9 @@ function positiveID(value: unknown): value is number {
 function validBundleIdentifier(value: string): boolean {
   return /^[A-Za-z0-9._-]{1,255}$/.test(value);
 }
-function primaryEntity(platform: "mac" | "ios"): "desktopSoftware" | "software" {
+function primaryEntity(
+  platform: AppStoreProviderIdentity["platform"]
+): "desktopSoftware" | "software" {
   return platform === "mac" ? "desktopSoftware" : "software";
 }
 function matches(entry: LookupEntry, request: AppStoreLookupRequest, numeric: boolean): boolean {

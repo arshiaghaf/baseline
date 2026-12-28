@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { mkdir, open, rename, unlink } from "node:fs/promises";
 import path from "node:path";
+import type { HomebrewManagedItemKind } from "../shared/domain";
 
 // Disposable catalogue data only. Payload and HTTP metadata are one atomic record.
 export interface CatalogueStorage {
@@ -18,7 +19,7 @@ export class FileCatalogueStorage implements CatalogueStorage {
 
   constructor(
     private readonly root: string,
-    kind: "formula" | "cask"
+    kind: HomebrewManagedItemKind
   ) {
     this.file = path.join(root, `${kind}-catalogue-v1.cache`);
   }

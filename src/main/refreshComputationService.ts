@@ -16,8 +16,6 @@ import type {
 import { emptyHomebrewCaskIndex, emptyHomebrewFormulaIndex } from "../shared/domain";
 import { caskIndexForInstalledItems, homebrewCommandToken } from "../shared/homebrewIdentity";
 import type { BundleScannerClient, ScanRootHealth } from "./bundleScanner";
-import type { AppStoreLookupClient } from "./appStoreLookupClient";
-import type { SparkleAppcastClient } from "./sparkleAppcastClient";
 import type { HomebrewCaskClient } from "./homebrewCaskClient";
 import type { HomebrewFormulaClient } from "./homebrewFormulaClient";
 import type { HomebrewInventoryResult } from "./homebrewInventoryClient";
@@ -25,6 +23,7 @@ import type { CatalogueStatus } from "./catalogueCache";
 import { mergeCatalogueSearchResults } from "./catalogueSearch";
 import {
   lookupAppUpdates,
+  type LookupClients,
   mergeRecentlyUpdated,
   startIndependentAppleLookups,
   startIndependentSparkleLookups
@@ -97,12 +96,10 @@ export type RefreshPatch = Partial<
   >
 >;
 
-type RefreshClients = {
+export type RefreshClients = Omit<LookupClients, "homebrew"> & {
   scanner: Pick<BundleScannerClient, "scanApplications">;
-  appStore: Pick<AppStoreLookupClient, "lookupOutcome"> &
-    Partial<Pick<AppStoreLookupClient, "lookupOutcomes" | "storefront">>;
-  sparkle: Pick<SparkleAppcastClient, "lookupOutcome">;
-  homebrew: Pick<HomebrewCaskClient, "fetchIndex" | "lookupUpdate" | "searchCasks"> &
+  homebrew: LookupClients["homebrew"] &
+    Pick<HomebrewCaskClient, "fetchIndex" | "searchCasks"> &
     Partial<Pick<HomebrewCaskClient, "cacheStatus">>;
   homebrewFormula: Pick<HomebrewFormulaClient, "fetchIndex" | "searchFormulae"> &
     Partial<Pick<HomebrewFormulaClient, "cacheStatus">>;

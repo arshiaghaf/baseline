@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
+import type { CommandResult } from "../src/main/commandRunner";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -43,9 +44,11 @@ async function storeFixture(persisted = defaultPersistedSnapshot()) {
   };
   const installed = [item];
   let discoveryComplete = true;
-  const command = vi.fn<
-    (args: string[]) => Promise<{ success: boolean; status: number; output: string }>
-  >(async () => ({ success: true, status: 0, output: "" }));
+  const command = vi.fn<(args: string[]) => Promise<CommandResult>>(async () => ({
+    success: true,
+    status: 0,
+    output: ""
+  }));
   const mas = vi.fn(async () => ({ success: false, status: 1, output: "No fixture helper" }));
   const openURL = vi.fn<(url: string) => Promise<boolean>>(async () => true);
   const openApp = vi.fn<(path: string) => Promise<void>>(async () => undefined);

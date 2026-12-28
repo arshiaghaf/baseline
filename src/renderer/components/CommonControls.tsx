@@ -15,10 +15,9 @@ import {
   Trash2
 } from "lucide-react";
 import type {
-  ActionState,
   RowUpdateMenuAction,
   RowActionMenuPlacement,
-  RowActionMenuFloatingPosition
+  FloatingPopoverPosition
 } from "../types";
 import { actionStateLabel } from "../helpers/actionState";
 import { isCompactPointerBlur } from "../helpers/focus";
@@ -37,13 +36,7 @@ export function UpdateActionButton({
   readyLabel = "Update",
   disabled = false,
   readyVariant = "filled"
-}: {
-  state: ActionState;
-  onAction: () => void;
-  readyLabel?: string;
-  disabled?: boolean;
-  readyVariant?: "filled" | "outline";
-}) {
+}: RowUpdateMenuAction & { readyVariant?: "filled" | "outline" }) {
   if (state.type === "ready") {
     return (
       <button
@@ -120,8 +113,7 @@ export function RowMoreActionButton({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const [popoverPlacement, setPopoverPlacement] = useState<RowActionMenuPlacement>("below");
-  const [floatingPopoverPosition, setFloatingPopoverPosition] =
-    useState<RowActionMenuFloatingPosition>();
+  const [floatingPopoverPosition, setFloatingPopoverPosition] = useState<FloatingPopoverPosition>();
   const ignoreLabel = isIgnored ? "Unignore" : "Ignore";
 
   useEffect(() => {

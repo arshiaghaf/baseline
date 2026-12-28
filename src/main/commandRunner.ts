@@ -11,6 +11,7 @@ import {
   homebrewConfigurationBlockedMessage,
   type HomebrewRevalidation
 } from "./homebrewConfiguration";
+import type { AdminOperation } from "./adminAskpassCoordinator";
 import { OperationOutputTail } from "./operationOutputTail";
 import { CommandCapture, CommandOutputStream } from "./commandOutput";
 import { terminateCommandGroup } from "./commandProcessGroup";
@@ -78,10 +79,7 @@ export type CommandFailure = {
 
 export type CommandOptions = {
   /** Status metadata only. Eligibility also requires main-process helper setup. */
-  adminOperation?: {
-    operationID: string;
-    onWaitingChanged(waitingPromptID: string | undefined): void;
-  };
+  adminOperation?: AdminOperation;
   collectOutputTail?: boolean;
   signal?: AbortSignal;
   /** Zero disables the deadline. Generic commands have no default deadline. */

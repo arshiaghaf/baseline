@@ -1,17 +1,20 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
-import type {
-  ReleaseNotesRequest,
-  ReleaseNotesResult,
-  ReleaseNotesTarget
-} from "../shared/releaseNotes";
+import type { ReleaseNotesRequest, ReleaseNotesResult } from "../shared/releaseNotes";
 
+import type { ReleaseNotesService } from "./releaseNotesService";
+
+type ReadNotes = ReleaseNotesService["getNotes"];
+type ReadNotesOptions = NonNullable<Parameters<ReadNotes>[1]>;
+
+// The manager always supplies a cancellation signal, even though direct service
+// calls may omit it.
 type NotesReader = {
   getNotes(
-    target: ReleaseNotesTarget,
-    options: { signal: AbortSignal; force?: boolean }
-  ): Promise<ReleaseNotesResult>;
+    target: Parameters<ReadNotes>[0],
+    options: Pick<ReadNotesOptions, "force"> & Required<Pick<ReadNotesOptions, "signal">>
+  ): ReturnType<ReadNotes>;
 };
 
 /** Cancellation is scoped to the authenticated renderer, not globally guessable request IDs. */

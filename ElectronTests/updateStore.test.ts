@@ -34,6 +34,7 @@ import { version } from "../src/shared/version";
 import { homebrewCommandToken } from "../src/shared/homebrewIdentity";
 import { trayMenuTemplate } from "../src/main/trayMenu";
 import { configurationBlockedInventory } from "../src/main/homebrewInventoryClient";
+import type { HomebrewInventoryResult } from "../src/main/homebrewInventoryClient";
 import type { CommandResult } from "../src/main/commandRunner";
 
 let tempDirs: string[] = [];
@@ -1174,8 +1175,8 @@ describe("update store helpers", () => {
   });
 
   it("keeps a running app update alive when quitting or changing icon preferences", async () => {
-    let finishCommand!: (result: { success: boolean; status: number; output: string }) => void;
-    const command = new Promise<{ success: boolean; status: number; output: string }>((resolve) => {
+    let finishCommand!: (result: CommandResult) => void;
+    const command = new Promise<CommandResult>((resolve) => {
       finishCommand = resolve;
     });
     const commandFailure = { success: false, status: 1, output: "Synthetic command failure" };
@@ -5484,7 +5485,7 @@ describe("update store helpers", () => {
       presentation: "formula" as const,
       version: version("14.1.0")
     };
-    let resolveCommand!: (result: { success: boolean; status: number; output: string }) => void;
+    let resolveCommand!: (result: CommandResult) => void;
     const runBrewCommand = vi.fn<
       NonNullable<ConstructorParameters<typeof UpdateStore>[0]["runBrewCommand"]>
     >(async () => {
@@ -5520,12 +5521,8 @@ describe("update store helpers", () => {
       presentation: "formula" as const,
       version: version("14.1.0")
     };
-    let resolveAvailability!: (result: {
-      success: boolean;
-      status: number | null;
-      output: string;
-    }) => void;
-    let resolveInstall!: (result: { success: boolean; status: number; output: string }) => void;
+    let resolveAvailability!: (result: CommandResult) => void;
+    let resolveInstall!: (result: CommandResult) => void;
     const runBrewCommand = vi.fn<
       NonNullable<ConstructorParameters<typeof UpdateStore>[0]["runBrewCommand"]>
     >(async (command) => {
@@ -5584,7 +5581,7 @@ describe("update store helpers", () => {
       presentation: "formula" as const,
       version: version("10.0.0")
     };
-    let resolveInstall!: (result: { success: boolean; status: number; output: string }) => void;
+    let resolveInstall!: (result: CommandResult) => void;
     const runBrewCommand = vi.fn<
       NonNullable<ConstructorParameters<typeof UpdateStore>[0]["runBrewCommand"]>
     >(async (command) => {
@@ -5637,7 +5634,7 @@ describe("update store helpers", () => {
       presentation: "formula" as const,
       version: version("10.0.0")
     };
-    let resolveStatus!: (result: { success: boolean; status: number; output: string }) => void;
+    let resolveStatus!: (result: CommandResult) => void;
     const runBrewCommand = vi.fn<
       NonNullable<ConstructorParameters<typeof UpdateStore>[0]["runBrewCommand"]>
     >(
@@ -5674,7 +5671,7 @@ describe("update store helpers", () => {
       presentation: "formula" as const,
       version: version("10.0.0")
     };
-    let resolveInstall!: (result: { success: boolean; status: number; output: string }) => void;
+    let resolveInstall!: (result: CommandResult) => void;
     const runBrewCommand = vi.fn<
       NonNullable<ConstructorParameters<typeof UpdateStore>[0]["runBrewCommand"]>
     >(async (command) => {
@@ -5798,7 +5795,7 @@ describe("update store helpers", () => {
       latestVersion: version("1.0.0"),
       isOutdated: true
     });
-    let resolveInstall!: (result: { success: boolean; status: number; output: string }) => void;
+    let resolveInstall!: (result: CommandResult) => void;
     const runBrewCommand = vi.fn<
       NonNullable<ConstructorParameters<typeof UpdateStore>[0]["runBrewCommand"]>
     >(async (command) => {
@@ -5878,7 +5875,7 @@ describe("update store helpers", () => {
       latestVersion: version("2.0.0"),
       isOutdated: true
     });
-    let resolveFirstUpdate!: (result: { success: boolean; status: number; output: string }) => void;
+    let resolveFirstUpdate!: (result: CommandResult) => void;
     const runBrewCommand = vi.fn<
       NonNullable<ConstructorParameters<typeof UpdateStore>[0]["runBrewCommand"]>
     >(async (command) => {
@@ -5943,7 +5940,7 @@ describe("update store helpers", () => {
       presentation: "formula" as const,
       version: version("10.0.0")
     };
-    let resolveInstall!: (result: { success: boolean; status: number; output: string }) => void;
+    let resolveInstall!: (result: CommandResult) => void;
     const runBrewCommand = vi.fn<
       NonNullable<ConstructorParameters<typeof UpdateStore>[0]["runBrewCommand"]>
     >(async (command) => {
@@ -6065,7 +6062,7 @@ describe("update store helpers", () => {
       latestVersion: version("14.1.0"),
       isOutdated: true
     });
-    let resolveInstall!: (result: { success: boolean; status: number; output: string }) => void;
+    let resolveInstall!: (result: CommandResult) => void;
     const runBrewCommand = vi.fn<
       NonNullable<ConstructorParameters<typeof UpdateStore>[0]["runBrewCommand"]>
     >(async (command) => {
@@ -6113,18 +6110,10 @@ describe("update store helpers", () => {
       presentation: "formula" as const,
       version: version("10.0.0")
     };
-    let resolveInventory!: (result: {
-      items: HomebrewManagedItem[];
-      outdatedDetectionSucceeded: boolean;
-      outdatedDetectionSucceededByKind: { formula: boolean; cask: boolean };
-    }) => void;
+    let resolveInventory!: (result: HomebrewInventoryResult) => void;
     const fetchInventory = vi.fn(
       async () =>
-        await new Promise<{
-          items: HomebrewManagedItem[];
-          outdatedDetectionSucceeded: boolean;
-          outdatedDetectionSucceededByKind: { formula: boolean; cask: boolean };
-        }>((resolve) => {
+        await new Promise<HomebrewInventoryResult>((resolve) => {
           resolveInventory = resolve;
         })
     );
@@ -6167,11 +6156,7 @@ describe("update store helpers", () => {
       latestVersion: version("14.1.0"),
       isOutdated: true
     });
-    let resolveInventory!: (result: {
-      items: HomebrewManagedItem[];
-      outdatedDetectionSucceeded: boolean;
-      outdatedDetectionSucceededByKind: { formula: boolean; cask: boolean };
-    }) => void;
+    let resolveInventory!: (result: HomebrewInventoryResult) => void;
     const fetchInventory = vi.fn(async () => {
       if (fetchInventory.mock.calls.length > 1) {
         return {
@@ -6180,11 +6165,7 @@ describe("update store helpers", () => {
           outdatedDetectionSucceededByKind: { formula: true, cask: true }
         };
       }
-      return await new Promise<{
-        items: HomebrewManagedItem[];
-        outdatedDetectionSucceeded: boolean;
-        outdatedDetectionSucceededByKind: { formula: boolean; cask: boolean };
-      }>((resolve) => {
+      return await new Promise<HomebrewInventoryResult>((resolve) => {
         resolveInventory = resolve;
       });
     });
@@ -6236,11 +6217,7 @@ describe("update store helpers", () => {
       latestVersion: version("14.1.0"),
       isOutdated: true
     });
-    let resolveInventory!: (result: {
-      items: HomebrewManagedItem[];
-      outdatedDetectionSucceeded: boolean;
-      outdatedDetectionSucceededByKind: { formula: boolean; cask: boolean };
-    }) => void;
+    let resolveInventory!: (result: HomebrewInventoryResult) => void;
     const fetchInventory = vi.fn(async () => {
       if (fetchInventory.mock.calls.length > 1) {
         return {
@@ -6249,11 +6226,7 @@ describe("update store helpers", () => {
           outdatedDetectionSucceededByKind: { formula: true, cask: true }
         };
       }
-      return await new Promise<{
-        items: HomebrewManagedItem[];
-        outdatedDetectionSucceeded: boolean;
-        outdatedDetectionSucceededByKind: { formula: boolean; cask: boolean };
-      }>((resolve) => {
+      return await new Promise<HomebrewInventoryResult>((resolve) => {
         resolveInventory = resolve;
       });
     });
@@ -6313,18 +6286,10 @@ describe("update store helpers", () => {
       installedVersion: version("14.1.0"),
       isOutdated: false
     };
-    let resolveInventory!: (result: {
-      items: HomebrewManagedItem[];
-      outdatedDetectionSucceeded: boolean;
-      outdatedDetectionSucceededByKind: { formula: boolean; cask: boolean };
-    }) => void;
+    let resolveInventory!: (result: HomebrewInventoryResult) => void;
     const fetchInventory = vi.fn(
       async () =>
-        await new Promise<{
-          items: HomebrewManagedItem[];
-          outdatedDetectionSucceeded: boolean;
-          outdatedDetectionSucceededByKind: { formula: boolean; cask: boolean };
-        }>((resolve) => {
+        await new Promise<HomebrewInventoryResult>((resolve) => {
           resolveInventory = resolve;
         })
     );
@@ -6382,18 +6347,10 @@ describe("update store helpers", () => {
       installedVersion: version("14.1.0"),
       isOutdated: false
     };
-    let resolveInventory!: (result: {
-      items: HomebrewManagedItem[];
-      outdatedDetectionSucceeded: boolean;
-      outdatedDetectionSucceededByKind: { formula: boolean; cask: boolean };
-    }) => void;
+    let resolveInventory!: (result: HomebrewInventoryResult) => void;
     const fetchInventory = vi.fn(
       async () =>
-        await new Promise<{
-          items: HomebrewManagedItem[];
-          outdatedDetectionSucceeded: boolean;
-          outdatedDetectionSucceededByKind: { formula: boolean; cask: boolean };
-        }>((resolve) => {
+        await new Promise<HomebrewInventoryResult>((resolve) => {
           resolveInventory = resolve;
         })
     );
@@ -6465,18 +6422,10 @@ describe("update store helpers", () => {
       installedVersion: version("14.1.0"),
       isOutdated: false
     };
-    let resolveInventory!: (result: {
-      items: HomebrewManagedItem[];
-      outdatedDetectionSucceeded: boolean;
-      outdatedDetectionSucceededByKind: { formula: boolean; cask: boolean };
-    }) => void;
+    let resolveInventory!: (result: HomebrewInventoryResult) => void;
     const fetchInventory = vi.fn(
       async () =>
-        await new Promise<{
-          items: HomebrewManagedItem[];
-          outdatedDetectionSucceeded: boolean;
-          outdatedDetectionSucceededByKind: { formula: boolean; cask: boolean };
-        }>((resolve) => {
+        await new Promise<HomebrewInventoryResult>((resolve) => {
           resolveInventory = resolve;
         })
     );
@@ -6539,18 +6488,10 @@ describe("update store helpers", () => {
       installedVersion: version("2.0.0"),
       isOutdated: false
     };
-    let resolveInventory!: (result: {
-      items: HomebrewManagedItem[];
-      outdatedDetectionSucceeded: boolean;
-      outdatedDetectionSucceededByKind: { formula: boolean; cask: boolean };
-    }) => void;
+    let resolveInventory!: (result: HomebrewInventoryResult) => void;
     const fetchInventory = vi.fn(
       async () =>
-        await new Promise<{
-          items: HomebrewManagedItem[];
-          outdatedDetectionSucceeded: boolean;
-          outdatedDetectionSucceededByKind: { formula: boolean; cask: boolean };
-        }>((resolve) => {
+        await new Promise<HomebrewInventoryResult>((resolve) => {
           resolveInventory = resolve;
         })
     );
@@ -6876,18 +6817,10 @@ describe("update store helpers", () => {
       name: "Raycast",
       kind: "cask"
     });
-    let resolveInventory!: (result: {
-      items: HomebrewManagedItem[];
-      outdatedDetectionSucceeded: boolean;
-      outdatedDetectionSucceededByKind: { formula: boolean; cask: boolean };
-    }) => void;
+    let resolveInventory!: (result: HomebrewInventoryResult) => void;
     const fetchInventory = vi.fn(
       async () =>
-        await new Promise<{
-          items: HomebrewManagedItem[];
-          outdatedDetectionSucceeded: boolean;
-          outdatedDetectionSucceededByKind: { formula: boolean; cask: boolean };
-        }>((resolve) => {
+        await new Promise<HomebrewInventoryResult>((resolve) => {
           resolveInventory = resolve;
         })
     );
@@ -7375,9 +7308,7 @@ describe("verified formula identity and Homebrew pins", () => {
         caskMetadata: index.byToken.sibling
       };
       const items = reverse ? [selected, sibling] : [sibling, selected];
-      const runBrewCommand = vi.fn<
-        (args: string[]) => Promise<{ success: boolean; status: number; output: string }>
-      >(async () => ({
+      const runBrewCommand = vi.fn<(args: string[]) => Promise<CommandResult>>(async () => ({
         success: true,
         status: 0,
         output: ""

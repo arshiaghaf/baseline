@@ -4,7 +4,9 @@ import { constants } from "node:fs";
 import { access, lstat } from "node:fs/promises";
 import path from "node:path";
 import { isValidHomebrewToken } from "../shared/security";
-import { AdminAskpassCoordinator } from "./adminAskpassCoordinator";
+import { AdminAskpassCoordinator, type AdminOperation } from "./adminAskpassCoordinator";
+
+import type { AdminStopReason } from "./adminAskpassLifecycle";
 
 let helperPath: string | undefined;
 let configured = false;
@@ -43,19 +45,19 @@ export function adminAskpassEligibleCommand(args: string[]): boolean {
 export type AdminAskpassSession = {
   coordinator: AdminAskpassCoordinator;
   stop: AbortSignal;
-  stopReason(): "cancelled" | "error" | undefined;
+  stopReason(): AdminStopReason | undefined;
   environment: NodeJS.ProcessEnv;
 };
 
 export async function createAdminAskpassSession(
   args: string[],
-  operation?: { operationID: string; onWaitingChanged(promptID: string | undefined): void }
+  operation?: AdminOperation
 ): Promise<AdminAskpassSession | undefined> {
   if (!configured || !adminAskpassEligibleCommand(args)) return undefined;
   if (!operation || !helperPath || active || starting)
     throw new Error("The administrator password helper is unavailable.");
   const controller = new AbortController();
-  let reason: "cancelled" | "error" | undefined;
+  let reason: AdminStopReason | undefined;
   starting = true;
   let coordinator: AdminAskpassCoordinator;
   try {

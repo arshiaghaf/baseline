@@ -7,9 +7,11 @@ import { lstatSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { buildNumberForAppVersion } from "./release-build-number.mjs";
 
+type AssetFingerprint = { size: number; digest: string };
+
 export type PreparedAssets = {
   notes: string;
-  assets: Map<string, { size: number; digest: string }>;
+  assets: Map<string, AssetFingerprint>;
 };
 
 export type ReleaseMetadata = {
@@ -18,7 +20,7 @@ export type ReleaseMetadata = {
   draft: boolean;
   prerelease: boolean;
   body: string;
-  assets: { name: string; state: string; size: number; digest: string }[];
+  assets: (AssetFingerprint & { name: string; state: string })[];
 };
 
 export const stableDownloadAsset = "Baseline.dmg";

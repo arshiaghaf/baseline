@@ -4,8 +4,9 @@ import { AskpassMessage as Message, type AskpassFrame } from "./adminAskpassProt
 
 type PromptPhase =
   "hello" | "waiting" | "answered" | "cancelled" | "dialogError" | "complete" | "error";
-type TerminationReason = "cancelled" | "error" | "command-exit";
-type Prompt = { phase: PromptPhase; terminationReason?: TerminationReason };
+export type AdminCleanupReason = "cancelled" | "error" | "command-exit";
+export type AdminStopReason = Exclude<AdminCleanupReason, "command-exit">;
+type Prompt = { phase: PromptPhase; terminationReason?: AdminCleanupReason };
 export type AdminInvocationEvidence = {
   cancelled: boolean;
   helperError: boolean;
@@ -92,7 +93,7 @@ export class AdminAskpassLifecycle {
     if (!this.sealed) this.cancellation = true;
   }
 
-  disconnected(promptID: string, terminationReason?: TerminationReason): void {
+  disconnected(promptID: string, terminationReason?: AdminCleanupReason): void {
     if (this.sealed) return;
     const prompt = this.prompts.get(promptID);
     if (!prompt) {

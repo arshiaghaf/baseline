@@ -4,7 +4,7 @@
 import React from "react";
 import type {
   RowActionMenuPlacement,
-  RowActionMenuFloatingPosition,
+  FloatingPopoverPosition,
   RowUpdateMenuAction
 } from "../types";
 
@@ -21,7 +21,7 @@ export function rowActionMenuPopoverClassName(placement: RowActionMenuPlacement)
 }
 
 export function floatingRowActionMenuStyle(
-  position: RowActionMenuFloatingPosition | undefined
+  position: FloatingPopoverPosition | undefined
 ): React.CSSProperties {
   return {
     left: position?.left ?? 0,

@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import React from "react";
+import type { DashboardViewData } from "../types";
 import type { AppRecord, BaselineSnapshot, HomebrewManagedItem } from "../../shared/domain";
 import { homebrewItemHasAppRepresentation } from "../../shared/homebrewAppLinking";
-import { type DerivedSections, compareRecentRows } from "../helpers/sections";
+import { compareRecentRows } from "../helpers/sections";
 import { Empty, PanelTitle, UpdateActionButton } from "./CommonControls";
 import {
   IgnoredAppCard,
@@ -25,17 +26,25 @@ import {
   homebrewUpdatesEmptyText
 } from "../helpers/appChecks";
 
+type SectionData = {
+  sectionID: string;
+  title: string;
+  snapshot: BaselineSnapshot;
+  empty: string;
+};
+
+type InventorySectionLayout = {
+  recentlyUpdated?: boolean;
+  collapsible?: boolean;
+  cardLayout?: boolean;
+};
+
 export function SelectedTabContent({
   snapshot,
   derived,
   compact,
   searchActive
-}: {
-  snapshot: BaselineSnapshot;
-  derived: DerivedSections;
-  compact: boolean;
-  searchActive: boolean;
-}) {
+}: DashboardViewData & { compact: boolean; searchActive: boolean }) {
   if (compact && searchActive && snapshot.searchText.trim()) {
     return <SearchResults snapshot={snapshot} derived={derived} />;
   }
@@ -57,13 +66,7 @@ export function SelectedTabContent({
   return <InstalledTab snapshot={snapshot} derived={derived} />;
 }
 
-export function SearchResults({
-  snapshot,
-  derived
-}: {
-  snapshot: BaselineSnapshot;
-  derived: DerivedSections;
-}) {
+export function SearchResults({ snapshot, derived }: DashboardViewData) {
   const hasResults =
     snapshot.homebrewDiscoverItems.length > 0 ||
     derived.availableApps.length > 0 ||
@@ -125,15 +128,7 @@ export function SearchResults({
   );
 }
 
-function IgnoredSection({
-  title,
-  snapshot,
-  derived
-}: {
-  title: string;
-  snapshot: BaselineSnapshot;
-  derived: DerivedSections;
-}) {
+function IgnoredSection({ title, snapshot, derived }: DashboardViewData & { title: string }) {
   return (
     <section className="panel">
       <PanelTitle title={title} />
@@ -157,11 +152,7 @@ export function AllTab({
   snapshot,
   derived,
   compact = false
-}: {
-  snapshot: BaselineSnapshot;
-  derived: DerivedSections;
-  compact?: boolean;
-}) {
+}: DashboardViewData & { compact?: boolean }) {
   if (compact) {
     return (
       <div className="stack">
@@ -192,13 +183,7 @@ export function AllTab({
   );
 }
 
-export function AllUpdatesSection({
-  snapshot,
-  derived
-}: {
-  snapshot: BaselineSnapshot;
-  derived: DerivedSections;
-}) {
+export function AllUpdatesSection({ snapshot, derived }: DashboardViewData) {
   const items: RecentGridItem[] = [
     ...derived.availableApps.map((app) => ({
       type: "app" as const,
@@ -250,10 +235,8 @@ export function AllUpdatesSection({
   );
 }
 
-type RecentSectionProps = {
+type RecentSectionProps = DashboardViewData & {
   scope: "all" | "app" | "homebrew";
-  snapshot: BaselineSnapshot;
-  derived: DerivedSections;
 };
 
 function RecentlyUpdatedSection({ scope, snapshot, derived }: RecentSectionProps) {
@@ -331,13 +314,7 @@ function RecentSectionContent({ scope, snapshot, derived }: RecentSectionProps) 
   );
 }
 
-export function AppsTab({
-  snapshot,
-  derived
-}: {
-  snapshot: BaselineSnapshot;
-  derived: DerivedSections;
-}) {
+export function AppsTab({ snapshot, derived }: DashboardViewData) {
   return (
     <div className="stack">
       <AppSection
@@ -369,16 +346,7 @@ export function AppSection({
   recentlyUpdated = false,
   collapsible = false,
   cardLayout = false
-}: {
-  sectionID: string;
-  title: string;
-  apps: AppRecord[];
-  snapshot: BaselineSnapshot;
-  empty: string;
-  recentlyUpdated?: boolean;
-  collapsible?: boolean;
-  cardLayout?: boolean;
-}) {
+}: SectionData & { apps: AppRecord[] } & InventorySectionLayout) {
   const collapsed = collapsible && snapshot.collapsedAppSectionIDs.includes(sectionID);
   return (
     <section className="panel">
@@ -419,13 +387,7 @@ export function IgnoredAppSection({
   apps,
   snapshot,
   empty
-}: {
-  sectionID: string;
-  title: string;
-  apps: AppRecord[];
-  snapshot: BaselineSnapshot;
-  empty: string;
-}) {
+}: SectionData & { apps: AppRecord[] }) {
   const collapsed = snapshot.collapsedAppSectionIDs.includes(sectionID);
 
   return (
@@ -501,13 +463,7 @@ export function CardGrid({
   return <div className={`card-grid ${sectionClassName}`}>{children}</div>;
 }
 
-export function HomebrewTab({
-  snapshot,
-  derived
-}: {
-  snapshot: BaselineSnapshot;
-  derived: DerivedSections;
-}) {
+export function HomebrewTab({ snapshot, derived }: DashboardViewData) {
   return (
     <div className="stack">
       <HomebrewSection
@@ -531,13 +487,7 @@ export function HomebrewTab({
   );
 }
 
-export function InstalledTab({
-  snapshot,
-  derived
-}: {
-  snapshot: BaselineSnapshot;
-  derived: DerivedSections;
-}) {
+export function InstalledTab({ snapshot, derived }: DashboardViewData) {
   return (
     <div className="stack">
       <AppSection
@@ -562,13 +512,7 @@ export function InstalledTab({
   );
 }
 
-function IgnoredTab({
-  snapshot,
-  derived
-}: {
-  snapshot: BaselineSnapshot;
-  derived: DerivedSections;
-}) {
+function IgnoredTab({ snapshot, derived }: DashboardViewData) {
   return (
     <div className="stack">
       <IgnoredSection title="Ignored Apps and Homebrew" snapshot={snapshot} derived={derived} />
@@ -599,17 +543,10 @@ export function HomebrewSection({
   collapsible = false,
   recentlyUpdated = false,
   cardLayout = false
-}: {
-  sectionID: string;
-  title: string;
+}: SectionData & {
   items: HomebrewManagedItem[];
-  snapshot: BaselineSnapshot;
-  empty: string;
   showUpdateAll?: boolean;
-  collapsible?: boolean;
-  recentlyUpdated?: boolean;
-  cardLayout?: boolean;
-}) {
+} & InventorySectionLayout) {
   const collapsed = collapsible && snapshot.collapsedHomebrewSectionIDs.includes(sectionID);
   return (
     <section className="panel">
@@ -665,13 +602,7 @@ export function IgnoredHomebrewSection({
   items,
   snapshot,
   empty
-}: {
-  sectionID: string;
-  title: string;
-  items: HomebrewManagedItem[];
-  snapshot: BaselineSnapshot;
-  empty: string;
-}) {
+}: SectionData & { items: HomebrewManagedItem[] }) {
   const collapsed = snapshot.collapsedHomebrewSectionIDs.includes(sectionID);
 
   return (

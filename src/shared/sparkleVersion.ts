@@ -27,8 +27,14 @@ export function sparkleMarketingVersion(
   return version(match[1]);
 }
 
+export type SparkleVersionEvidence = {
+  parsedVersion: VersionValue;
+  buildVersion: VersionValue;
+  hasMarketingVersion: boolean;
+};
+
 export function isSparkleVersionNewer(
-  item: { parsedVersion: VersionValue; buildVersion: VersionValue; hasMarketingVersion: boolean },
+  item: SparkleVersionEvidence,
   localVersion: VersionValue,
   localBuildVersion?: VersionValue
 ): boolean {
