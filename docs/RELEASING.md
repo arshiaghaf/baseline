@@ -19,10 +19,21 @@ npm run release -- plan
 
 This read-only command verifies the last published stable tag and current
 remote main, reconciles the package version and previous changelog, and prints
-the exact commit range and candidate patch/minor versions. Inspect the actual
+the exact commit range and next calendar release version. Inspect the actual
 commits and associated merged PRs in that range (including direct commits and
 reverts). Do not infer inclusion from PR numbers or dates. Write user-facing
 notes only for material changes; omit routine dependency-bot maintenance.
+Future versions use `YYYY.MDD.N`: the local publication date in
+America/Toronto (numeric month × 100 + day, without leading zeroes), followed
+by the release sequence for that date (1–99). For example, the next release
+on December 28, 2026, after the historic v0.13.3 display title would be
+`2026.1228.2`. The next day starts at `2026.1229.1`. The numeric Sparkle
+build is 1,000,000 + (whole UTC days from 2026-01-01 × 100) + sequence,
+which increases across the legacy-to-calendar transition and every future
+release. Replan and rebuild if the calendar date changes before publication.
+Preview builds with an explicit build-number override disable the stable update
+feed; publishing rejects overrides.
+
 Ask the maintainer to approve the exact version and notes. Stop if there are
 no material outcomes or the source or tag is ambiguous.
 

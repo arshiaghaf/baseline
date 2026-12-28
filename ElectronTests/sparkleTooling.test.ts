@@ -24,6 +24,10 @@ it("uses the pinned Sparkle tools after an upstream version change", () => {
     mkdirSync(path.join(root, "scripts"));
     const script = "scripts/prepare-signed-updates.sh";
     copyFileSync(script, path.join(root, script));
+    copyFileSync(
+      "scripts/release-build-number.mjs",
+      path.join(root, "scripts/release-build-number.mjs")
+    );
     writeFileSync(path.join(root, "package.json"), JSON.stringify({ version: "1.0.0" }));
     writeFileSync(path.join(native, "upstream.json"), JSON.stringify({ version: pin }));
     writeFileSync(
@@ -75,6 +79,10 @@ it.each([
     mkdirSync(path.join(root, "scripts"));
     const script = "scripts/prepare-signed-updates.sh";
     copyFileSync(script, path.join(root, script));
+    copyFileSync(
+      "scripts/release-build-number.mjs",
+      path.join(root, "scripts/release-build-number.mjs")
+    );
     for (const helper of ["check-release-credentials.mjs", "official-signing-identity.mts"]) {
       copyFileSync(path.join("scripts", helper), path.join(root, "scripts", helper));
     }

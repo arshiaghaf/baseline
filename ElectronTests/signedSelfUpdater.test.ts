@@ -27,6 +27,13 @@ describe("signed update configuration", () => {
       "rNuQOC7meq9/i04UNpK1sO+mJinvTPuMmMdp6pZg80E="
     );
     expect(releaseSelfUpdateConfiguration({ BASELINE_ENABLE_SIGNED_UPDATES: "0" })).toBeUndefined();
+    expect(releaseSelfUpdateConfiguration({ BASELINE_BUILD_NUMBER: "1036103" })).toBeUndefined();
+    expect(() =>
+      releaseSelfUpdateConfiguration({
+        BASELINE_BUILD_NUMBER: "1036103",
+        BASELINE_RELEASE_BUILD: "1"
+      })
+    ).toThrow("Release builds refuse explicit build-number overrides");
     vi.stubEnv("BASELINE_ENABLE_SIGNED_UPDATES", "0");
     expect(selfUpdateInfo(undefined)).toEqual({});
     expect(() =>

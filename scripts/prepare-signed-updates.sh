@@ -4,14 +4,14 @@
 set -euo pipefail
 
 # Explicit local signing preparation only. Never exports a key or publishes a release.
-if ! [[ $# -eq 1 || ( $# -eq 3 && "$2" == --ci-run && "$3" =~ ^[1-9][0-9]*$ ) ]] ||
-   ! [[ "$1" =~ ^(0|[1-9][0-9]*)[.](0|[1-9][0-9]?)[.](0|[1-9][0-9]?)$ ]]; then
+if ! [[ $# -eq 1 || ( $# -eq 3 && "$2" == --ci-run && "$3" =~ ^[1-9][0-9]*$ ) ]]; then
   echo "Usage: scripts/prepare-signed-updates.sh <stable-version> [--ci-run <release-run-id>]" >&2
   exit 1
 fi
 version="$1"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
+node -e 'require("./scripts/release-build-number.mjs").buildNumberForAppVersion(process.argv[1])' "$version"
 test "$(node -p 'require("./package.json").version')" = "$version"
 if [[ -n "${BASELINE_SELF_UPDATE_PUBLIC_KEY+x}" || -n "${BASELINE_BUILD_NUMBER+x}" ]]; then
   echo "Production signing refuses public-key or build-number overrides." >&2

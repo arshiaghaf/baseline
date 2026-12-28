@@ -239,6 +239,11 @@ describe("release asset and note contract", () => {
     expect(result.stdout).toContain(message);
   });
 
+  it("accepts calendar versions with all normal modern assets", () => {
+    expect(checkRelease(release("2026.1228.2"), "v2026.1228.2").status).toBe(0);
+    expect(checkRelease(release("2026.229.1"), "v2026.229.1").status).toBe(1);
+  });
+
   it("rejects an invalid requested tag", () => {
     const result = checkRelease({}, "v0.8.0-preview");
     expect(result.status).toBe(1);

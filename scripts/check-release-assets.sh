@@ -11,8 +11,9 @@ fi
 TAG="${1:-$(git describe --tags --abbrev=0)}"
 REPOSITORY="arshiaghaf/baseline"
 
-if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]?)[.](0|[1-9][0-9]?)$ ]]; then
-  echo "Tag must look like v0.1.0 with minor and patch below 100"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ "$TAG" != v* ]] || ! node -e 'require(process.argv[1]).buildNumberForAppVersion(process.argv[2])' "$ROOT/release-build-number.mjs" "${TAG#v}" >/dev/null 2>&1; then
+  echo "Tag must look like v0.1.0 or a valid calendar release"
   exit 1
 fi
 
@@ -22,7 +23,7 @@ command -v gh >/dev/null 2>&1 || {
 }
 
 VERSION="${TAG#v}"
-TITLE_MAP="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/historical-release-titles.json"
+TITLE_MAP="$ROOT/historical-release-titles.json"
 # A draft is visible to the publisher but not available to installed clients.
 # Read the complete response once: early-exit consumers can cause SIGPIPE under pipefail.
 gh release view "$TAG" --repo "$REPOSITORY" --json assets,body,name,tagName,isDraft,isPrerelease |

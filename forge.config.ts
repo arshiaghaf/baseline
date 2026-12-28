@@ -126,7 +126,7 @@ function releaseVersionBuildNumber(): string | undefined {
   if (!buildNumber) {
     throw new Error(
       `Cannot derive release build number from package version ${packageJSON.version}. ` +
-        "Use a stable x.y.z version with minor and patch components below 100."
+        "Use a valid legacy release or calendar version."
     );
   }
   return buildNumber;

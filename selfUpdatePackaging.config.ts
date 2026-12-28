@@ -10,6 +10,14 @@ import upstream from "./native/self-updater/upstream.json";
 import publisher from "./native/self-updater/publisher.json";
 
 export function releaseSelfUpdateConfiguration(env = process.env) {
+  // Explicit preview build numbers are not part of the published version
+  // ordering. Do not attach the stable update feed to those builds.
+  if (env.BASELINE_BUILD_NUMBER !== undefined) {
+    if (env.BASELINE_RELEASE_BUILD === "1") {
+      throw new Error("Release builds refuse explicit build-number overrides.");
+    }
+    return undefined;
+  }
   const enabled = env.BASELINE_ENABLE_SIGNED_UPDATES ?? (publisher.enabled ? "1" : "0");
   if (enabled === "0") return undefined;
   if (enabled !== "1") throw new Error("Invalid signed-update build setting.");

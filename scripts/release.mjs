@@ -20,7 +20,12 @@ import path from "node:path";
 import process from "node:process";
 import console from "node:console";
 import { Buffer } from "node:buffer";
-import { buildNumberForAppVersion } from "./release-build-number.mjs";
+import {
+  buildNumberForAppVersion,
+  calendarVersion,
+  nextCalendarVersion
+} from "./release-build-number.mjs";
+import historicalTitles from "./historical-release-titles.json" with { type: "json" };
 import { releaseNotes } from "./release-notes.mjs";
 import { verifyReleaseMainCI } from "./release-ci-evidence.mts";
 import {
@@ -65,9 +70,17 @@ function requirePublisher() {
 }
 
 function requireNewVersion() {
+  assert.ok(calendarVersion(version), "New releases require a valid calendar version");
   const prior = latest();
   assert.equal(prior.draft, false);
   assert.equal(prior.prerelease, false);
+  const priorCalendar =
+    historicalTitles[prior.tag_name]?.replace(/^Baseline /u, "") ?? prior.tag_name.slice(1);
+  assert.equal(
+    version,
+    nextCalendarVersion(priorCalendar),
+    "Release must match the next Toronto calendar version; replan if the date changes"
+  );
   assert.ok(
     build(version) > build(prior.tag_name.slice(1)),
     "Release must be newer than latest stable"
@@ -332,12 +345,10 @@ async function main() {
     git("merge-base", "--is-ancestor", releaseSha, sha);
     assert.notEqual(releaseSha, sha, "No unreleased commits");
     releaseNotes(readFileSync("CHANGELOG.md", "utf8"), previous.slice(1));
-    const [major, minor, patch] = previous.slice(1).split(".").map(Number);
     build(previous.slice(1));
-    const versions = [
-      patch < 99 ? `${major}.${minor}.${patch + 1}` : null,
-      minor < 99 ? `${major}.${minor + 1}.0` : `${major + 1}.0.0`
-    ].filter(Boolean);
+    const priorCalendar =
+      historicalTitles[previous]?.replace(/^Baseline /u, "") ?? previous.slice(1);
+    const versions = [nextCalendarVersion(priorCalendar)];
     console.log(
       JSON.stringify(
         {
