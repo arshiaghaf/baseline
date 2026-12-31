@@ -307,8 +307,7 @@ it("persists a confirmed single upgrade separately from its later command failur
     await store.performHomebrewUpdate(formula.id);
     expect(runBrewCommand).toHaveBeenCalledExactlyOnceWith(
       ["upgrade", "managed-tool"],
-      expect.any(Function),
-      expect.any(Object)
+      expect.any(Function)
     );
     const snapshot = store.getSnapshot();
     expect(snapshot.profileStats.events).toMatchObject([

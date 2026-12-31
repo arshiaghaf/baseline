@@ -403,6 +403,8 @@ function inventoryWarning({
   parsedSucceeded: boolean;
 }): string | undefined {
   const failed: string[] = [];
+  if (updateResult?.homebrewAction === "unsupported-brew")
+    return "Baseline needs Homebrew 7.0.7 or newer to refresh package metadata without requesting your Mac password.";
   if (updateResult && !updateResult.success) failed.push("brew update");
   if (!formulaVersions.success) failed.push("formula inventory");
   if (!caskVersions.success) failed.push("cask inventory");

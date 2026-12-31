@@ -120,7 +120,10 @@ export class HomebrewOperationsService {
   private readonly lock: HomebrewOperationsLock;
   private readonly runBrewCommand: typeof defaultRunBrewCommand;
   private readonly emitHomebrewCommand: (event: HomebrewMaintenanceRunEvent) => void;
-  private readonly refresh: (allowHomebrewInventoryDuringActiveCommand: boolean) => Promise<void>;
+  private readonly refresh: (
+    allowHomebrewInventoryDuringActiveCommand: boolean,
+    readOnly?: boolean
+  ) => Promise<void>;
   private readonly recordProfileStatsEvents: (events: ProfileStatsEvent[]) => Promise<void>;
   private readonly clearOperationFailure: (
     entityID: string,
@@ -145,7 +148,10 @@ export class HomebrewOperationsService {
     lock: HomebrewOperationsLock;
     runBrewCommand: typeof defaultRunBrewCommand;
     emitHomebrewCommand: (event: HomebrewMaintenanceRunEvent) => void;
-    refresh: (allowHomebrewInventoryDuringActiveCommand: boolean) => Promise<void>;
+    refresh: (
+      allowHomebrewInventoryDuringActiveCommand: boolean,
+      readOnly?: boolean
+    ) => Promise<void>;
     recordProfileStatsEvents: (events: ProfileStatsEvent[]) => Promise<void>;
     clearOperationFailure: (entityID: string, operation: OperationFailure["operation"]) => void;
     recordOperationFailure: (
@@ -1159,7 +1165,8 @@ export class HomebrewOperationsService {
     completedUpdates: { item: HomebrewManagedItem; profileStatsEvent?: ProfileStatsEvent }[] = []
   ): Promise<boolean> {
     const configurationBlocked = result.failure?.kind === "configuration-blocked";
-    if (!commandWasCancelled(result) && !configurationBlocked) return false;
+    if (!commandWasCancelled(result) && !configurationBlocked && !result.homebrewAction)
+      return false;
     if (completedUpdates.length > 0) {
       this.patch({
         homebrewUpdatedPendingRefreshItemIDs: [
@@ -1209,9 +1216,14 @@ export class HomebrewOperationsService {
     // failure history or infer success for unconfirmed targets. Preserve already
     // confirmed completions; fresh inventory is authoritative for remaining state.
     try {
-      await this.refresh(true);
+      if (result.homebrewAction) await this.refresh(true, true);
+      else await this.refresh(true);
     } finally {
       if (configurationBlocked) this.applyOperationNotice(homebrewConfigurationBlockedMessage);
+      if (result.homebrewAction === "unsupported-brew")
+        this.applyOperationNotice(
+          "Baseline needs Homebrew 7.0.7 or newer to make changes without requesting your Mac password."
+        );
       if (completionHistoryFailed) {
         this.applyOperationNotice("Some completed Homebrew updates could not be saved to history.");
       }
@@ -1276,6 +1288,19 @@ export class HomebrewOperationsService {
         completedItemIDs,
         unchangedItemIDs
       );
+    }
+    // A mixed group only ran the admitted subset. Exclude deferred targets
+    // even when an admitted package mentioned their names in progress output.
+    if (result.deferredCasks) {
+      for (const item of this.state.homebrewItems) {
+        if (
+          item.kind !== "cask" ||
+          !result.deferredCasks.some((plan) => plan.token === homebrewCommandToken(item))
+        )
+          continue;
+        completedItemIDs.delete(item.id);
+        unchangedItemIDs.add(item.id);
+      }
     }
   }
 

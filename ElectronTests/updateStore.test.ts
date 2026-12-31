@@ -95,6 +95,158 @@ function caskIndexForSelfUpdatingApp(latestVersion: ReturnType<typeof version>):
   };
 }
 
+describe("Homebrew graphical routing", () => {
+  const item = homebrewItem({
+    id: "cask:fixture",
+    kind: "cask",
+    token: "fixture",
+    name: "Fixture",
+    isOutdated: true,
+    latestVersion: version("2"),
+    packageInstalledVersion: version("1.0.0")
+  });
+  const metadata = {
+    token: "fixture",
+    tap: "homebrew/cask",
+    fullToken: "fixture",
+    version: version("2"),
+    presentation: "app" as const,
+    bundleIdentifiers: ["org.example.fixture"],
+    appBundleNames: ["fixture.app"],
+    homepageURL: "https://developer.example/"
+  };
+  const deferred: CommandResult = {
+    success: false,
+    status: null,
+    output: "",
+    homebrewAction: [{ token: "fixture", reason: "administrator" }]
+  };
+  const inventory = (items: HomebrewManagedItem[]) => ({
+    items,
+    inventoryReadSucceededByKind: { formula: true, cask: true },
+    outdatedDetectionSucceeded: true,
+    outdatedDetectionSucceededByKind: { formula: true, cask: true }
+  });
+  it.each(["install", "update", "uninstall"] as const)(
+    "revalidates a %s destination and never launches during admission",
+    async (operation) => {
+      const open = vi.fn(async () => true);
+      const run = vi.fn(async () => deferred);
+      let pinned = false;
+      const store = await makeStore({
+        runBrewCommand: run,
+        openExternalURL: open,
+        clients: {
+          homebrewInventory: {
+            fetchInventory: async () =>
+              inventory(operation === "install" ? [] : [{ ...item, pinned }])
+          },
+          homebrew: {
+            fetchIndex: async () => ({ ...emptyHomebrewCaskIndex, byToken: { fixture: metadata } }),
+            lookupUpdate: () => undefined,
+            searchCasks: () => []
+          }
+        }
+      });
+      await store.refresh();
+      if (operation === "update") await store.performHomebrewUpdate(item.id);
+      if (operation === "uninstall") await store.uninstallHomebrewItem(item.id);
+      if (operation === "install")
+        await store.installHomebrewItem({
+          id: item.id,
+          kind: "cask",
+          token: item.token,
+          displayName: item.name,
+          version: version("2"),
+          homepageURL: "https://untrusted.invalid/"
+        });
+      expect(run).toHaveBeenCalledOnce();
+      expect(open).not.toHaveBeenCalled();
+      const state = store.getSnapshot();
+      expect(state.operationFailures).toEqual([]);
+      expect(state.profileStats.events).toEqual([]);
+      expect(state.homebrewSteps).toMatchObject([
+        { action: "website", operation, reason: "administrator" }
+      ]);
+      const id = state.homebrewSteps![0]!.id;
+      expect(await store.respondToHomebrewStep(id, "app")).toBe(false);
+      expect(await store.respondToHomebrewStep(id, "website")).toBe(true);
+      expect(open).toHaveBeenCalledWith(metadata.homepageURL);
+      expect(store.getSnapshot().profileStats.events).toEqual([]);
+      if (operation === "install") await store.respondToHomebrewStep(id, "dismiss");
+      else {
+        pinned = true;
+        await store.refresh();
+      }
+      expect(await store.respondToHomebrewStep(id, "website")).toBe(false);
+      expect(open).toHaveBeenCalledOnce();
+    }
+  );
+  it("opens only an owned updater and distinguishes app changes from receipt changes", async () => {
+    let local = "1.0.0";
+    const open = vi.fn(async () => undefined);
+    const store = await makeStore({
+      runBrewCommand: async () => deferred,
+      openAppBundle: open,
+      clients: {
+        scanner: {
+          scanApplications: async () => [
+            appRecord({
+              displayName: "Fixture",
+              bundlePath: "/Applications/Fixture.app",
+              bundleIdentifier: "org.example.fixture",
+              localVersion: version(local),
+              sparkleFeedURL: "https://developer.example/feed.xml"
+            })
+          ]
+        },
+        homebrewInventory: {
+          fetchInventory: async () => inventory([{ ...item, caskMetadata: metadata }])
+        }
+      }
+    });
+    await store.refresh();
+    await store.performHomebrewUpdate(item.id);
+    const step = store.getSnapshot().homebrewSteps?.[0];
+    expect(step?.action).toEqual("app");
+    expect(await store.respondToHomebrewStep(step!.id, "app")).toBe(true);
+    expect(open).toHaveBeenCalledWith("/Applications/Fixture.app");
+    local = "2";
+    await store.refresh();
+    expect(store.getSnapshot().homebrewSteps).toMatchObject([
+      { discrepancy: true, action: undefined }
+    ]);
+    expect(await store.respondToHomebrewStep(step!.id, "app")).toBe(false);
+    expect(store.getSnapshot().homebrewRecentlyUpdated).toEqual([]);
+    expect(store.getSnapshot().profileStats.events).toEqual([]);
+  });
+  it("credits only admitted batch targets and keeps manual steps out of failure history", async () => {
+    const other = {
+      ...item,
+      id: "cask:ordinary",
+      token: "ordinary",
+      fullToken: "ordinary",
+      name: "Ordinary"
+    };
+    const store = await makeStore({
+      clients: { homebrewInventory: { fetchInventory: async () => inventory([item, other]) } },
+      runBrewCommand: async (args) => ({
+        success: true,
+        status: 0,
+        output: "",
+        deferredCasks:
+          args[0] === "upgrade" ? [{ token: item.token, reason: "administrator" }] : undefined
+      })
+    });
+    await store.refresh();
+    await store.performHomebrewUpdateAll();
+    const state = store.getSnapshot();
+    expect(state.homebrewSteps).toMatchObject([{ itemID: item.id, action: "listing" }]);
+    expect(state.profileStats.events.map((event) => event.targetID)).toEqual([other.id]);
+    expect(state.operationFailures).toEqual([]);
+  });
+});
+
 describe("update store helpers", () => {
   it("saves the region before switching, supersedes stale Apple lookups and reopens in the saved catalogue", async () => {
     let persistence!: SnapshotPersistence;
@@ -4328,6 +4480,26 @@ describe("update store helpers", () => {
       })
     ]);
 
+    for (const cancelled of [true, false]) {
+      const openExternalURL = vi.fn(async () => true);
+      const store = await makeStore({
+        persisted,
+        openExternalURL,
+        runMasCommand: async () => ({
+          success: false,
+          status: null,
+          output: "",
+          cancelled,
+          appStoreHandoff: !cancelled
+        })
+      });
+      await store.performAppUpdate(app.id);
+      expect(openExternalURL).toHaveBeenCalledTimes(cancelled ? 0 : 1);
+      if (!cancelled)
+        expect(openExternalURL).toHaveBeenCalledWith("https://apps.apple.com/app/example");
+      expect(store.getSnapshot().profileStats.events).toEqual([]);
+      expect(store.getSnapshot().operationFailures).toEqual([]);
+    }
     const failingMas = vi.fn(async () => ({ success: false, status: 1, output: "" }));
     const openedExternalURLs: string[] = [];
     const fallbackStore = await makeStore({

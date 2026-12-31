@@ -2,7 +2,16 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 import { existsSync } from "node:fs";
-import { chmod, copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  copyFile,
+  mkdir,
+  readFile,
+  symlink,
+  mkdtemp,
+  rm,
+  writeFile
+} from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const executable = vi.hoisted(() => ({ path: "" }));
@@ -27,10 +36,23 @@ describe.skipIf(existsSync("/etc/homebrew/brew.env"))(
       await chmod(executable.path, 0o755);
       await writeFile(
         path.join(directory, "Library/Homebrew/brew.sh"),
-        '#!/bin/bash\n[[ "$HOMEBREW_NO_SUDO" == 1 && -z "${SUDO_ASKPASS+x}" && -z "${HOMEBREW_BASELINE_ASKPASS_SOCKET+x}" && -z "${HOMEBREW_BASELINE_ASKPASS_OPERATION+x}" && -z "${BASELINE_ASKPASS_SOCKET+x}" ]] || exit 31\nprintf "fixture completed"\n'
+        '#!/bin/bash\n[[ "$HOMEBREW_NO_SUDO" == 1 && -z "${SUDO_ASKPASS+x}" && -z "${HOMEBREW_BASELINE_ASKPASS_SOCKET+x}" && -z "${HOMEBREW_BASELINE_ASKPASS_OPERATION+x}" && -z "${BASELINE_ASKPASS_SOCKET+x}" ]] || exit 31\nprintf "%s\\n" "$*" >> "$HOME/log"\ncase "$1" in\n--version) printf "%s" "$HOMEBREW_FIXTURE_VERSION";;\ninfo) printf "%s" "$HOMEBREW_FIXTURE_INFO";;\n*) printf "fixture completed";;\nesac\n'
       );
       environment = {
         HOME: path.join(directory, "user"),
+        HOMEBREW_FIXTURE_VERSION: "Homebrew 7.0.7",
+        HOMEBREW_FIXTURE_INFO: JSON.stringify({
+          casks: [
+            {
+              token: "fixture",
+              tap: "homebrew/cask",
+              full_token: "fixture",
+              installed: null,
+              pinned: false,
+              artifacts: [{ app: ["Fixture.app"] }]
+            }
+          ]
+        }),
         PWD: directory,
         XDG_CONFIG_HOME: undefined,
         HOMEBREW_XDG_CONFIG_HOME: undefined,
@@ -53,10 +75,159 @@ describe.skipIf(existsSync("/etc/homebrew/brew.env"))(
           env: environment
         });
         expect(result.success).toBe(true);
-        expect(result.output).toBe("fixture completed");
+        expect(result.output).toBe(
+          args[0] === "--version" ? "Homebrew 7.0.7" : "fixture completed"
+        );
       }
     );
 
+    const log = async () =>
+      (await readFile(path.join(directory, "user/log"), "utf8")).trim().split("\n");
+    const run = (...args: string[]) => runBrewCommand(args, undefined, { env: environment });
+    it.each(["Homebrew 7.0.6", "Homebrew 7.0.7-rc1", "unknown"])(
+      "keeps %s read-only",
+      async (version) => {
+        environment.HOMEBREW_FIXTURE_VERSION = version;
+        for (const args of [
+          ["update"],
+          ["cleanup"],
+          ["install", "fixture"],
+          ["upgrade", "fixture"],
+          ["uninstall", "--cask", "fixture"]
+        ]) {
+          expect(await run(...args)).toMatchObject({
+            success: false,
+            homebrewAction: "unsupported-brew"
+          });
+        }
+        expect(await log()).toEqual(Array(5).fill("--version"));
+      }
+    );
+    it.each(["install", "upgrade", "cleanup", "update"])(
+      "admits supported %s without changing cleanup settings",
+      async (op) => {
+        await writeFile(configuration, "HOMEBREW_NO_SUDO=1\n");
+        const formula = op === "install" || op === "upgrade";
+        expect((await run(op, ...(formula ? ["fixture"] : []))).success).toBe(true);
+        expect(await log()).toEqual(["--version", formula ? op + " --formula fixture" : op]);
+      }
+    );
+    const app = { app: ["Fixture.app"] };
+    const info = (installed: string | null, artifacts: unknown[], extra: object = {}) => {
+      environment.HOMEBREW_FIXTURE_INFO = JSON.stringify({
+        casks: [
+          {
+            token: "fixture",
+            tap: "homebrew/cask",
+            full_token: "fixture",
+            installed,
+            pinned: false,
+            artifacts,
+            ...extra
+          }
+        ]
+      });
+    };
+    async function installed(artifacts: unknown[], saved: object = {}) {
+      const root = path.join(directory, "Caskroom/fixture/.metadata");
+      const casks = path.join(root, "1.0/20260101000000.000/Casks");
+      await mkdir(casks, { recursive: true });
+      await writeFile(
+        path.join(root, "INSTALL_RECEIPT.json"),
+        JSON.stringify({
+          source: { tap: "homebrew/cask", version: "1.0" },
+          uninstall_flight_blocks: false,
+          uninstall_artifacts: artifacts
+        })
+      );
+      const file = path.join(casks, "fixture.json");
+      await writeFile(file, JSON.stringify(saved));
+      return file;
+    }
+    it.each(["upgrade", "uninstall"])(
+      "admits ordinary app %s with a matching receipt",
+      async (op) => {
+        info("1.0", [app, { zap: [{ trash: "~/.fixture" }] }]);
+        await installed([app]);
+        expect((await run(op, "--cask", "fixture")).success).toBe(true);
+        expect(await log()).toEqual([
+          "--version",
+          "info --json=v2 --cask fixture",
+          op + " --cask fixture"
+        ]);
+      }
+    );
+    it("runs only the verified app in a mixed cask batch", async () => {
+      await installed([app]);
+      info("1.0", [app]);
+      const first = JSON.parse(environment.HOMEBREW_FIXTURE_INFO!).casks[0];
+      environment.HOMEBREW_FIXTURE_INFO = JSON.stringify({
+        casks: [
+          first,
+          { ...first, token: "manual", full_token: "manual", artifacts: [{ pkg: ["Manual.pkg"] }] }
+        ]
+      });
+      expect(await run("upgrade", "--cask", "--greedy", "fixture", "manual")).toMatchObject({
+        success: true,
+        deferredCasks: [{ token: "manual", reason: "administrator" }]
+      });
+      expect(await log()).toEqual([
+        "--version",
+        "info --json=v2 --cask fixture manual",
+        "upgrade --cask --greedy fixture"
+      ]);
+    });
+    it.each(["install", "upgrade"])("plans native packages before %s", async (op) => {
+      info(op === "install" ? null : "1.0", [{ pkg: ["Fixture.pkg"] }]);
+      expect(await run(op, "--cask", "fixture")).toMatchObject({
+        success: false,
+        homebrewAction: [{ token: "fixture", reason: "administrator" }]
+      });
+      expect(await log()).toEqual(["--version", "info --json=v2 --cask fixture"]);
+    });
+    it.each(["service", "script", "missing", "link", "pinned", "other tap", "variant"])(
+      "stops before removal for %s evidence",
+      async (scenario) => {
+        info(
+          "1.0",
+          [app],
+          scenario === "pinned"
+            ? { pinned: true }
+            : scenario === "other tap"
+              ? { tap: "third/party" }
+              : scenario === "variant"
+                ? { variations: { arm64: { artifacts: [{ installer: [] }] } } }
+                : {}
+        );
+        if (scenario !== "missing") {
+          const file = await installed(
+            scenario === "service" ? [app, { uninstall: [{ launchctl: "fixture" }] }] : [app],
+            scenario === "script" ? { artifacts: [{ uninstall_preflight: null }] } : {}
+          );
+          if (scenario === "link") {
+            await rm(file);
+            await symlink("absent", file);
+          }
+        }
+        for (const op of ["upgrade", "uninstall"]) {
+          if (scenario === "variant" && op === "uninstall") continue;
+          expect(await run(op, "--cask", "fixture")).toMatchObject({
+            success: false,
+            homebrewAction: [{ reason: "unverified-cask" }]
+          });
+        }
+        expect(
+          (await log()).every(
+            (line) => line === "--version" || line === "info --json=v2 --cask fixture"
+          )
+        ).toBe(true);
+      }
+    );
+    it("does not forward options or unsafe identities to metadata reads", async () => {
+      for (const token of ["--zap", "../fixture", "fixture; echo", "one/two"])
+        expect((await run("install", "--cask", token)).success).toBe(false);
+      expect(await log()).toEqual(Array(4).fill("--version"));
+    });
     it.each([["--version"], ["upgrade", "--cask", "fixture"]])(
       "refuses configuration before execution for %j",
       async (...args) => {

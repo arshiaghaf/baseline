@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { HomebrewSteps } from "./homebrewSteps";
 import { isMacOSManagedApp } from "./macOSManagedApps";
 import { operationDetailsText } from "../shared/operationReport";
 import { randomUUID } from "node:crypto";
@@ -169,6 +170,7 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
   private quitTask?: Promise<boolean>;
   private readonly pendingProducers = new Set<Promise<unknown>>();
   private saveQueue = Promise.resolve();
+  private readonly steps = new HomebrewSteps();
   private mutationGeneration = 0;
   private readonly failureGenerations = new Map<string, number>();
   private readonly resultGenerations = new WeakMap<CommandResult, number>();
@@ -244,7 +246,15 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
     const runBrew = options.runBrewCommand ?? defaultRunBrewCommand;
     this.runBrewCommand = async (...args) => {
       const generation = this.mutationGeneration;
+      const before = this.state;
       const result = { ...(await runBrew(...args)) };
+      if (
+        !commandWasCancelled(result) &&
+        !result.failure &&
+        !this.isHomebrewCleanupUnconfirmed() &&
+        !this.homebrewWorkLock.hasUnconfirmedCleanup
+      )
+        this.steps.plan(before, args[0], result);
       this.resultGenerations.set(result, generation);
       if (result.failure?.kind === "cleanup" || this.isHomebrewCleanupUnconfirmed()) {
         this.blockHomebrewAfterUnconfirmedCleanup();
@@ -404,8 +414,8 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
       lock: this.homebrewWorkLock,
       runBrewCommand: this.runBrewCommand,
       emitHomebrewCommand: (event) => this.emit("homebrewCommand", event),
-      refresh: (allowInventory) =>
-        this.refresh(false, {
+      refresh: (allowInventory, readOnly = false) =>
+        this.refresh(readOnly, {
           allowHomebrewInventoryDuringActiveCommand: allowInventory
         }),
       recordProfileStatsEvents: (events) => this.profileStatsService.recordEvents(events),
@@ -896,6 +906,11 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
   }
 
   private clearOperationFailure(entityID: string, operation: OperationFailure["operation"]): void {
+    this.steps.clear(entityID);
+    if (this.state.homebrewSteps?.some((step) => step.itemID === entityID))
+      this.patch({
+        homebrewSteps: this.state.homebrewSteps.filter((step) => step.itemID !== entityID)
+      });
     this.failureGenerations.set(`${operation}:${entityID}`, this.mutationGeneration);
     const failures = this.state.operationFailures ?? [];
     const remaining = failures.filter(
@@ -940,7 +955,9 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
         (result.failure &&
         ["cancelled", "timeout", "signal", "cleanup"].includes(result.failure.kind)
           ? "interrupted"
-          : failureReason(result.stderr || result.output)),
+          : result.outputTruncated || result.failure
+            ? "command"
+            : failureReason(result.output || result.stderr || "")),
       status: result.status,
       occurredAt
     }));
@@ -1017,6 +1034,35 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
     if (this.state.apps.filter((app) => app.id === appID).length > 1) {
       throw new Error("The app identity is ambiguous. Refresh and try again.");
     }
+  }
+
+  async respondToHomebrewStep(id: string, action: string): Promise<boolean> {
+    this.requireOpen();
+    if (action === "dismiss") {
+      this.steps.dismiss(id);
+      this.patch({ homebrewSteps: this.state.homebrewSteps?.filter((step) => step.id !== id) });
+      return true;
+    }
+    if (
+      this.homebrewWorkLock.isCommandActive ||
+      this.homebrewCleanupRequiresInventory ||
+      this.isHomebrewCleanupUnconfirmed()
+    )
+      return false;
+    const destination = this.steps.destination(
+      id,
+      action,
+      this.state,
+      this.refreshComputation.caskIndex
+    );
+    if (!destination) return false;
+    if (destination.kind === "app") {
+      this.assertUnambiguousAppID(destination.app.id);
+      if (this.isSelfApp(destination.app)) return false;
+      await this.openAppBundle(destination.app.bundlePath);
+      return true;
+    }
+    return this.openExternal(destination.url);
   }
 
   async openApp(appID: string): Promise<void> {
@@ -1583,7 +1629,9 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
         );
         message = result.success
           ? "Homebrew cleanup completed."
-          : "Homebrew cleanup did not complete. Some old versions, downloads, or unused dependencies may remain. Refresh and check Homebrew in Settings.";
+          : result.homebrewAction === "unsupported-brew"
+            ? "Cleanup needs Homebrew 7.0.7 or newer. No cleanup was started."
+            : "Homebrew cleanup did not complete. Some old versions, downloads, or unused dependencies may remain. Refresh and check Homebrew in Settings.";
       } catch {
         message = "Homebrew cleanup could not run. Refresh and check Homebrew in Settings.";
       }
@@ -1773,6 +1821,14 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
       next.appUpdateComparisonBaseline !== this.state.appUpdateComparisonBaseline ||
       next.homebrewItems !== this.state.homebrewItems;
     this.state = inventoryChanged ? this.excludeSelfUpdates(next) : next;
+    if (
+      !progressOnly &&
+      this.steps.size &&
+      !this.state.isHomebrewCommandLocked &&
+      !this.state.isRefreshing
+    ) {
+      this.state.homebrewSteps = this.steps.project(this.state, this.refreshComputation.caskIndex);
+    }
     const revision = ++this.snapshotRevision;
     // An edit must reach every window immediately, along with any queued
     // progress, without cloning and broadcasting the installed inventory.

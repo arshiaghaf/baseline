@@ -96,6 +96,11 @@ const argumentValidators: Record<InvokeMethod, ValueValidator[]> = {
   performHomebrewUpdateAll: [optional(isStringArray)],
   installHomebrewItem: [discoveryItem],
   uninstallHomebrewItem: [isString],
+  respondToHomebrewStep: [
+    notesString,
+    (action) =>
+      typeof action === "string" && ["app", "website", "listing", "dismiss"].includes(action)
+  ],
   openApp: [isString],
   openExternal: [isString],
   chooseDirectory: [],

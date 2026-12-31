@@ -7,6 +7,7 @@ import { Search, X } from "lucide-react";
 import { toolbarIconStrokeWidth } from "../constants";
 import type { DashboardViewData } from "../types";
 import { hasOpenNestedMenu, trapFocusWithin } from "../helpers/focus";
+import { NextStep } from "./OperationFailures";
 import { DiscoverRow, AppRow, HomebrewRow } from "./ItemViews";
 
 export function ToolbarSearch({
@@ -173,6 +174,17 @@ export function SearchPalette({
           tabIndex={-1}
         >
           <SearchField searchDraft={searchDraft} autoFocus />
+          {snapshot.homebrewSteps?.length ? (
+            <section className="operation-failures" aria-label="Next steps">
+              {snapshot.homebrewSteps.map((step) => (
+                <NextStep
+                  key={step.id}
+                  step={step}
+                  busy={snapshot.isRefreshing || snapshot.isHomebrewCommandLocked}
+                />
+              ))}
+            </section>
+          ) : null}
           {snapshot.searchText.trim() ? (
             <SearchPaletteResults snapshot={snapshot} derived={derived} />
           ) : (

@@ -216,6 +216,7 @@ function installBaselineMock() {
     performHomebrewUpdateAll: vi.fn(),
     installHomebrewItem: vi.fn(),
     uninstallHomebrewItem: vi.fn(),
+    respondToHomebrewStep: vi.fn(async () => true),
     openApp: vi.fn(),
     openExternal: vi.fn(),
     chooseDirectory: vi.fn(),
@@ -4636,6 +4637,38 @@ describe("Homebrew pin presentation", () => {
       if (!compact) expect(screen.getAllByText("Pinned in Homebrew").length).toBeGreaterThan(0);
       expect(screen.queryByRole("button", { name: "Update" })).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Update Brews" })).not.toBeInTheDocument();
+    }
+  );
+});
+
+describe("manual Homebrew steps", () => {
+  it.each([true, false])(
+    "offers the same explicit graphical handoff in compact mode %s",
+    async (compact) => {
+      const state = snapshot({
+        homebrewSteps: [
+          {
+            id: "attempt",
+            itemID: cask.id,
+            name: "Fixture",
+            reason: "administrator",
+            operation: "install",
+            action: "website"
+          }
+        ]
+      });
+      render(<Dashboard compact={compact} snapshot={state} onOpenSettings={() => undefined} />);
+      expect(screen.getByText(/never asks for your Mac password/)).toHaveTextContent(
+        "won’t add this app to Homebrew"
+      );
+      expect(screen.queryByText(/Terminal|Copy command/i)).not.toBeInTheDocument();
+      expect(window.baseline.respondToHomebrewStep).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Visit Developer Website" }));
+      expect(window.baseline.respondToHomebrewStep).toHaveBeenCalledWith("attempt", "website");
+      await screen.findByText("Check again when you’re done.");
+      fireEvent.click(screen.getByRole("button", { name: "Check Again" }));
+      expect(window.baseline.refresh).toHaveBeenCalledWith(true, true);
+      expect(window.baseline.installHomebrewItem).not.toHaveBeenCalled();
     }
   );
 });

@@ -5,7 +5,7 @@ import { PermissionHelp } from "./PermissionHelp";
 import { baseline } from "../ipc";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { BaselineSnapshot } from "../../shared/domain";
+import type { BaselineSnapshot, HomebrewStep } from "../../shared/domain";
 import { operationFailureDescription, type OperationFailure } from "../../shared/operationFailures";
 import { operationIssueReport } from "../../shared/operationReport";
 import { trapFocusWithin } from "../helpers/focus";
@@ -22,10 +22,20 @@ export const OperationReportContext = createContext<
 >(undefined);
 
 export function OperationFailures({ snapshot }: { snapshot: BaselineSnapshot }) {
-  if (!snapshot.operationFailures?.length) return null;
+  if (!snapshot.operationFailures?.length && !snapshot.homebrewSteps?.length) return null;
   return (
-    <section className="operation-failures" aria-label="Operation failures">
-      {snapshot.operationFailures.map((failure) => {
+    <section
+      className="operation-failures"
+      aria-label={snapshot.operationFailures?.length ? "Operation failures" : "Next steps"}
+    >
+      {snapshot.homebrewSteps?.map((step) => (
+        <NextStep
+          key={step.id}
+          step={step}
+          busy={snapshot.isRefreshing || snapshot.isHomebrewCommandLocked}
+        />
+      ))}
+      {snapshot.operationFailures?.map((failure) => {
         const name =
           snapshot.apps.find((app) => app.id === failure.entityID)?.displayName ??
           snapshot.homebrewItems.find((item) => item.id === failure.entityID)?.name ??
@@ -44,6 +54,83 @@ export function OperationFailures({ snapshot }: { snapshot: BaselineSnapshot }) 
         );
       })}
     </section>
+  );
+}
+
+export function NextStep({ step, busy }: { step: HomebrewStep; busy: boolean }) {
+  const [message, setMessage] = useState("");
+  const [opening, setOpening] = useState(false);
+  const action = step.action;
+  const label =
+    action === "app"
+      ? "Open App"
+      : action === "website"
+        ? "Visit Developer Website"
+        : "View on Homebrew";
+  const guidance = step.discrepancy
+    ? "The app version changed. Homebrew still lists the previous package version."
+    : step.operation === "uninstall"
+      ? "Follow the developer’s removal instructions. Homebrew may still list the package."
+      : step.operation === "install"
+        ? "Installing from the developer’s website won’t add this app to Homebrew."
+        : action === "app"
+          ? "Check for updates in the app. Homebrew tracks its package separately."
+          : "Check the developer’s update instructions. Homebrew tracks its package separately.";
+  return (
+    <article className="operation-failure homebrew-step">
+      <strong>{step.name}</strong>
+      <p>
+        {!step.discrepancy &&
+          (step.reason === "administrator"
+            ? "This installer needs administrator access. "
+            : step.reason === "unsupported-brew"
+              ? "Automatic changes need Homebrew 7.0.7 or newer. "
+              : "Baseline couldn’t verify that Homebrew can safely finish this change. ")}
+        {guidance} {!step.discrepancy && "Baseline never asks for your Mac password."}
+      </p>
+      <div className="operation-failure-actions">
+        {action && (
+          <button
+            type="button"
+            disabled={busy || opening}
+            onClick={() => {
+              setOpening(true);
+              void baseline
+                .respondToHomebrewStep(step.id, action)
+                .then(
+                  (opened) =>
+                    setMessage(
+                      opened
+                        ? "Check again when you’re done."
+                        : "This action is no longer available. Check again."
+                    ),
+                  () => setMessage("Couldn’t open this destination. Check again.")
+                )
+                .finally(() => setOpening(false));
+            }}
+          >
+            {label}
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={busy || opening}
+          onClick={() =>
+            void baseline.refresh(true, true).catch(() => setMessage("Couldn’t check for changes."))
+          }
+        >
+          Check Again
+        </button>
+        <button
+          type="button"
+          aria-label={"Dismiss next step for " + step.name}
+          onClick={() => void baseline.respondToHomebrewStep(step.id, "dismiss")}
+        >
+          Dismiss
+        </button>
+      </div>
+      <span role="status">{message}</span>
+    </article>
   );
 }
 

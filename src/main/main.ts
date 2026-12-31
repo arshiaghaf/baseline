@@ -917,6 +917,9 @@ function wireIpc(): void {
     store.installHomebrewItem(item)
   );
   handle("uninstallHomebrewItem", (_event, itemID: string) => store.uninstallHomebrewItem(itemID));
+  handle("respondToHomebrewStep", (_event, id: string, action: string) =>
+    store.respondToHomebrewStep(id, action)
+  );
   handle("openApp", (_event, appID: string) => store.openApp(appID));
   handle("openExternal", (_event, url: string) => store.openExternal(url));
   handle("chooseDirectory", async () => {

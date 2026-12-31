@@ -349,10 +349,21 @@ export type RefreshState = Pick<PersistedSnapshot, "lastRefreshDate"> & {
   lastRefreshNoticeMessage?: string;
 };
 
+export type HomebrewStep = {
+  id: string;
+  itemID: string;
+  name: string;
+  operation: "install" | "update" | "uninstall";
+  reason: "administrator" | "unverified-cask" | "unsupported-brew";
+  action?: "app" | "website" | "listing";
+  discrepancy?: boolean;
+};
+
 export type BaselineSnapshot = PersistedSnapshot &
   ToolStatus &
   RefreshState & {
     /** Runtime only; excluded from persistence and diagnostics export. */
+    homebrewSteps?: HomebrewStep[];
     operationFailureDetails?: Record<string, { attemptID: string; outputTail?: string }>;
     /** Current command and reconciliation only; excluded by persistence's allowlist. */
     homebrewOperation?: HomebrewRuntimeOperation;

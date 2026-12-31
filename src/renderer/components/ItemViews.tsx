@@ -84,6 +84,20 @@ export function AppIconButton({ app }: { app: AppRecord }) {
   );
 }
 
+// Once a verified step is visible, checking the result must not repeat a
+// package change. Dismissal restores the normal action and its preflight.
+function updateIntent(
+  snapshot: BaselineSnapshot,
+  itemID: string | undefined,
+  run: () => void,
+  readyLabel?: string
+) {
+  return itemID &&
+    snapshot.homebrewSteps?.some((step) => step.itemID === itemID && step.operation === "update")
+    ? { readyLabel: "Check Again", onAction: () => void baseline.refresh(true, true) }
+    : { readyLabel, onAction: run };
+}
+
 type AppItemProps = { app: AppRecord; snapshot: BaselineSnapshot };
 type HomebrewItemProps = { item: HomebrewManagedItem; snapshot: BaselineSnapshot };
 
@@ -110,8 +124,12 @@ export function AppUpdateCard({ app, snapshot }: AppItemProps) {
             <UpdateActionButton
               state={actionState}
               disabled={isUninstalling}
-              readyLabel={appUpdateReadyLabel(update, uninstallableItem)}
-              onAction={() => void baseline.performAppUpdate(app.id)}
+              {...updateIntent(
+                snapshot,
+                update.source === "homebrew" ? uninstallableItem?.id : undefined,
+                () => void baseline.performAppUpdate(app.id),
+                appUpdateReadyLabel(update, uninstallableItem)
+              )}
             />
           )}
           <RowMoreActionButton
@@ -216,8 +234,12 @@ export function RecentAppCard({ app, snapshot }: AppItemProps) {
             <UpdateActionButton
               state={actionState}
               disabled={isUninstalling}
-              readyLabel={appUpdateReadyLabel(update, uninstallableItem)}
-              onAction={() => void baseline.performAppUpdate(app.id)}
+              {...updateIntent(
+                snapshot,
+                update.source === "homebrew" ? uninstallableItem?.id : undefined,
+                () => void baseline.performAppUpdate(app.id),
+                appUpdateReadyLabel(update, uninstallableItem)
+              )}
             />
           )}
           <RowMoreActionButton
@@ -435,8 +457,12 @@ export function AppRow({
           <UpdateActionButton
             state={actionState}
             disabled={isUninstalling}
-            readyLabel={appUpdateReadyLabel(update, uninstallableItem)}
-            onAction={() => void baseline.performAppUpdate(app.id)}
+            {...updateIntent(
+              snapshot,
+              update.source === "homebrew" ? uninstallableItem?.id : undefined,
+              () => void baseline.performAppUpdate(app.id),
+              appUpdateReadyLabel(update, uninstallableItem)
+            )}
           />
         )}
         <RowMoreActionButton
@@ -469,6 +495,9 @@ export function DiscoverRow({
   const failed = snapshot.homebrewDiscoverFailedItemIDs.includes(item.id);
   const done = snapshot.homebrewDiscoverInstalledPendingRefreshItemIDs.includes(item.id);
   const progress = snapshot.homebrewDiscoverProgressByItemID[item.id];
+  const manual = snapshot.homebrewSteps?.some(
+    (step) => step.itemID === item.id && step.operation === "install"
+  );
   const canInstall = snapshot.isHomebrewInstalled && !snapshot.homebrewConfigurationBlocked;
   const busy = canInstall && !installing && !failed && !done && isHomebrewCommandActive(snapshot);
 
@@ -502,13 +531,16 @@ export function DiscoverRow({
               : canInstall
                 ? busy
                   ? "Busy"
-                  : "Install"
+                  : manual
+                    ? "Check Again"
+                    : "Install"
                 : "Needs Homebrew"
           }
           disabled={!canInstall || busy}
           onAction={() => {
             if (canInstall && !busy) {
-              requestActionConfirmation({ type: "install", item });
+              if (manual) void baseline.refresh(true, true);
+              else requestActionConfirmation({ type: "install", item });
             }
           }}
         />
@@ -558,7 +590,11 @@ export function HomebrewUpdateCard({
             <UpdateActionButton
               state={updateState}
               disabled={isUninstalling}
-              onAction={() => void baseline.performHomebrewUpdate(item.id)}
+              {...updateIntent(
+                snapshot,
+                item.id,
+                () => void baseline.performHomebrewUpdate(item.id)
+              )}
             />
           )}
           <RowMoreActionButton
@@ -659,7 +695,11 @@ export function RecentHomebrewCard({
             <UpdateActionButton
               state={updateState}
               disabled={isUninstalling}
-              onAction={() => void baseline.performHomebrewUpdate(item.id)}
+              {...updateIntent(
+                snapshot,
+                item.id,
+                () => void baseline.performHomebrewUpdate(item.id)
+              )}
             />
           )}
           <RowMoreActionButton
@@ -806,7 +846,7 @@ export function HomebrewRow({
           <UpdateActionButton
             state={updateState}
             disabled={isUninstalling}
-            onAction={() => void baseline.performHomebrewUpdate(item.id)}
+            {...updateIntent(snapshot, item.id, () => void baseline.performHomebrewUpdate(item.id))}
           />
         )}
         <RowMoreActionButton

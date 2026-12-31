@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { withoutAskpass } from "./commandEnvironment";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
@@ -63,7 +64,8 @@ export class SignedSelfUpdater {
     private readonly options: UpdaterOptions,
     private readonly dependencies = {
       available: signedUpdaterIsAvailable,
-      spawn: (file: string, args: string[]) => spawn(file, args, { stdio: "pipe" })
+      spawn: (file: string, args: string[]) =>
+        spawn(file, args, { stdio: "pipe", env: withoutAskpass({ ...process.env }) })
     }
   ) {}
 

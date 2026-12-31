@@ -49,3 +49,11 @@
     transform: translateY(0);
   }
 }
+
+.homebrew-step {
+  border-color: var(--border-color, #8886);
+  overflow-wrap: anywhere;
+}
+.homebrew-step button:first-child {
+  font-weight: 600;
+}

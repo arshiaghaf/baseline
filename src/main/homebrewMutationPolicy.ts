@@ -1,0 +1,187 @@
+// SPDX-FileCopyrightText: 2026 Arshia Ghaf
+// SPDX-License-Identifier: GPL-3.0-only
+
+import { constants } from "node:fs";
+import { lstat, open, readdir } from "node:fs/promises";
+import path from "node:path";
+import { isValidHomebrewToken } from "../shared/security";
+
+export type HomebrewManualReason = "unsupported-brew" | "administrator" | "unverified-cask";
+
+export function supportsNoSudo(stdout: string): boolean {
+  const match = /^Homebrew (\d{1,4})\.(\d{1,4})\.(\d{1,4})$/u.exec(stdout.trim());
+  if (!match) return false;
+  const [major, minor, patch] = match.slice(1).map(Number);
+  return major! > 7 || (major === 7 && (minor! > 0 || patch! >= 7));
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+// Only ordinary app moves. Zap is metadata unless --zap is requested, which
+// Baseline never does. Reject scripts, uninstall directives and unknown steps.
+function artifactsReason(artifacts: unknown): HomebrewManualReason | undefined {
+  if (!Array.isArray(artifacts) || !artifacts.length) return "unverified-cask";
+  let app = false;
+  for (const artifact of artifacts) {
+    if (!record(artifact)) return "unverified-cask";
+    const keys = Object.keys(artifact);
+    if (keys.length === 1 && Array.isArray(artifact.zap)) continue;
+    if (keys.length === 1 && Array.isArray(artifact.pkg) && typeof artifact.pkg[0] === "string")
+      return "administrator";
+    if (
+      keys.some((key) => key !== "app" && key !== "target") ||
+      !Array.isArray(artifact.app) ||
+      typeof artifact.app[0] !== "string" ||
+      !artifact.app[0].endsWith(".app")
+    )
+      return "unverified-cask";
+    app = true;
+  }
+  return app ? undefined : "unverified-cask";
+}
+
+// Never interpret Ruby. Bound reads and refuse links, special files and partial
+// data. Newer Homebrew stores uninstall artifacts in the receipt and may leave
+// only supplemental fields in the timestamped JSON.
+async function readMetadata(file: string) {
+  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.size > 1024 * 1024) return;
+    const buffer = Buffer.alloc(stat.size + 1);
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+    if (bytesRead !== stat.size) return;
+    const value: unknown = JSON.parse(buffer.toString("utf8", 0, bytesRead));
+    return record(value) ? value : undefined;
+  } finally {
+    await handle.close();
+  }
+}
+
+async function installedReason(
+  room: string,
+  token: string,
+  tap: string,
+  installed: string
+): Promise<HomebrewManualReason | undefined> {
+  if (!(await lstat(room)).isDirectory()) return "unverified-cask";
+  const root = path.join(room, token);
+  const metadata = path.join(root, ".metadata");
+  if (!(await lstat(root)).isDirectory() || !(await lstat(metadata)).isDirectory())
+    return "unverified-cask";
+  const receipt = await readMetadata(path.join(metadata, "INSTALL_RECEIPT.json"));
+  if (
+    !receipt ||
+    !record(receipt.source) ||
+    receipt.source.tap !== tap ||
+    receipt.source.version !== installed ||
+    receipt.uninstall_flight_blocks !== false
+  )
+    return "unverified-cask";
+  const reason = artifactsReason(receipt.uninstall_artifacts);
+  if (reason) return reason;
+  const versions = (await readdir(metadata, { withFileTypes: true })).filter(
+    (entry) => !entry.isFile()
+  );
+  if (versions.length !== 1 || !versions[0]!.isDirectory() || versions[0]!.name !== installed)
+    return "unverified-cask";
+  const directory = path.join(metadata, installed);
+  const stamps = await readdir(directory, { withFileTypes: true });
+  if (stamps.length !== 1 || !stamps[0]!.isDirectory()) return "unverified-cask";
+  const casks = path.join(directory, stamps[0]!.name, "Casks");
+  if (!(await lstat(casks)).isDirectory()) return "unverified-cask";
+  const files = await readdir(casks);
+  if (files.length !== 1 || files[0] !== token + ".json") return "unverified-cask";
+  const saved = await readMetadata(path.join(casks, files[0]));
+  if (
+    !saved ||
+    (saved.token !== undefined && saved.token !== token) ||
+    (saved.tap !== undefined && saved.tap !== tap) ||
+    (saved.version !== undefined && saved.version !== installed)
+  )
+    return "unverified-cask";
+  if (
+    saved.variations !== undefined &&
+    (!record(saved.variations) || Object.keys(saved.variations).length)
+  )
+    return "unverified-cask";
+  if (saved.artifacts !== undefined) return artifactsReason(saved.artifacts);
+  if (Object.keys(saved).some((key) => key !== "url_specs" && key !== "version"))
+    return "unverified-cask";
+  return undefined;
+}
+
+export type CaskPlan = { token: string; reason?: HomebrewManualReason };
+
+export async function planCasks(
+  operation: string,
+  tokens: string[],
+  stdout: string,
+  room: string
+): Promise<CaskPlan[]> {
+  let rows: unknown;
+  try {
+    rows = JSON.parse(stdout).casks;
+  } catch {
+    /* inconclusive metadata */
+  }
+  const invalid = tokens.map((token) => ({ token, reason: "unverified-cask" as const }));
+  if (
+    !Array.isArray(rows) ||
+    rows.length !== tokens.length ||
+    new Set(tokens).size !== tokens.length
+  )
+    return invalid;
+  const plans: CaskPlan[] = [];
+  for (const token of tokens) {
+    const parts = token.split("/");
+    const name = parts.at(-1)!;
+    const tap = parts.length === 3 ? parts.slice(0, 2).join("/") : "homebrew/cask";
+    const matches = rows.filter(
+      (row) =>
+        record(row) &&
+        row.token === name &&
+        row.tap === tap &&
+        (row.full_token === tap + "/" + name ||
+          (tap === "homebrew/cask" && row.full_token === name))
+    );
+    if (!isValidHomebrewToken(token) || matches.length !== 1) return invalid;
+    const row = matches[0]!;
+    let reason: HomebrewManualReason | undefined;
+    if (operation !== "uninstall") {
+      reason = artifactsReason(row.artifacts);
+      if (
+        row.variations !== undefined &&
+        (!record(row.variations) ||
+          Object.values(row.variations).some(
+            (variation) =>
+              !record(variation) || "artifacts" in variation || "depends_on" in variation
+          ))
+      )
+        reason = "unverified-cask";
+      if (
+        row.depends_on !== undefined &&
+        (!record(row.depends_on) || row.depends_on.cask || row.depends_on.formula)
+      )
+        reason = "unverified-cask";
+    }
+    if (
+      row.pinned !== false ||
+      (operation === "install"
+        ? row.installed !== null
+        : typeof row.installed !== "string" || !row.installed)
+    )
+      return invalid;
+    if (operation !== "install" && !reason) {
+      try {
+        reason = await installedReason(room, name, tap, row.installed);
+      } catch {
+        reason = "unverified-cask";
+      }
+    }
+    plans.push({ token, reason });
+  }
+  return plans;
+}

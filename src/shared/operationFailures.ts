@@ -4,6 +4,7 @@
 const reasons = [
   "network",
   "permission",
+  "administrator",
   "integrity",
   "unavailable",
   "locked",
@@ -22,6 +23,15 @@ export type OperationFailure = {
 export function failureReason(output: string): OperationFailure["reason"] {
   // Classify a bounded tail; never publish or persist raw command output,
   // paths, URLs, environment values, tokens, or credentials.
+  // This is guidance only. Even exact Homebrew diagnostics after launch
+  // cannot prove which target changed or authorize an external action.
+  if (
+    output.length <= 4096 &&
+    /^(?:Error: )?(?:sudo is (?:unavailable or )?disabled by HOMEBREW_NO_SUDO\.|[a-z0-9+._@/-]+: The [a-z_]+ artifact requires sudo, but HOMEBREW_NO_SUDO is set\.)$/u.test(
+      output.trim()
+    )
+  )
+    return "administrator";
   const tail = output.slice(-4096).toLowerCase();
   if (/could not resolve|network|connection|timed? out|download failed/.test(tail))
     return "network";
@@ -39,11 +49,13 @@ export function operationFailureDescription(
 ): string {
   const messages: Record<OperationFailure["reason"], string> = {
     network: "The download could not reach its server. Check your connection and retry.",
+    administrator:
+      "A Homebrew step needed administrator access. Check for changes before continuing with the developer’s instructions. Baseline never asks for your Mac password.",
     permission: "The command did not have permission to complete.",
     integrity: "The downloaded file failed its integrity check.",
     unavailable: "The package is unavailable in the current metadata.",
     locked: "Another package operation holds the lock. Retry after it finishes.",
-    interrupted: "The update sequence stopped before this item completed. Retry the item.",
+    interrupted: "The update sequence stopped. Check the installed version before trying again.",
     command:
       failure.status === null
         ? "The command could not be started or completed."

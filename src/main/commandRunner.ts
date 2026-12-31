@@ -4,13 +4,14 @@
 import { spawn } from "node:child_process";
 import { access } from "node:fs/promises";
 import { constants } from "node:fs";
-import { basename } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { HomebrewConfigurationReason } from "../shared/domain";
 import {
   checkHomebrewConfiguration,
   homebrewConfigurationBlockedMessage,
   type HomebrewRevalidation
 } from "./homebrewConfiguration";
+import { planCasks, supportsNoSudo, type CaskPlan } from "./homebrewMutationPolicy";
 import { OperationOutputTail } from "./operationOutputTail";
 import { CommandCapture, CommandOutputStream } from "./commandOutput";
 import { terminateCommandGroup } from "./commandProcessGroup";
@@ -27,6 +28,7 @@ import {
 } from "./commandEnvironment";
 import {
   brewExecutableCandidates,
+  isValidHomebrewToken,
   masExecutableCandidates,
   resolvedExecutablePath
 } from "../shared/security";
@@ -44,6 +46,10 @@ export function homebrewCleanupIsUnconfirmed(): boolean {
 export type CommandResult = {
   success: boolean;
   appStoreHandoff?: boolean;
+  /** Read-only admission stopped before this mutation. Never set from error text. */
+  homebrewAction?: "unsupported-brew" | CaskPlan[];
+  /** Only these casks were omitted from an otherwise admitted group. */
+  deferredCasks?: CaskPlan[];
   /** Independent of cleanup failure; never infer cancellation from exit status. */
   cancelled?: boolean;
   status: number | null;
@@ -349,14 +355,83 @@ export async function runBrewCommand(
         : (await configuration.revalidate())
           ? { valid: true }
           : { valid: false, detail: { kind: "changed" } };
-    const firstRevalidation = await preflight.run(revalidate);
-    if (!firstRevalidation.valid) return blocked(firstRevalidation.detail);
-    if (homebrewCleanupUnconfirmed) return quarantinedHomebrew();
+    const check = async () => {
+      const state = await preflight.run(revalidate);
+      if (!state.valid) return blocked(state.detail);
+      if (homebrewCleanupUnconfirmed) return quarantinedHomebrew();
+    };
+    // Probe the very same executable and configuration as the mutation. A
+    // running probe owns the reservation through group cleanup, even on abort.
+    const probe = async (argv: string[]) => {
+      const denied = await check();
+      if (denied) return denied;
+      const result = await executeCommand(
+        executable,
+        argv,
+        undefined,
+        {
+          ...commandOptions,
+          signal: preflight.cancellationSignal,
+          capture: "complete",
+          collectOutputTail: false,
+          timeoutMs: Math.min(preflight.remainingMs() || commandReadTimeoutMs, commandReadTimeoutMs)
+        },
+        () => {
+          homebrewCleanupUnconfirmed = true;
+        }
+      );
+      if (result.failure?.kind !== "cleanup") preflight.remainingMs();
+      return result;
+    };
+    let argv = args;
+    let deferredCasks: CaskPlan[] | undefined;
+    if (!read) {
+      const stopped = { success: false, status: null, output: "", stdout: "", stderr: "" };
+      const version = await probe(["--version"]);
+      if (version.failure) return { ...version, output: "", stdout: "" };
+      if (!version.success || !supportsNoSudo(version.stdout ?? ""))
+        return { ...stopped, homebrewAction: "unsupported-brew" };
+      const [operation, flag] = args;
+      if (operation === "install" || operation === "upgrade" || operation === "uninstall") {
+        const cask = flag === "--cask";
+        const tokens = args.slice(
+          cask ? (operation === "upgrade" && args[2] === "--greedy" ? 3 : 2) : 1
+        );
+        if (!tokens.length || !tokens.every(isValidHomebrewToken)) return stopped;
+        if (cask) {
+          const info = await probe(["info", "--json=v2", "--cask", ...tokens]);
+          if (!info.success) return { ...info, output: "", stdout: "" };
+          const plans = await preflight.run(() =>
+            planCasks(
+              operation,
+              tokens,
+              info.stdout ?? "",
+              join(dirname(dirname(executable)), "Caskroom")
+            )
+          );
+          const deferred = plans.filter((plan) => plan.reason);
+          if (deferred.length === plans.length) return { ...stopped, homebrewAction: plans };
+          if (deferred.length) {
+            deferredCasks = deferred;
+            argv = [
+              ...args.slice(0, args.length - tokens.length),
+              ...plans.filter((plan) => !plan.reason).map((plan) => plan.token)
+            ];
+          }
+        } else {
+          // Prevent an absent or renamed formula resolving to a same-name cask.
+          argv = [operation, "--formula", ...tokens];
+        }
+      } else if (args.length !== 1 || (operation !== "cleanup" && operation !== "update"))
+        return stopped;
+    }
+    const denied = await check();
+    if (denied) return denied;
     commandOptions.timeoutMs = preflight.remainingMs();
     preflight.dispose();
-    return await executeCommand(
+    const result = await executeCommand(
       executable,
-      args,
+      argv,
       onOutputLine,
       commandOptions,
       () => {
@@ -364,6 +439,7 @@ export async function runBrewCommand(
       },
       cleanupBudget
     );
+    return deferredCasks ? { ...result, deferredCasks } : result;
   } catch (error) {
     if (error instanceof PreflightInterrupted) return error.result();
     throw error;
@@ -380,7 +456,7 @@ export async function runMasCommand(
   const executable = await resolvedMasExecutablePath();
   if (masCleanupUnconfirmed) return blockedMasCommand();
   if (!executable) return missingExecutable("mas");
-  if (args[0] !== "version") {
+  if (args.length !== 1 || args[0] !== "version") {
     // mas 4+ requests root itself. Never launch that path, even with cached sudo.
     const version = await executeCommand(
       executable,

@@ -29,7 +29,7 @@ export type AppControlState = ItemControlState & {
 export function useAppControlState(app: AppRecord, snapshot: BaselineSnapshot): AppControlState {
   const { updates, homebrewItems } = snapshot;
   // Progress deltas retain the inventory arrays. Resolve targets once, but always
-  // read the current progress, and locks below.
+  // read the current progress and locks below.
   const { update, selectedItem, uninstallableItem } = useMemo(() => {
     const update = updates.find((candidate) => candidate.appID === app.id);
     return {

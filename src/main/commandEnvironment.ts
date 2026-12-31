@@ -27,6 +27,7 @@ export function homebrewEnvironment(
     // Keep an explicitly configured locale. Finder launches may provide none.
     ...(inherited.LANG || inherited.LC_ALL ? {} : { LANG: "en_US.UTF-8" }),
     NONINTERACTIVE: "1",
+    HOMEBREW_EXPERIMENTAL_RUST_FRONTEND: undefined,
     HOMEBREW_NO_SUDO: "1",
     HOMEBREW_NO_AUTO_UPDATE: "1",
     HOMEBREW_NO_ANALYTICS: "1",

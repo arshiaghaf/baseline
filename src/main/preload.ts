@@ -51,6 +51,8 @@ const api: BaselineAPI = {
     ipcRenderer.invoke(ipcChannels.installHomebrewItem, item),
   uninstallHomebrewItem: (itemID: string) =>
     ipcRenderer.invoke(ipcChannels.uninstallHomebrewItem, itemID),
+  respondToHomebrewStep: (id, action) =>
+    ipcRenderer.invoke(ipcChannels.respondToHomebrewStep, id, action),
   openApp: (appID: string) => ipcRenderer.invoke(ipcChannels.openApp, appID),
   openExternal: (url: string) => ipcRenderer.invoke(ipcChannels.openExternal, url),
   chooseDirectory: () => ipcRenderer.invoke(ipcChannels.chooseDirectory),

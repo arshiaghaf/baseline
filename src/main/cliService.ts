@@ -516,7 +516,7 @@ export class CLIService {
                 id: target.id,
                 status: "requires-user-action",
                 message:
-                  "Cask updates may need administrator authorization. Repeat with --interactive at the Mac."
+                  "Repeat with --interactive to allow a cask update. Baseline never requests your Mac password."
               });
               continue;
             }
@@ -525,15 +525,51 @@ export class CLIService {
             const previousMaintenance = maintenanceEvidence(snapshot);
             await this.store.performHomebrewUpdate(target.id.slice(5));
             const after = this.store.getSnapshot();
+            const step = after.homebrewSteps?.find(
+              (step) =>
+                step.operation === "update" &&
+                "brew:" + step.itemID === target.id &&
+                !snapshot.homebrewSteps?.some((old) => old.id === step.id)
+            );
+            if (step) {
+              op.results.push({
+                id: target.id,
+                status: "requires-user-action",
+                message:
+                  step.reason === "unsupported-brew"
+                    ? "Use Homebrew 7.0.7 or newer, then run baseline check. No package update was started."
+                    : "No package update was started. Review this item in Baseline or use the developer’s updater, then run baseline check. Homebrew tracks its receipt separately."
+              });
+              continue;
+            }
             const item = after.homebrewItems.find((i) => `brew:${i.id}` === target.id);
             const failure = after.operationFailures?.find(
               (f) => f.entityID === target.id.slice(5) && f.operation === "update"
             );
+            if (
+              failure?.reason === "administrator" &&
+              (!snapshot.operationFailures?.some((old) => old.id === failure.id) ||
+                after.operationFailureDetails?.[failure.id]?.attemptID !==
+                  snapshot.operationFailureDetails?.[failure.id]?.attemptID) &&
+              after.homebrewCheckStatus === "complete" &&
+              !after.isHomebrewCleanupLocked
+            ) {
+              op.results.push({
+                id: target.id,
+                status: "requires-user-action",
+                failure: safeFailure(failure),
+                message: cliFailureDescription(failure)
+              });
+              continue;
+            }
             const verified =
               !failure &&
               after.homebrewCheckStatus === "complete" &&
               item &&
               !item.isOutdated &&
+              (item.kind !== "cask" ||
+                !item.packageInstalledVersion ||
+                compareVersions(item.packageInstalledVersion, target.installedVersion) > 0) &&
               compareVersions(item.installedVersion, target.installedVersion) > 0 &&
               target.availableVersion !== undefined &&
               compareVersions(item.installedVersion, target.availableVersion) >= 0;

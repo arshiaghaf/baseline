@@ -481,6 +481,31 @@ describe("shared backend operations", () => {
     expect(f.store.performCLIAppHandoff).toHaveBeenCalledOnce();
     expect(f.store.performHomebrewUpdate).not.toHaveBeenCalled();
   });
+  it("returns action required for a preflight handoff without claiming installation", async () => {
+    const f = fixture();
+    await check(f);
+    f.store.performHomebrewUpdate.mockImplementation(async (id) => {
+      f.snapshot.homebrewSteps = [
+        {
+          id: "attempt",
+          operation: "update",
+          itemID: id,
+          reason: "unsupported-brew",
+          name: "Fixture"
+        }
+      ];
+    });
+    const operation = await finished(
+      f.service,
+      await f.service.handle(req("update", { ids: ["brew:formula:example-tool"], yes: true }))
+    );
+    expect(operation).toMatchObject({
+      exitCode: 3,
+      state: "requires-user-action",
+      results: [{ status: "requires-user-action", message: expect.stringContaining("7.0.7") }]
+    });
+    expect(f.store.performCLIAppHandoff).not.toHaveBeenCalled();
+  });
   it("requires interactive consent before any cask command", async () => {
     const f = fixture();
     await check(f);
