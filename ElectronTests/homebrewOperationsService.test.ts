@@ -256,6 +256,104 @@ describe("HomebrewOperationsService", () => {
     }
   );
 
+  it.each(["queued", "batch"] as const)(
+    "continues to the eligible cask after deferring the entire formula group in %s",
+    async (scenario) => {
+      const cask = formula({
+        id: "cask:example",
+        kind: "cask",
+        fullToken: "example",
+        formulaIdentity: undefined,
+        tap: "homebrew/cask"
+      });
+      const h = harness(async (args, onLine) => {
+        if (args.includes("--cask")) onLine?.("🍺 /opt/homebrew/Cellar/example/2: 3 files, 1KB");
+        if (args[0] === "upgrade" && !args.includes("--cask"))
+          return {
+            success: false,
+            status: null,
+            output: "",
+            homebrewAction: [{ token: "example", reason: "unverified-package" }]
+          };
+        return { success: true, status: 0, output: "" };
+      });
+      h.setState({ homebrewItems: [formula(), cask] });
+      try {
+        if (scenario === "batch") await h.service.performHomebrewUpdateAll();
+        else {
+          h.lock.beginRefresh(81);
+          const pending = h.state.homebrewItems.map((item) =>
+            h.service.performHomebrewUpdate(item.id)
+          );
+          h.lock.endRefresh(81);
+          await h.service.processHomebrewUpdateQueue();
+          await Promise.all(pending);
+        }
+        expect(h.runCommand.mock.calls.map(([args]) => args)).toEqual([
+          ...(scenario === "batch" ? [["update"]] : []),
+          ["upgrade", "example"],
+          ["upgrade", "--cask", "--greedy", "example"]
+        ]);
+        expect(h.stats).toHaveBeenCalledExactlyOnceWith([
+          expect.objectContaining({ targetID: cask.id })
+        ]);
+        expect(h.failures).not.toHaveBeenCalled();
+        expect(h.state.homebrewUpdatedPendingRefreshItemIDs).toEqual([cask.id]);
+        expect(h.state.homebrewBatchProgressByItemID["formula:example"]).toBeUndefined();
+        expect(h.state.homebrewUpdatingItemIDs).toEqual([]);
+        expect(h.refresh).toHaveBeenCalledOnce();
+      } finally {
+        h.service.dispose();
+      }
+    }
+  );
+  it.each([
+    "cancelled",
+    "cleanup",
+    "quarantine",
+    "configuration-blocked",
+    "unsupported-brew"
+  ] as const)("does not continue to casks after a global %s stop", async (stop) => {
+    const h = harness(async (args) => {
+      if (args[0] === "update") return { success: true, status: 0, output: "" };
+      if (stop === "quarantine") h.lock.blockAfterUnconfirmedCleanup();
+      return {
+        success: false,
+        status: null,
+        output: "",
+        cancelled: stop === "cancelled",
+        failure:
+          stop === "cleanup" || stop === "configuration-blocked"
+            ? { kind: stop, message: "fixture" }
+            : undefined,
+        homebrewAction:
+          stop === "unsupported-brew" ? stop : [{ token: "example", reason: "unverified-package" }]
+      };
+    });
+    h.setState({
+      homebrewItems: [
+        formula(),
+        formula({
+          id: "cask:example",
+          kind: "cask",
+          fullToken: "example",
+          formulaIdentity: undefined,
+          tap: "homebrew/cask"
+        })
+      ]
+    });
+    try {
+      await h.service.performHomebrewUpdateAll();
+      expect(h.runCommand.mock.calls.map(([args]) => args)).toEqual([
+        ["update"],
+        ["upgrade", "example"]
+      ]);
+      expect(h.stats).not.toHaveBeenCalled();
+      expect(h.refresh).toHaveBeenCalledOnce();
+    } finally {
+      h.service.dispose();
+    }
+  });
   it("does not credit the formula named cask when Homebrew reports it is already installed", async () => {
     const item = formula({
       id: "formula:cask",

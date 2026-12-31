@@ -81,7 +81,7 @@ export type HomebrewOperationsPatch = Partial<
 
 export type HomebrewOperationsLock = Pick<
   import("./homebrewWorkLock").HomebrewWorkLock<unknown>,
-  "isCommandActive" | "reserveCommand"
+  "isCommandActive" | "reserveCommand" | "hasUnconfirmedCleanup"
 >;
 
 export type HomebrewAttempt = {
@@ -482,6 +482,18 @@ export class HomebrewOperationsService {
         if (item.kind === homebrewUpgradeKindForCommand(command))
           captureAttempt(entry.attempt, item, commandResult, completedItemIDs, unchangedItemIDs);
       if (
+        command !== sequence.at(-1) &&
+        this.skipDeferredGroup(
+          commandResult,
+          command,
+          affectedByToken,
+          affectedKindByID,
+          completedItemIDs,
+          unchangedItemIDs
+        )
+      )
+        continue;
+      if (
         await this.reconcileStoppedOperation(
           commandResult,
           affectedIDs,
@@ -684,6 +696,18 @@ export class HomebrewOperationsService {
           completedItemIDs,
           unchangedItemIDs
         );
+        if (
+          command !== sequence.at(-1) &&
+          this.skipDeferredGroup(
+            commandResult,
+            command,
+            affectedByToken,
+            affectedKindByID,
+            completedItemIDs,
+            unchangedItemIDs
+          )
+        )
+          continue;
         if (
           await this.reconcileStoppedOperation(
             commandResult,
@@ -1227,6 +1251,49 @@ export class HomebrewOperationsService {
     if (!this.activeOperation) return;
     this.activeOperation = undefined;
     this.patch({ homebrewOperation: undefined });
+  }
+
+  // A package-specific refusal starts no mutation. Keep the reservation for
+  // the next independent group, then reconcile once at the end of the run.
+  private skipDeferredGroup(
+    result: CommandResult,
+    command: string[],
+    affectedByToken: Map<string, string[]>,
+    kinds: Map<string, HomebrewManagedItemKind>,
+    completed: Set<string>,
+    unchanged: Set<string>
+  ): boolean {
+    const kind = homebrewUpgradeKindForCommand(command);
+    if (
+      !kind ||
+      !Array.isArray(result.homebrewAction) ||
+      !result.homebrewAction.length ||
+      result.success ||
+      result.failure ||
+      commandWasCancelled(result) ||
+      this.lock.hasUnconfirmedCleanup ||
+      this.requiresInventory()
+    )
+      return false;
+    const deferred = new Set<string>();
+    for (const [id, itemKind] of kinds) {
+      if (itemKind !== kind) continue;
+      deferred.add(id);
+      completed.delete(id);
+      unchanged.add(id);
+    }
+    // A later cask may mention a formula of the same name as a dependency.
+    for (const [token, ids] of affectedByToken)
+      affectedByToken.set(
+        token,
+        ids.filter((id) => !deferred.has(id))
+      );
+    this.patch({
+      homebrewBatchProgressByItemID: Object.fromEntries(
+        Object.entries(this.state.homebrewBatchProgressByItemID).filter(([id]) => !deferred.has(id))
+      )
+    });
+    return true;
   }
 
   private async reconcileStoppedOperation(
