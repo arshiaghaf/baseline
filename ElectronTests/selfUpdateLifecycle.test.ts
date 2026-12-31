@@ -115,12 +115,18 @@ async function fixture(mode: string, distributionIdentity?: string) {
   });
   const installed = path.join(root, "installed/Fixture.app");
   const incoming = path.join(root, "incoming/Fixture.app");
-  const observed = { feed: 0, archive: 0, completed: 0, redirects: 0 };
+  const observed = { feed: 0, archive: 0, completed: 0, redirects: 0, notes: 0 };
   let archiveReadinessError: Error | undefined;
   const server = createServer((request, response) => {
     if (request.url === "/redirect.zip") {
       observed.redirects++;
       response.writeHead(302, { location: "/update.zip" }).end();
+      return;
+    }
+    if (request.url === "/notes.md") {
+      observed.notes++;
+      response.setHeader("content-type", "text/markdown");
+      createReadStream(path.join(root, "notes.md")).pipe(response);
       return;
     }
     const feed = request.url === "/appcast.xml";
@@ -363,10 +369,27 @@ async function fixture(mode: string, distributionIdentity?: string) {
   );
   const attrs = signature.trim();
   expect(attrs).toMatch(/sparkle:edSignature=/);
+  let notesLink = "";
+  if (mode === "standard-cancel") {
+    // Exercise the real signed release-notes link used by production feeds.
+    // The packed host must hide the notes, and its delegate must not fetch them.
+    expect(info.SUShowReleaseNotes).toBe(false);
+    const notes = path.join(root, "notes.md");
+    await writeFile(notes, "# Fixture update\n\n- Authenticated release notes.\n");
+    const noteSignature = execFileSync(
+      path.join(upstream, "bin/sign_update"),
+      ["--ed-key-file", key.file, "--disable-signing-warning", notes],
+      { encoding: "utf8" }
+    ).trim();
+    expect(noteSignature).toMatch(
+      /^sparkle:edSignature="[A-Za-z0-9+/]+={0,2}" sparkle:length="\d+"$/
+    );
+    notesLink = `<sparkle:releaseNotesLink ${noteSignature}>http://127.0.0.1:${port}/notes.md</sparkle:releaseNotesLink>`;
+  }
   const appcast = path.join(root, "appcast.xml");
   await writeFile(
     appcast,
-    `<?xml version="1.0" encoding="utf-8"?><rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><title>Updater fixture</title><item><title>Fixture ${nextVersion}</title><sparkle:version>${nextBuild}</sparkle:version><sparkle:shortVersionString>${nextVersion}</sparkle:shortVersionString><sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion><enclosure url="http://127.0.0.1:${port}/${mode.startsWith("redirected-") ? "redirect.zip" : "update.zip"}" type="application/octet-stream" ${attrs}/></item></channel></rss>`
+    `<?xml version="1.0" encoding="utf-8"?><rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><title>Updater fixture</title><item><title>Fixture ${nextVersion}</title><sparkle:version>${nextBuild}</sparkle:version><sparkle:shortVersionString>${nextVersion}</sparkle:shortVersionString><sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>${notesLink}<enclosure url="http://127.0.0.1:${port}/${mode.startsWith("redirected-") ? "redirect.zip" : "update.zip"}" type="application/octet-stream" ${attrs}/></item></channel></rss>`
   );
   execFileSync(path.join(upstream, "bin/sign_update"), ["--ed-key-file", key.file, appcast], {
     stdio: "pipe"
@@ -625,15 +648,21 @@ describe.skipIf(!enabled)("authenticated isolated Sparkle lifecycle", () => {
       )
         await new Promise((resolve) => setTimeout(resolve, 100));
       if (f.archiveReadinessError) throw f.archiveReadinessError;
-      expect(existsSync(path.join(f.root, "completed.json"))).toBe(true);
+      const diagnostics = await Promise.all(
+        ["error.json", "events.log", "helper-error.log", "host-error.log"].map(async (file) =>
+          readFile(path.join(f.root, file), "utf8").catch(() => "")
+        )
+      );
+      expect(existsSync(path.join(f.root, "completed.json")), diagnostics.join("\n")).toBe(true);
       await new Promise((resolve) => setTimeout(resolve, 3000));
       expect(existsSync(path.join(f.root, "prepare.json"))).toBe(false);
       if (mode === "standard-cancel") {
-        expect(await readFile(path.join(f.root, "helper-error.log"), "utf8")).toContain(
-          "fixture: standard UI cancel download"
-        );
+        const helperLog = await readFile(path.join(f.root, "helper-error.log"), "utf8");
+        expect(helperLog).toContain("fixture: compact standard UI alert");
+        expect(helperLog).toContain("fixture: standard UI cancel download");
         expect(f.observed.archive).toBeGreaterThan(0);
-        expect(await readFile(path.join(f.root, "helper-error.log"), "utf8")).toMatch(
+        expect(f.observed.notes).toBe(0);
+        expect(helperLog).toMatch(
           /fixture: archive request observed before cancel\nfixture: standard UI cancel download/
         );
       }

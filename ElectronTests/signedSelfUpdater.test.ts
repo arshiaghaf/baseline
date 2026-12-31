@@ -55,7 +55,7 @@ describe("signed update configuration", () => {
   ])("rejects incomplete or unapproved configuration %j", (input) => {
     expect(signedSelfUpdateConfiguration(input)).toBeUndefined();
   });
-  it("requires archive and feed authentication without automatic installation", () => {
+  it("requires authentication and keeps the manual update alert compact", () => {
     const parsed = signedSelfUpdateConfiguration(configuration);
     expect(parsed).toEqual(configuration);
     expect(selfUpdateInfo(parsed)).toMatchObject({
@@ -64,7 +64,8 @@ describe("signed update configuration", () => {
       SURequireSignedFeed: true,
       SUSignedFeedFailureExpirationInterval: 0,
       SUAutomaticallyUpdate: false,
-      SUAllowsAutomaticUpdates: false
+      SUAllowsAutomaticUpdates: false,
+      SUShowReleaseNotes: false
     });
   });
 });

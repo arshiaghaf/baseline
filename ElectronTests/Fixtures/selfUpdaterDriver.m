@@ -60,6 +60,15 @@ void BaselineFixtureDriveStandardCancellation(void) {
             if (!window.visible) continue;
             NSButton *button = fixtureButton(window.contentView, !installedChoice);
             if (!button) continue;
+            // Sparkle's standard alert is resizable only when it shows the
+            // release-notes panel. Verify the actual native compact window.
+            if (!installedChoice && (window.styleMask & NSWindowStyleMaskResizable)) {
+                fprintf(stderr, "fixture: unexpected resizable release notes alert\n");
+                [timer invalidate];
+                [NSApp terminate:nil];
+                return;
+            }
+            if (!installedChoice) fprintf(stderr, "fixture: compact standard UI alert\n");
             if (installedChoice && (!archiveObserved.length || ![NSFileManager.defaultManager fileExistsAtPath:archiveObserved])) {
                 if (!waitingLogged) {
                     fprintf(stderr, "fixture: waiting for archive request before cancel\n");

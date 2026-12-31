@@ -43,6 +43,7 @@ export function selfUpdateInfo(configuration = releaseSelfUpdateConfiguration())
         SUEnableAutomaticChecks: false,
         SUAutomaticallyUpdate: false,
         SUAllowsAutomaticUpdates: false,
+        SUShowReleaseNotes: false,
         SUEnableSystemProfiling: false
       }
     : {};

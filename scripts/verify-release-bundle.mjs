@@ -31,7 +31,8 @@ export function verifyReleaseBundle(version, app) {
     SUPublicEDKey: publisher.publicKey,
     SUFeedURL: feed,
     SURequireSignedFeed: true,
-    SUVerifyUpdateBeforeExtraction: true
+    SUVerifyUpdateBeforeExtraction: true,
+    SUShowReleaseNotes: false
   }))
     assert.equal(info[field], expected, `Unexpected ${field} in release app.`);
 
