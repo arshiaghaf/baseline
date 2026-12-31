@@ -183,6 +183,12 @@ export class HomebrewCaskClient {
         fullToken: typeof item.full_token === "string" ? item.full_token : token,
         tap: typeof item.tap === "string" ? item.tap : "homebrew/cask",
         version: version(comparableVersion(item?.version)),
+        ...(typeof item.version === "string" && item.version.includes(",")
+          ? { recipeVersion: item.version }
+          : {}),
+        ...(typeof item.ruby_source_checksum?.sha256 === "string"
+          ? { recipeChecksum: item.ruby_source_checksum.sha256 }
+          : {}),
         homepageURL: sanitizeExternalURL(item?.homepage),
         ...extractCaskMetadata(item),
         ...extractInstalledAppPaths(item)

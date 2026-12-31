@@ -48,6 +48,7 @@ export const ipcChannels = {
   performHomebrewUpdateAll: "baseline:performHomebrewUpdateAll",
   installHomebrewItem: "baseline:installHomebrewItem",
   uninstallHomebrewItem: "baseline:uninstallHomebrewItem",
+  respondToHomebrewStep: "baseline:respondToHomebrewStep",
   openApp: "baseline:openApp",
   openExternal: "baseline:openExternal",
   chooseDirectory: "baseline:chooseDirectory",
@@ -116,6 +117,10 @@ export type BaselineAPI = {
   performHomebrewUpdateAll(itemIDs?: string[]): Promise<void>;
   installHomebrewItem(item: HomebrewCaskDiscoveryItem): Promise<void>;
   uninstallHomebrewItem(itemID: string): Promise<void>;
+  respondToHomebrewStep(
+    id: string,
+    action: NonNullable<import("./domain").HomebrewStep["action"]> | "dismiss"
+  ): Promise<boolean>;
   openApp(appID: string): Promise<void>;
   openExternal(url: string): Promise<boolean>;
   chooseDirectory(): Promise<string | undefined>;

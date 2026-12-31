@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { clampProgress, syntheticProgressTarget, easedProgress } from "../helpers/progress";
 
-export function useSyntheticProgress(value: number, paused = false): number {
+export function useSyntheticProgress(value: number): number {
   const initialProgress = Math.min(clampProgress(value), syntheticProgressTarget(value).cap);
   const [renderedProgress, setRenderedProgress] = useState(initialProgress);
   const renderedProgressRef = useRef(renderedProgress);
@@ -12,7 +12,7 @@ export function useSyntheticProgress(value: number, paused = false): number {
   const target = syntheticProgressTarget(value);
   useEffect(() => {
     const start = renderedProgressRef.current;
-    if (paused || target.cap <= start) {
+    if (target.cap <= start) {
       return;
     }
     const startedAt = Date.now();
@@ -25,7 +25,7 @@ export function useSyntheticProgress(value: number, paused = false): number {
       }
     }, 120);
     return () => window.clearInterval(timer);
-  }, [target.cap, target.speedMs, paused]);
+  }, [target.cap, target.speedMs]);
 
   return Math.min(renderedProgress, target.cap);
 }

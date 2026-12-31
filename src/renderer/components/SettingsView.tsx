@@ -410,7 +410,7 @@ export function SettingsPane({
               <Toggle
                 savePreferences={savePreferences}
                 label="Use mas for App Store updates"
-                description="Use the optional mas command-line tool to try App Store updates. It may need App Store sign-in or administrator authorization. When disabled, or if an update fails, Baseline opens the App Store link instead."
+                description="Use the optional mas command-line tool to try App Store updates. Baseline opens the App Store instead when mas needs administrator access, its version is unknown, or the update fails."
                 value={snapshot.useMasForAppStoreUpdates}
                 patch="useMasForAppStoreUpdates"
                 disabled={!snapshot.isMasInstalled}

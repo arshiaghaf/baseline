@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { withoutAskpass } from "../main/commandEnvironment";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
@@ -105,7 +106,7 @@ async function main(): Promise<void> {
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (!["ENOENT", "ECONNREFUSED"].includes(code ?? "")) throw error;
-      const env = { ...process.env };
+      const env = withoutAskpass({ ...process.env });
       delete env.ELECTRON_RUN_AS_NODE;
       delete env.NODE_OPTIONS;
       delete env.NODE_REPL_EXTERNAL_MODULE;

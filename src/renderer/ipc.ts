@@ -20,6 +20,7 @@ export const baseline: Pick<
   | "installHomebrewItem"
   | "onSnapshotChanged"
   | "onSnapshotProgress"
+  | "respondToHomebrewStep"
   | "openApp"
   | "openExternal"
   | "performAppUpdate"
@@ -53,6 +54,7 @@ export const baseline: Pick<
   installHomebrewItem: (...args) => window.baseline.installHomebrewItem(...args),
   onSnapshotChanged: (...args) => window.baseline.onSnapshotChanged(...args),
   onSnapshotProgress: (...args) => window.baseline.onSnapshotProgress(...args),
+  respondToHomebrewStep: (...args) => window.baseline.respondToHomebrewStep(...args),
   openApp: (...args) => window.baseline.openApp(...args),
   openExternal: (...args) => window.baseline.openExternal(...args),
   performAppUpdate: (...args) => window.baseline.performAppUpdate(...args),

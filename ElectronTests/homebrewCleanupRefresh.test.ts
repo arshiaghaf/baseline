@@ -848,7 +848,7 @@ describe("Homebrew cleanup inventory barrier", () => {
       expect(runBrewCommand).toHaveBeenCalledWith(
         ["upgrade", "unused-tool"],
         expect.any(Function),
-        expect.objectContaining({ adminOperation: expect.any(Object) })
+        expect.objectContaining({ approvedPackages: expect.any(Array) })
       )
     );
     const confirm = vi.fn(async () => true);

@@ -93,10 +93,17 @@ export function homebrewConfigurationDetail(
 ): string {
   const file = reason?.file;
   switch (reason?.kind) {
+    case "version-override":
+      return (
+        (file ?? "A Homebrew configuration file") +
+        " sets HOMEBREW_VERSION. Remove that assignment so Baseline can verify the installed version."
+      );
+    case "interaction-policy":
+      return `${file ?? "A Homebrew configuration file"} overrides HOMEBREW_NO_SUDO or HOMEBREW_NO_AUTO_UPDATE. Baseline requires both to stay set to 1 during commands.`;
     case "sudo-askpass":
-      return `${file ?? "A Homebrew configuration file"} sets SUDO_ASKPASS, which conflicts with Baseline’s password prompt. Remove that assignment.`;
+      return `${file ?? "A Homebrew configuration file"} sets SUDO_ASKPASS, which can launch a password prompt. Remove that assignment.`;
     case "reserved-askpass":
-      return `${file ?? "A Homebrew configuration file"} sets a reserved HOMEBREW_BASELINE_ASKPASS_* setting. Remove that assignment so Baseline can manage its password prompt.`;
+      return `${file ?? "A Homebrew configuration file"} sets a reserved HOMEBREW_BASELINE_ASKPASS_* setting. Remove that assignment to run Homebrew without a password prompt.`;
     case "unsupported-content":
       return `${file ?? "A Homebrew configuration file"} has unsupported characters or line endings in a Homebrew setting. Edit that setting or comment out its line.`;
     case "invalid-assignment":

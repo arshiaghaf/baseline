@@ -71,6 +71,58 @@ export class BundleScannerClient {
   }
 }
 
+// Validate one already discovered app without rescanning unrelated directories
+// or using the scanner's cached metadata. A new bundle at the old path must
+// not inherit the original app's launch intent.
+export async function isCurrentAppBundle(expected: AppRecord): Promise<boolean> {
+  const file = expected.bundlePath;
+  if (
+    !expected.bundleIdentifier ||
+    !expected.providerFingerprint ||
+    !expected.canonicalBundlePath ||
+    !path.isAbsolute(file) ||
+    !file.endsWith(".app")
+  )
+    return false;
+  try {
+    const canonical = await realpath(file);
+    if (canonical !== expected.canonicalBundlePath || !(await lstat(file)).isDirectory())
+      return false;
+    const plist = path.join(canonical, "Contents", "Info.plist");
+    if ((await realpath(plist)) !== plist || !(await lstat(plist)).isFile()) return false;
+    const plists = new Map<string, InfoPlist>();
+    const info = await readInfoPlistAtPath(plist, plists);
+    const name = stringValue(info?.CFBundleExecutable);
+    if (
+      info?.CFBundlePackageType !== "APPL" ||
+      !name ||
+      name === "." ||
+      name === ".." ||
+      path.basename(name) !== name
+    )
+      return false;
+    const executable = path.join(canonical, "Contents", "MacOS", name);
+    if ((await realpath(executable)) !== executable || !(await lstat(executable)).isFile())
+      return false;
+    await access(executable, constants.X_OK);
+    const current = await new BundleScan(new IconCache(loadIconFileDataURL), plists, {}).makeRecord(
+      file,
+      canonical,
+      false
+    );
+    return (
+      current?.bundleIdentifier === expected.bundleIdentifier &&
+      current.providerFingerprint === expected.providerFingerprint &&
+      current.localVersion.raw === expected.localVersion.raw &&
+      current.sparkleFeedURL === expected.sparkleFeedURL &&
+      (await realpath(file)) === canonical &&
+      (await lstat(file)).isDirectory()
+    );
+  } catch {
+    return false;
+  }
+}
+
 class BundleScan {
   private rootComplete = true;
   private rootDirectory = "";
@@ -226,7 +278,11 @@ class BundleScan {
     }
   }
 
-  private async makeRecord(appPath: string, resolvedPath?: string): Promise<AppRecord | undefined> {
+  async makeRecord(
+    appPath: string,
+    resolvedPath?: string,
+    includeIcon = true
+  ): Promise<AppRecord | undefined> {
     const bundleInfo = await this.readAppBundleInfo(appPath);
     if (!bundleInfo) return undefined;
     const { info, isIOSAppOnMac, hasAppStoreEvidence, hasSafariWebExtension, iconResourcesPath } =
@@ -277,7 +333,9 @@ class BundleScan {
       hasAppStoreEvidence,
       hasSafariWebExtension,
       sparkleFeedURL,
-      iconDataURL: await this.appIconDataURL(appPath, iconResourcesPath, info)
+      iconDataURL: includeIcon
+        ? await this.appIconDataURL(appPath, iconResourcesPath, info)
+        : undefined
     };
   }
 

@@ -27,6 +27,9 @@ export function homebrewEnvironment(
     // Keep an explicitly configured locale. Finder launches may provide none.
     ...(inherited.LANG || inherited.LC_ALL ? {} : { LANG: "en_US.UTF-8" }),
     NONINTERACTIVE: "1",
+    HOMEBREW_EXPERIMENTAL_RUST_FRONTEND: undefined,
+    HOMEBREW_VERSION: undefined,
+    HOMEBREW_NO_SUDO: "1",
     HOMEBREW_NO_AUTO_UPDATE: "1",
     HOMEBREW_NO_ANALYTICS: "1",
     HOMEBREW_NO_ENV_HINTS: "1",
@@ -35,11 +38,14 @@ export function homebrewEnvironment(
     NO_COLOR: "1",
     TERM: "dumb"
   };
-  // Eligibility and operation metadata must come from the current coordinator,
-  // never a Finder/shell/caller overlay. Reads must never inherit askpass.
+  return withoutAskpass(environment);
+}
+
+// Apply at the spawn boundary too, after merging process and caller variables.
+export function withoutAskpass(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   for (const key of Object.keys(environment)) {
     if (
-      key === "SUDO_ASKPASS" ||
+      ["SUDO_ASKPASS", "GIT_ASKPASS", "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE"].includes(key) ||
       key.startsWith("HOMEBREW_BASELINE_ASKPASS_") ||
       key.startsWith("BASELINE_ASKPASS_")
     )

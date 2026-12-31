@@ -53,8 +53,7 @@ export type CLITarget = {
 export type CLIOperation = {
   id: string;
   kind: "check" | "update";
-  state:
-    "running" | "waiting-for-user" | "succeeded" | "partial" | "failed" | "requires-user-action";
+  state: "running" | "succeeded" | "partial" | "failed" | "requires-user-action";
   startedAt: string;
   finishedAt?: string;
   results: {
@@ -76,6 +75,8 @@ export function cliFailureDescription(
 ): string {
   const descriptions: Record<OperationFailure["reason"], string> = {
     network: "The download could not reach its server.",
+    administrator:
+      "Homebrew required administrator access. Check the package and its receipt before continuing.",
     permission: "The command did not have permission to complete.",
     integrity: "The downloaded file failed its integrity check.",
     unavailable: "The package is unavailable in the current metadata.",

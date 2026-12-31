@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { createServer } from "node:http";
+import { createRequire } from "node:module";
 import { createReadStream, existsSync, writeFileSync } from "node:fs";
 import {
   appendFile,
@@ -64,6 +65,31 @@ async function disposableKey(root: string) {
   await writeFile(file, seed.toString("base64"), { mode: 0o600 });
   return { file, publicKey };
 }
+
+async function writeUpdaterModules(app: string) {
+  await mkdir(path.join(app, "src/main"), { recursive: true });
+  await mkdir(path.join(app, "src/shared"), { recursive: true });
+  for (const source of [
+    "main/signedSelfUpdater",
+    "main/commandEnvironment",
+    "shared/signedSelfUpdate"
+  ]) {
+    const result = ts.transpileModule(await readFile(`src/${source}.ts`, "utf8"), {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS }
+    });
+    await writeFile(path.join(app, `src/${source}.js`), result.outputText);
+  }
+  // Resolve from the isolated CommonJS host before starting Electron. Missing
+  // fixture dependencies should fail here with the original require stack.
+  const load = createRequire(path.join(app, "fixture.cjs"));
+  expect(load("./src/main/signedSelfUpdater.js").SignedSelfUpdater).toBeTypeOf("function");
+}
+
+it("loads the isolated updater modules without starting Electron", async () => {
+  const app = await mkdtemp(path.join(os.tmpdir(), "baseline-updater-modules-"));
+  cleanups.push(() => rm(app, { recursive: true, force: true }));
+  await writeUpdaterModules(app);
+});
 
 async function fixture(mode: string, distributionIdentity?: string) {
   if (!existsSync(baseApp) || !existsSync(upstream))
@@ -140,8 +166,7 @@ async function fixture(mode: string, distributionIdentity?: string) {
   await rm(path.join(contents, "Resources/app.asar"), { force: true });
   await rm(path.join(contents, "Resources/app.asar.unpacked"), { force: true, recursive: true });
   const app = path.join(contents, "Resources/app");
-  await mkdir(path.join(app, "src/main"), { recursive: true });
-  await mkdir(path.join(app, "src/shared"), { recursive: true });
+  await mkdir(app, { recursive: true });
   await json(path.join(app, "package.json"), { name: id, version: "1.0.0", main: "fixture.cjs" });
   await json(path.join(app, "fixture.json"), configuration);
   await build({
@@ -169,12 +194,7 @@ async function fixture(mode: string, distributionIdentity?: string) {
       rollupOptions: { external: [/^node:/, "electron"] }
     }
   });
-  for (const source of ["main/signedSelfUpdater", "shared/signedSelfUpdate"]) {
-    const result = ts.transpileModule(await readFile(`src/${source}.ts`, "utf8"), {
-      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS }
-    });
-    await writeFile(path.join(app, `src/${source}.js`), result.outputText);
-  }
+  await writeUpdaterModules(app);
   await writeFile(
     path.join(app, "fixture.cjs"),
     `

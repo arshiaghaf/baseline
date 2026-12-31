@@ -95,7 +95,8 @@ export class HomebrewInventoryClient {
     );
     if (blockedInfo) return configurationBlockedInventory(blockedInfo.failure?.configurationReason);
 
-    const metadataReady = !updateResult || updateResult.success;
+    const metadataReady =
+      !updateResult || updateResult.success || updateResult.homebrewAction === "unsupported-brew";
     const parsed = this.parser.buildInventoryWithStatus(
       commandStdout(formulaVersions),
       commandStdout(caskVersions),
@@ -403,6 +404,8 @@ function inventoryWarning({
   parsedSucceeded: boolean;
 }): string | undefined {
   const failed: string[] = [];
+  if (updateResult?.homebrewAction === "unsupported-brew")
+    return "Homebrew is read-only. Baseline can check local records, but needs Homebrew 7.0.7 or newer to make changes.";
   if (updateResult && !updateResult.success) failed.push("brew update");
   if (!formulaVersions.success) failed.push("formula inventory");
   if (!caskVersions.success) failed.push("cask inventory");
@@ -469,6 +472,12 @@ async function applyInstalledCaskMetadata(
     item.fullToken = candidate.fullToken;
     item.tap = candidate.tap;
     item.caskMetadata = entry;
+    if (
+      typeof raw.installed === "string" &&
+      raw.installed.includes(",") &&
+      displayVersion(raw.installed, "cask") === item.installedVersion.raw
+    )
+      item.receiptVersion = raw.installed;
     if (item.isOutdated) item.latestVersion = entry.version;
   }
   return verified;
@@ -533,6 +542,8 @@ function applyInstalledFormulaMetadata(
       continue;
     }
     item.formulaIdentity = identity;
+    if (typeof raw.ruby_source_checksum?.sha256 === "string")
+      item.recipeChecksum = raw.ruby_source_checksum.sha256;
     item.formulaIdentityVerified = true;
     item.fullToken = identity.fullName;
     item.tap = identity.tap;

@@ -94,20 +94,33 @@ function fixture() {
   let guiBusy = false;
   const store = {
     getSnapshot: () => structuredClone(snapshot),
-    isWaitingForAdmin: () => snapshot.homebrewOperation?.phase === "waiting",
     hasActiveUpdateOperation: () => guiBusy,
     refreshToolStatus: vi.fn(async () => undefined),
     refresh: vi.fn(async () => {
       snapshot.lastRefreshDate = new Date(time).toISOString();
     }),
     performCLIAppHandoff: vi.fn(async () => undefined),
-    performHomebrewUpdate: vi.fn(async (id: string) => {
-      const target = snapshot.homebrewItems.find((i) => i.id === id)!;
-      target.installedVersion = version("2");
-      target.isOutdated = false;
-    })
+    performHomebrewUpdate: vi.fn(
+      async (
+        id: string
+      ): Promise<void | import("../src/main/homebrewOperationsService").HomebrewAttempt> => {
+        const target = snapshot.homebrewItems.find((i) => i.id === id)!;
+        target.installedVersion = version("2");
+        target.isOutdated = false;
+      }
+    )
   };
-  const service = new CLIService(store, "1.0.0", () => time);
+  const service = new CLIService(
+    {
+      ...store,
+      performHomebrewUpdate: async (id, attempt) => {
+        const result: unknown = await store.performHomebrewUpdate(id);
+        if (attempt) Object.assign(attempt, result ?? { admitted: true });
+      }
+    },
+    "1.0.0",
+    () => time
+  );
   return {
     service,
     snapshot,
@@ -482,6 +495,27 @@ describe("shared backend operations", () => {
     expect(f.store.performCLIAppHandoff).toHaveBeenCalledOnce();
     expect(f.store.performHomebrewUpdate).not.toHaveBeenCalled();
   });
+  it("returns action required for a preflight handoff without claiming installation", async () => {
+    const f = fixture();
+    await check(f);
+    f.store.performHomebrewUpdate.mockImplementation(async (id) => {
+      // Another client updated the receipt. Reconciliation dropped the GUI step.
+      const item = f.snapshot.homebrewItems.find((item) => item.id === id)!;
+      item.installedVersion = version("2");
+      item.isOutdated = false;
+      return { admitted: false, reason: "unsupported-brew" };
+    });
+    const operation = await finished(
+      f.service,
+      await f.service.handle(req("update", { ids: ["brew:formula:example-tool"], yes: true }))
+    );
+    expect(operation).toMatchObject({
+      exitCode: 3,
+      state: "requires-user-action",
+      results: [{ status: "requires-user-action", message: expect.stringContaining("7.0.7") }]
+    });
+    expect(f.store.performCLIAppHandoff).not.toHaveBeenCalled();
+  });
   it("requires interactive consent before any cask command", async () => {
     const f = fixture();
     await check(f);
@@ -699,10 +733,9 @@ describe("shared backend operations", () => {
       });
       expect(await f.service.handle(req("list"))).toMatchObject({ ok: true });
       const readInventory = vi.spyOn(f.store, "getSnapshot");
-      f.snapshot.homebrewOperation = { id: "fixture", itemIDs: [], appIDs: [], phase: "waiting" };
       expect(
         await f.service.handle(req("operation", { operationID: request.operationID }))
-      ).toMatchObject({ data: { operation: { state: "waiting-for-user" } } });
+      ).toMatchObject({ data: { operation: { state: "running" } } });
       expect(readInventory).not.toHaveBeenCalled();
     } finally {
       release();

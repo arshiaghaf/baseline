@@ -26,6 +26,7 @@ vi.mock("../src/main/homebrewConfiguration", async (original) => ({
 // invoke real Homebrew, even on a host where it is installed.
 vi.mock("node:fs/promises", async (original) => ({
   ...(await original<typeof import("node:fs/promises")>()),
+  realpath: async () => process.execPath,
   access: vi.fn(async () => {
     await control.accessGate;
   })
@@ -232,3 +233,20 @@ it("applies Homebrew-only environment controls to the fake executable", async ()
     env: { HOMEBREW_NO_AUTO_UPDATE: "0" }
   });
 });
+
+it.each(["4.0.0", "7.1.0", "unknown", "3.0.0-beta", "3.1.0"])(
+  "only launches unprivileged legacy mas upgrades for version %s",
+  async (version) => {
+    const { runMasCommand } = await import("../src/main/commandRunner");
+    const { spawn } = await import("node:child_process");
+    control.source = `if(process.env.SUDO_ASKPASS || process.env.BASELINE_ASKPASS_SOCKET) process.exit(2); console.log(${JSON.stringify(version)})`;
+    const result = await runMasCommand(["upgrade", "123"], {
+      env: { SUDO_ASKPASS: "fixture", BASELINE_ASKPASS_SOCKET: "fixture" }
+    });
+    expect(result.success).toBe(version === "3.1.0");
+    expect(vi.mocked(spawn).mock.calls.map((call) => call[1])).toEqual(
+      version === "3.1.0" ? [["version"], ["upgrade", "123"]] : [["version"]]
+    );
+    if (!result.success) expect(result.appStoreHandoff).toBe(true);
+  }
+);

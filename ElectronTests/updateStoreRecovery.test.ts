@@ -308,7 +308,7 @@ it("persists a confirmed single upgrade separately from its later command failur
     expect(runBrewCommand).toHaveBeenCalledExactlyOnceWith(
       ["upgrade", "managed-tool"],
       expect.any(Function),
-      expect.any(Object)
+      expect.objectContaining({ approvedPackages: expect.any(Array) })
     );
     const snapshot = store.getSnapshot();
     expect(snapshot.profileStats.events).toMatchObject([

@@ -512,6 +512,18 @@ export function mergeHomebrewRecentlyUpdatedRecords(
     if (!previousItem) {
       continue;
     }
+    // An independent updater can advance the displayed app version while
+    // Homebrew still has exactly the same receipt. Only credit Homebrew when
+    // the package advanced or the command independently confirmed completion.
+    if (
+      currentItem.kind === "cask" &&
+      currentItem.packageInstalledVersion &&
+      previousItem.packageInstalledVersion &&
+      !completedItemIDs.has(currentItem.id) &&
+      compareVersions(currentItem.packageInstalledVersion, previousItem.packageInstalledVersion) <=
+        0
+    )
+      continue;
     const versionComparison = compareVersions(
       currentItem.installedVersion,
       previousItem.installedVersion

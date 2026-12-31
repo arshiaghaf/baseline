@@ -75,12 +75,16 @@ beforeEach(() => {
   mocks.terminate.mockImplementation(async (child: EventEmitter) => {
     queueMicrotask(() => child.emit("close", 0, null));
   });
-  mocks.spawn.mockImplementation(() => {
+  mocks.spawn.mockImplementation((_file, args: string[]) => {
     const child = Object.assign(new EventEmitter(), {
       stdout: new PassThrough(),
       stderr: new PassThrough()
     });
-    if (autoExit) queueMicrotask(() => child.emit("close", 0, null));
+    if (autoExit)
+      queueMicrotask(() => {
+        if (args[0] === "--version") child.stdout.end("Homebrew 7.0.7");
+        child.emit("close", 0, null);
+      });
     return child;
   });
 });
@@ -118,19 +122,19 @@ it("retains a typed reinspection failure instead of replacing it with changed", 
   expect(mocks.spawn).not.toHaveBeenCalled();
 });
 
-it("retains the final reinspection reason and path before spawn", async () => {
+it("retains the final reinspection reason after a version probe and prevents mutation", async () => {
   const detailed = vi
     .fn()
     .mockResolvedValueOnce({ valid: true })
     .mockResolvedValueOnce({ valid: false, detail: { kind: "unreadable", file: "~/brew.env" } });
   mocks.check.mockResolvedValue({ supported: true, revalidate, revalidateDetailed: detailed });
-  const result = await runBrewCommand(["--version"]);
+  const result = await runBrewCommand(["upgrade", "fixture"]);
   expect(result.failure).toMatchObject({
     kind: "configuration-blocked",
     configurationReason: { kind: "unreadable", file: "~/brew.env" }
   });
   expect(detailed).toHaveBeenCalledTimes(2);
-  expect(mocks.spawn).not.toHaveBeenCalled();
+  expect(mocks.spawn.mock.calls.map((call) => call[1])).toEqual([["--version"]]);
 });
 
 it.each(["resolution", "check", "revalidate", "final revalidation"])(
@@ -138,13 +142,17 @@ it.each(["resolution", "check", "revalidate", "final revalidation"])(
   async (stage) => {
     const deferred = gate();
     stall(stage, deferred.promise);
-    const result = observe(runBrewCommand(["--version"], undefined, { timeoutMs: 15 }));
+    const result = observe(runBrewCommand(["upgrade", "fixture"], undefined, { timeoutMs: 15 }));
     await vi.advanceTimersByTimeAsync(16);
     expect(result()?.failure?.kind).toBe("timeout");
-    expect(mocks.spawn).not.toHaveBeenCalled();
+    expect(mocks.spawn.mock.calls.map((call) => call[1])).toEqual(
+      stage === "final revalidation" ? [["--version"]] : []
+    );
     deferred.resolve();
     await vi.advanceTimersByTimeAsync(0);
-    expect(mocks.spawn).not.toHaveBeenCalled();
+    expect(mocks.spawn.mock.calls.map((call) => call[1])).toEqual(
+      stage === "final revalidation" ? [["--version"]] : []
+    );
   }
 );
 
@@ -154,21 +162,25 @@ it.each(["resolution", "check", "revalidate", "final revalidation"])(
     const deferred = gate();
     stall(stage, deferred.promise);
     const abort = new AbortController();
-    const result = observe(runBrewCommand(["--version"], undefined, { signal: abort.signal }));
+    const result = observe(
+      runBrewCommand(["upgrade", "fixture"], undefined, { signal: abort.signal })
+    );
     await vi.advanceTimersByTimeAsync(0);
     abort.abort();
     await vi.advanceTimersByTimeAsync(0);
     expect(result()?.failure?.kind).toBe("cancelled");
     deferred.resolve();
     await vi.advanceTimersByTimeAsync(0);
-    expect(mocks.spawn).not.toHaveBeenCalled();
+    expect(mocks.spawn.mock.calls.map((call) => call[1])).toEqual(
+      stage === "final revalidation" ? [["--version"]] : []
+    );
   }
 );
 
 it("does not add a default deadline to mutation preflight", async () => {
   const deferred = gate();
   stall("check", deferred.promise);
-  const result = observe(runBrewCommand(["upgrade", "--cask", "fixture"]));
+  const result = observe(runBrewCommand(["cleanup"]));
   await vi.advanceTimersByTimeAsync(120_001);
   expect(result()).toBeUndefined();
   deferred.resolve();
@@ -176,7 +188,7 @@ it("does not add a default deadline to mutation preflight", async () => {
   expect(result()?.success).toBe(true);
 });
 
-it.each([6, 8])(
+it.each([6, 11])(
   "spends the budget once across preflight and execution (stage delay %s)",
   async (delayMs) => {
     const delay = () => new Promise<void>((resolve) => setTimeout(resolve, delayMs));

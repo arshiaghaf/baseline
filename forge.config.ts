@@ -10,7 +10,6 @@ import packageJSON from "./package.json";
 import dmgLayout from "./assets/dmg/layout.json";
 import { buildNumberForAppVersion, validBuildNumber } from "./src/shared/buildNumber";
 import { macSigningOptions, verifyPackagedMacSignatures } from "./macSigning.config";
-import { packageAdminAskpass } from "./adminAskpass.config";
 import { packageSelfUpdater, selfUpdateInfo } from "./selfUpdatePackaging.config";
 import { packageCLI } from "./cliPackaging.config";
 
@@ -58,7 +57,6 @@ const config: ForgeConfig = {
       }
     },
     packageAfterCopy: async (...args) => {
-      await packageAdminAskpass(...args);
       await packageSelfUpdater(args[1]);
       await packageCLI(args[1]);
     },

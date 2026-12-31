@@ -44,7 +44,7 @@ You can check for app updates, run Homebrew upgrades, search and install Homebre
 
 Baseline scans installed apps from system, user, and custom app directories, then checks public update sources for newer versions. It shows available updates, recently updated items, ignored items, and Homebrew discovery results without requiring a backend service or private APIs.
 
-When the required local tooling is available, Baseline can run update and install actions through Homebrew or `mas`. When that tooling is unavailable, it provides external fallback links.
+Baseline never asks for your Mac password. It checks whether Homebrew can make a change without administrator access. When another step is needed, Baseline can help you open the app, the developer’s website, or the Homebrew listing. [Learn how permissions and package records work](docs/MACOS_PERMISSIONS.md).
 
 ## Command line
 
@@ -76,9 +76,9 @@ commands, exit codes and retry behavior.
 ## Limitations
 
 - Update detection is best-effort and depends on public update sources exposed by installed apps, Apple lookup endpoints, and Homebrew metadata.
-- Homebrew actions require Homebrew to be installed. Without it, Baseline opens external Homebrew or app pages instead.
+- Homebrew changes require Homebrew 7.0.7 or newer. If a change can’t run in Baseline, it offers a separate next step when a trusted destination is available.
 - **Settings → General → App Store region** selects the catalogue for update checks (United States by default). Changing it starts a fresh check. It does not change your Apple Account or the store used for purchases and installation.
-- App Store update actions use optional local `mas` support when available. Without `mas`, Baseline opens the App Store page externally.
+- App Store updates open the App Store when the optional `mas` tool is unavailable, needs administrator access, or has an unknown version.
 
 ## Privacy and Security
 

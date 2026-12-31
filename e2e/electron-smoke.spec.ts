@@ -103,6 +103,7 @@ const expectedBaselineAPI = [
   "refresh",
   "refreshToolStatus",
   "removeDirectory",
+  "respondToHomebrewStep",
   "setMenuPanelHeight",
   "setSearchText",
   "setSelectedTab",

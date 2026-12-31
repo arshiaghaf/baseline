@@ -77,6 +77,12 @@ export class HomebrewFormulaClient {
       byToken[token.toLowerCase()] = {
         token,
         version: version(stableVersion(item)),
+        ...(Number.isSafeInteger(item.revision) && item.revision > 0
+          ? { recipeVersion: stableVersion(item) + "_" + item.revision }
+          : {}),
+        ...(typeof item.ruby_source_checksum?.sha256 === "string"
+          ? { recipeChecksum: item.ruby_source_checksum.sha256 }
+          : {}),
         homepageURL: sanitizeExternalURL(item?.homepage),
         description: typeof item?.desc === "string" ? item.desc : undefined
       };

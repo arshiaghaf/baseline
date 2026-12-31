@@ -81,6 +81,8 @@ export type HomebrewLookupResult = {
 };
 
 type HomebrewCatalogueEntry = {
+  recipeVersion?: string;
+  recipeChecksum?: string;
   token: string;
   version: VersionValue;
   homepageURL?: string;
@@ -227,6 +229,8 @@ export type ProfileStats = {
 export const profileStatsSignatureVersion = 2;
 
 export type HomebrewManagedItem = {
+  receiptVersion?: string;
+  recipeChecksum?: string;
   id: string;
   token: string;
   // Keep the stable short-token ID for saved preferences; route using verified identity.
@@ -316,6 +320,8 @@ export type HomebrewConfigurationSetting = "HOME" | "XDG_CONFIG_HOME" | "HOMEBRE
 export type HomebrewConfigurationReason = {
   kind:
     | "sudo-askpass"
+    | "interaction-policy"
+    | "version-override"
     | "reserved-askpass"
     | "unsupported-content"
     | "invalid-assignment"
@@ -348,10 +354,21 @@ export type RefreshState = Pick<PersistedSnapshot, "lastRefreshDate"> & {
   lastRefreshNoticeMessage?: string;
 };
 
+export type HomebrewStep = {
+  id: string;
+  itemID: string;
+  name: string;
+  operation: "install" | "update" | "uninstall";
+  reason: "administrator" | "unverified-cask" | "unsupported-brew" | "unverified-package";
+  action?: "app" | "website" | "listing";
+  discrepancy?: boolean;
+};
+
 export type BaselineSnapshot = PersistedSnapshot &
   ToolStatus &
   RefreshState & {
     /** Runtime only; excluded from persistence and diagnostics export. */
+    homebrewSteps?: HomebrewStep[];
     operationFailureDetails?: Record<string, { attemptID: string; outputTail?: string }>;
     /** Current command and reconciliation only; excluded by persistence's allowlist. */
     homebrewOperation?: HomebrewRuntimeOperation;
@@ -388,8 +405,7 @@ export type HomebrewRuntimeOperation = {
   id: string;
   itemIDs: string[];
   appIDs: string[];
-  phase: "running" | "waiting" | "reconciling";
-  waitingPromptID?: string;
+  phase: "running" | "reconciling";
 };
 
 export type SnapshotProgress = Pick<

@@ -22,8 +22,7 @@ export class PreflightInterrupted extends Error {
 
 /** One existing command budget, including resolution/configuration/setup.
  * Kernel filesystem work cannot always be interrupted; its eventual result is
- * consumed and never resumes the command. Resource-producing stages must also
- * supply an eventual disposer. No timeout is introduced when timeoutMs is zero. */
+ * consumed and never resumes the command. No timeout is introduced when timeoutMs is zero. */
 export class CommandPreflight {
   private readonly stop = new AbortController();
   private readonly deadline?: number;
@@ -70,10 +69,7 @@ export class CommandPreflight {
       : Math.max(1, Math.ceil(this.deadline - performance.now()));
   }
 
-  async run<T>(
-    work: () => Promise<T>,
-    late?: { dispose(value: T): Promise<void>; failed(): void }
-  ): Promise<T> {
+  async run<T>(work: () => Promise<T>): Promise<T> {
     this.remainingMs();
     return new Promise<T>((resolve, reject) => {
       let settled = false;
@@ -100,13 +96,7 @@ export class CommandPreflight {
               }
             }
             this.stop.signal.removeEventListener("abort", aborted);
-            if (settled) {
-              if (late)
-                void Promise.resolve()
-                  .then(() => late.dispose(value))
-                  .catch(late.failed);
-              return;
-            }
+            if (settled) return;
             settled = true;
             resolve(value);
           },

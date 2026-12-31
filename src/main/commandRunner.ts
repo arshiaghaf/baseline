@@ -2,16 +2,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { spawn } from "node:child_process";
-import { access } from "node:fs/promises";
+import { access, realpath, stat } from "node:fs/promises";
 import { constants } from "node:fs";
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 import type { HomebrewConfigurationReason } from "../shared/domain";
 import {
   checkHomebrewConfiguration,
   homebrewConfigurationBlockedMessage,
   type HomebrewRevalidation
 } from "./homebrewConfiguration";
-import type { AdminOperation } from "./adminAskpassCoordinator";
+import {
+  planPackages,
+  supportsNoSudo,
+  type PackagePlan,
+  type ApprovedPackage
+} from "./homebrewMutationPolicy";
 import { OperationOutputTail } from "./operationOutputTail";
 import { CommandCapture, CommandOutputStream } from "./commandOutput";
 import { terminateCommandGroup } from "./commandProcessGroup";
@@ -19,12 +24,8 @@ import { CommandPreflight, PreflightInterrupted } from "./commandPreflight";
 import { CommandCleanup } from "./commandCleanup";
 import { masCleanupUnconfirmedMessage } from "./commandSafetyNotices";
 import {
-  createAdminAskpassSession,
-  releaseAdminAskpassSession,
-  type AdminAskpassSession
-} from "./adminAskpassRuntime";
-import {
   homebrewEnvironment,
+  withoutAskpass,
   homebrewReadCommand,
   commandReadTimeoutMs,
   commandCompleteCaptureBytes,
@@ -32,6 +33,7 @@ import {
 } from "./commandEnvironment";
 import {
   brewExecutableCandidates,
+  isValidHomebrewToken,
   masExecutableCandidates,
   resolvedExecutablePath
 } from "../shared/security";
@@ -48,7 +50,12 @@ export function homebrewCleanupIsUnconfirmed(): boolean {
 
 export type CommandResult = {
   success: boolean;
-  /** Independent of helper/cleanup failure; never infer cancellation from exit status. */
+  appStoreHandoff?: boolean;
+  /** Read-only admission stopped before this mutation. Never set from error text. */
+  homebrewAction?: "unsupported-brew" | PackagePlan[];
+  /** Only these packages were omitted from an otherwise admitted group. */
+  deferredPackages?: PackagePlan[];
+  /** Independent of cleanup failure; never infer cancellation from exit status. */
   cancelled?: boolean;
   status: number | null;
   output: string;
@@ -70,7 +77,6 @@ export type CommandFailure = {
     | "output-limit"
     | "callback"
     | "cleanup"
-    | "admin-helper"
     | "configuration-blocked";
   message: string;
   code?: string;
@@ -78,8 +84,7 @@ export type CommandFailure = {
 };
 
 export type CommandOptions = {
-  /** Status metadata only. Eligibility also requires main-process helper setup. */
-  adminOperation?: AdminOperation;
+  approvedPackages?: ApprovedPackage[];
   collectOutputTail?: boolean;
   signal?: AbortSignal;
   /** Zero disables the deadline. Generic commands have no default deadline. */
@@ -142,12 +147,10 @@ async function executeCommand(
   onOutputLine: (line: string) => void = () => undefined,
   options: CommandOptions = {},
   onCleanupFailure?: () => void,
-  admin?: AdminAskpassSession,
   cleanupBudget = new CommandCleanup(options.cleanupTimeoutMs ?? 3_000)
 ): Promise<CommandResult> {
   const empty = { success: false, status: null, output: "", stdout: "", stderr: "" };
   if (options.signal?.aborted) {
-    if (admin) await admin.coordinator.prepareCleanup("cancelled", performance.now());
     return {
       ...empty,
       cancelled: true,
@@ -183,7 +186,7 @@ async function executeCommand(
     const child = spawn(executablePath, args, {
       stdio: ["ignore", "pipe", "pipe"],
       detached: process.platform !== "win32",
-      env: { ...process.env, ...options.env }
+      env: withoutAskpass({ ...process.env, ...options.env })
     });
     let settled = false;
     const finish = async (status: number | null, signal: NodeJS.Signals | null) => {
@@ -191,34 +194,9 @@ async function executeCommand(
       settled = true;
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", onAbort);
-      admin?.stop.removeEventListener("abort", onAdminStop);
       if (signal && !failure)
         failure = { kind: "signal", message: `Command terminated by ${signal}.` };
-      const cancelled =
-        cancellationRequested ||
-        failure?.kind === "cancelled" ||
-        admin?.coordinator.lifecycle.cancelled;
-      if (admin) {
-        try {
-          const evidence = await cleanupBudget.wait(
-            admin.coordinator.finish(failure?.kind !== "cleanup")
-          );
-          if (!evidence.cleanupConfirmed)
-            throw new Error("Unconfirmed administrator helper cleanup.");
-          if (evidence.helperError && (!failure || failure.kind === "cancelled"))
-            failure = {
-              kind: "admin-helper",
-              message: "The administrator password helper failed."
-            };
-        } catch {
-          onCleanupFailure?.();
-          failure = {
-            kind: "cleanup",
-            message:
-              "Could not confirm administrator helper cleanup. Restart Baseline after checking running Homebrew processes."
-          };
-        }
-      }
+      const cancelled = cancellationRequested || failure?.kind === "cancelled";
       const invalidCapture = !tail && (output.truncated || failure?.kind === "cleanup");
       resolve({
         success: status === 0 && !failure && !cancelled,
@@ -240,26 +218,7 @@ async function executeCommand(
     });
     const clean = () => {
       cleanup ??= (async () => {
-        const budget = options.cleanupTimeoutMs ?? 3_000;
         const deadline = cleanupBudget.deadline;
-        let helperCleanupFailed = false;
-        if (admin) {
-          try {
-            await cleanupBudget.wait(
-              admin.coordinator.prepareCleanup(
-                admin.coordinator.lifecycle.cancelled || failure?.kind === "cancelled"
-                  ? "cancelled"
-                  : failure?.kind === "admin-helper"
-                    ? "error"
-                    : "command-exit",
-                Math.min(deadline, performance.now() + Math.min(1_000, budget / 2))
-              )
-            );
-          } catch {
-            helperCleanupFailed = true;
-          }
-        }
-        // Attempt group teardown even when status transport shutdown stalled.
         await cleanupBudget.wait(
           terminateCommandGroup(
             child,
@@ -268,8 +227,6 @@ async function executeCommand(
           )
         );
         await cleanupBudget.wait(streamsClosed);
-        if (helperCleanupFailed)
-          throw new Error("Administrator helper cleanup could not be confirmed.");
       })().catch((error: NodeJS.ErrnoException) => {
         onCleanupFailure?.();
         failure = {
@@ -294,14 +251,6 @@ async function executeCommand(
     const onAbort = () => {
       cancellationRequested = true;
       stop({ kind: "cancelled", message: "Command cancelled." });
-    };
-    const onAdminStop = () => {
-      cancellationRequested ||= admin?.stopReason() === "cancelled";
-      stop(
-        admin?.stopReason() === "cancelled"
-          ? { kind: "cancelled", message: "Administrator password entry cancelled." }
-          : { kind: "admin-helper", message: "The administrator password helper failed." }
-      );
     };
     const onLine = (line: string) => {
       if (failure) return;
@@ -354,9 +303,7 @@ async function executeCommand(
         .catch(reject);
     });
     options.signal?.addEventListener("abort", onAbort, { once: true });
-    admin?.stop.addEventListener("abort", onAdminStop, { once: true });
     if (options.signal?.aborted) onAbort();
-    if (admin?.stop.aborted) onAdminStop();
     if (options.timeoutMs)
       timer = setTimeout(
         () =>
@@ -381,25 +328,10 @@ export async function runBrewCommand(
     options.timeoutMs ?? (read ? commandReadTimeoutMs : 0),
     options.signal
   );
-  let admin: AdminAskpassSession | undefined;
-  let outcome: CommandResult | undefined;
-  const respond = (result: CommandResult) => (outcome = result);
-  const disposeAdmin = async (session: AdminAskpassSession): Promise<boolean> => {
-    let confirmed = false;
-    try {
-      confirmed = (await session.coordinator.finish(true)).cleanupConfirmed;
-    } catch {
-      // Completion/absence evidence remains independent from cancellation.
-    } finally {
-      if (!confirmed) homebrewCleanupUnconfirmed = true;
-      releaseAdminAskpassSession(session);
-    }
-    return confirmed;
-  };
   try {
     const executable = await preflight.run(resolvedBrewExecutablePath);
-    if (homebrewCleanupUnconfirmed) return respond(quarantinedHomebrew());
-    if (!executable) return respond(missingExecutable("Homebrew"));
+    if (homebrewCleanupUnconfirmed) return quarantinedHomebrew();
+    if (!executable) return missingExecutable("Homebrew");
     const commandOptions: CommandOptions = {
       collectOutputTail: !read,
       timeoutMs: read ? commandReadTimeoutMs : 0,
@@ -422,96 +354,142 @@ export async function runBrewCommand(
         configurationReason
       }
     });
-    if (!configuration.supported) return respond(blocked(configuration.detail));
+    if (!configuration.supported) return blocked(configuration.detail);
     const revalidate = async (): Promise<HomebrewRevalidation> =>
       typeof configuration.revalidateDetailed === "function"
         ? configuration.revalidateDetailed()
         : (await configuration.revalidate())
           ? { valid: true }
           : { valid: false, detail: { kind: "changed" } };
-    const firstRevalidation = await preflight.run(revalidate);
-    if (!firstRevalidation.valid) return respond(blocked(firstRevalidation.detail));
-    if (homebrewCleanupUnconfirmed) return respond(quarantinedHomebrew());
-    const operation = options.adminOperation;
-    try {
-      admin = await preflight.run(
-        () =>
-          createAdminAskpassSession(
-            args,
-            operation && {
-              ...operation,
-              onWaitingChanged: (promptID) => {
-                if (!preflight.cancellationSignal.aborted && !options.signal?.aborted)
-                  operation.onWaitingChanged(promptID);
-              }
-            }
-          ),
-        {
-          dispose: async (session) => {
-            if (session) await cleanupBudget.wait(disposeAdmin(session));
-          },
-          failed: () => {
-            homebrewCleanupUnconfirmed = true;
-          }
-        }
-      );
-    } catch (error) {
-      if (error instanceof PreflightInterrupted) throw error;
-      return respond({
-        success: false,
-        status: null,
-        output: "",
-        stdout: "",
-        stderr: "",
-        failure: {
-          kind: "admin-helper",
-          message: "The administrator password helper is unavailable."
-        }
-      });
-    }
-    if (admin) commandOptions.env = { ...commandOptions.env, ...admin.environment };
-    if (homebrewCleanupUnconfirmed) return respond(quarantinedHomebrew());
-    // Socket setup is asynchronous; the final revalidation shares the budget.
-    const finalRevalidation = await preflight.run(revalidate);
-    if (!finalRevalidation.valid) return respond(blocked(finalRevalidation.detail));
-    commandOptions.timeoutMs = preflight.remainingMs();
-    preflight.dispose();
-    return respond(
-      await executeCommand(
+    const check = async () => {
+      const state = await preflight.run(revalidate);
+      if (!state.valid) return blocked(state.detail);
+      if (homebrewCleanupUnconfirmed) return quarantinedHomebrew();
+    };
+    // Probe the very same executable and configuration as the mutation. A
+    // running probe owns the reservation through group cleanup, even on abort.
+    const probe = async (argv: string[]) => {
+      const denied = await check();
+      if (denied) return denied;
+      const result = await executeCommand(
         executable,
-        args,
-        onOutputLine,
-        commandOptions,
+        argv,
+        undefined,
+        {
+          ...commandOptions,
+          signal: preflight.cancellationSignal,
+          capture: "complete",
+          collectOutputTail: false,
+          timeoutMs: Math.min(preflight.remainingMs() || commandReadTimeoutMs, commandReadTimeoutMs)
+        },
         () => {
           homebrewCleanupUnconfirmed = true;
-        },
-        admin,
-        cleanupBudget
-      )
+        }
+      );
+      if (result.failure?.kind !== "cleanup") preflight.remainingMs();
+      return result;
+    };
+    let argv = args;
+    let deferredPackages: PackagePlan[] | undefined;
+    if (!read) {
+      const stopped = { success: false, status: null, output: "", stdout: "", stderr: "" };
+      const version = await probe(["--version"]);
+      if (version.failure) return { ...version, output: "", stdout: "" };
+      if (!version.success || !supportsNoSudo(version.stdout ?? ""))
+        return { ...stopped, homebrewAction: "unsupported-brew" };
+      const [operation, flag] = args;
+      if (operation === "install" || operation === "upgrade" || operation === "uninstall") {
+        const cask = flag === "--cask";
+        const tokens = args.slice(
+          cask ? (operation === "upgrade" && args[2] === "--greedy" ? 3 : 2) : 1
+        );
+        if (!tokens.length || !tokens.every(isValidHomebrewToken)) return stopped;
+        const kind = cask ? "--cask" : "--formula";
+        const approved = options.approvedPackages ?? [];
+        const inspect = (subset: string[], stdout: string, evidence?: Map<string, string>) =>
+          preflight.run(() =>
+            planPackages(
+              cask,
+              approved,
+              operation,
+              subset,
+              stdout,
+              join(configuration.prefix, "Caskroom"),
+              evidence
+            )
+          );
+        const readInfo = (subset: string[]) => probe(["info", "--json=v2", kind, ...subset]);
+        const info = await readInfo(tokens);
+        let plans: PackagePlan[] = [];
+        if (info.success) plans = await inspect(tokens, info.stdout ?? "");
+        else if (info.failure || tokens.length === 1) return { ...info, output: "", stdout: "" };
+        else {
+          // Only retry reads. One missing recipe can fail an entire info request.
+          const evidence = new Map<string, string>();
+          for (const token of tokens) {
+            const single = await readInfo([token]);
+            if (single.failure) return { ...single, output: "", stdout: "" };
+            plans.push(
+              ...(await inspect([token], single.success ? (single.stdout ?? "") : "", evidence))
+            );
+          }
+          // Earlier single reads can become stale while probing siblings. Do
+          // one bounded final read together. A failed final read grants nothing.
+          const subset = plans.filter((plan) => !plan.reason).map((plan) => plan.token);
+          if (subset.length) {
+            const final = await readInfo(subset);
+            if (final.failure) return { ...final, output: "", stdout: "" };
+            const fresh = await inspect(
+              subset,
+              final.success ? (final.stdout ?? "") : "",
+              evidence
+            );
+            plans = [...plans.filter((plan) => plan.reason), ...fresh];
+          }
+        }
+        const deferred = plans.filter((plan) => plan.reason);
+        if (deferred.length === plans.length) return { ...stopped, homebrewAction: plans };
+        if (deferred.length) deferredPackages = deferred;
+        argv = [
+          ...(cask ? args.slice(0, args.length - tokens.length) : [operation, kind]),
+          ...plans.filter((plan) => !plan.reason).map((plan) => plan.token)
+        ];
+      } else if (args.length !== 1 || (operation !== "cleanup" && operation !== "update"))
+        return stopped;
+    }
+    const denied = await check();
+    if (denied) return denied;
+    commandOptions.timeoutMs = preflight.remainingMs();
+    preflight.dispose();
+    const result = await executeCommand(
+      executable,
+      argv,
+      onOutputLine,
+      commandOptions,
+      () => {
+        homebrewCleanupUnconfirmed = true;
+      },
+      cleanupBudget
     );
+    return deferredPackages ? { ...result, deferredPackages } : result;
   } catch (error) {
-    if (error instanceof PreflightInterrupted) return respond(error.result());
+    if (error instanceof PreflightInterrupted) return error.result();
     throw error;
   } finally {
     preflight.dispose();
-    let confirmed = true;
-    if (admin) {
-      try {
-        confirmed = await cleanupBudget.wait(disposeAdmin(admin));
-      } catch {
-        confirmed = false;
-        homebrewCleanupUnconfirmed = true;
-      }
-    }
-    if (!confirmed && outcome) {
-      outcome.success = false;
-      outcome.failure = {
-        kind: "cleanup",
-        message:
-          "Could not confirm administrator helper cleanup. Restart Baseline after checking running Homebrew processes."
-      };
-    }
   }
+}
+
+async function masIdentity(file: string) {
+  try {
+    const path = await realpath(file);
+    const info = await stat(path, { bigint: true });
+    if (info.isFile())
+      return { path, key: [info.dev, info.ino, info.size, info.ctimeNs, info.mtimeNs].join(":") };
+  } catch {
+    // A disappearing installation must not inherit a previous version decision.
+  }
+  return undefined;
 }
 
 export async function runMasCommand(
@@ -521,9 +499,43 @@ export async function runMasCommand(
   if (masCleanupUnconfirmed) return blockedMasCommand();
   const executable = await resolvedMasExecutablePath();
   if (masCleanupUnconfirmed) return blockedMasCommand();
-  if (!executable) return missingExecutable("mas");
+  const handoff = { success: false, status: null, output: "", appStoreHandoff: true };
+  if (!executable) return args[0] === "upgrade" ? handoff : missingExecutable("mas");
+  let launch = executable;
+  if (args.length !== 1 || args[0] !== "version") {
+    // mas 4+ requests root itself. Never launch that path, even with cached sudo.
+    const identity = await masIdentity(executable);
+    if (!identity) return handoff;
+    launch = identity.path;
+    const version = await executeCommand(
+      launch,
+      ["version"],
+      undefined,
+      {
+        ...options,
+        timeoutMs: options.timeoutMs || commandReadTimeoutMs,
+        capture: "complete"
+      },
+      () => {
+        masCleanupUnconfirmed = true;
+      }
+    );
+    if (version.failure?.kind === "cleanup" || commandWasCancelled(version)) return version;
+    if (masCleanupUnconfirmed) return blockedMasCommand();
+    if (
+      !version.success ||
+      !/^[1-3]\.\d+\.\d+$/u.test(version.stdout?.trim() ?? "") ||
+      args.length !== 2 ||
+      args[0] !== "upgrade" ||
+      !/^[1-9]\d*$/u.test(args[1]!)
+    )
+      return handoff;
+    const current = await masIdentity(executable);
+    if (masCleanupUnconfirmed) return blockedMasCommand();
+    if (current?.path !== launch || current.key !== identity.key) return handoff;
+  }
   return executeCommand(
-    executable,
+    launch,
     args,
     undefined,
     {

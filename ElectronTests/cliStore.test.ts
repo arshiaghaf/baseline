@@ -293,6 +293,26 @@ it.each(["ignored", "self", "missing-update", "missing-app"])(
   }
 );
 
+it("does not credit a concurrent receipt change after admission was refused", async () => {
+  const f = await storeFixture();
+  await terminal(f.service, await f.service.handle({ schemaVersion: 1, command: "check" }));
+  f.command.mockImplementation(async (args) => {
+    if (args[0] !== "upgrade") return { success: true, status: 0, output: "" };
+    f.installed[0] = { ...f.installed[0]!, installedVersion: version("2"), isOutdated: false };
+    return { success: false, status: null, output: "", homebrewAction: "unsupported-brew" };
+  });
+  const op = await terminal(
+    f.service,
+    await f.service.handle({
+      schemaVersion: 1,
+      command: "update",
+      ids: ["brew:formula:example-tool"],
+      yes: true
+    })
+  );
+  expect(f.store.getSnapshot().homebrewSteps ?? []).toEqual([]);
+  expect(op).toMatchObject({ exitCode: 3, results: [{ status: "requires-user-action" }] });
+});
 it("preserves installed completion and reports a later Homebrew failure through the real store", async () => {
   const f = await storeFixture();
   await terminal(f.service, await f.service.handle({ schemaVersion: 1, command: "check" }));

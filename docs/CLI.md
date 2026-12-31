@@ -95,9 +95,15 @@ change preferences, remove quarantine, or replace Baseline itself.
 
 Direct updates currently use Homebrew only. Updates that do not expose an independently
 verifiable version increase (such as `latest` or build-only cask changes) return
-`requires-user-action` before running a command; complete those in the app. Casks require `--interactive`, even
-when a particular cask may not need a password. Administrator prompts use
-Baseline's existing coordinator; the CLI never accepts a password argument.
+`requires-user-action` before running a command; complete those in the app. Casks require
+`--interactive` even when Homebrew can update them without authorization.
+This flag never enables password collection. Baseline checks for Homebrew
+7.0.7 or newer and inspects cask instructions before making a change. If
+another step is needed, look for `requires-user-action` and exit code 3.
+Review the item in Baseline or use the developer’s updater, then run
+`baseline check`. An app version and a Homebrew receipt can differ. After
+a failed command, check both before retrying.
+
 App Store, Sparkle and other publisher updates are explicit handoffs:
 
 ```sh
@@ -126,9 +132,8 @@ baseline operation '<operationID>' --wait --timeout 60 --json
 ```
 
 Ctrl-C, SIGTERM, transport errors and timeouts stop the CLI's wait. They do **not**
-cancel accepted backend work, kill a package manager, or dismiss an administrator
-prompt. Query the operation before retrying. Cask prompts may need attention at
-the Mac while the operation reports `waiting-for-user`.
+cancel accepted backend work or stop a package manager. Query the operation
+before retrying.
 
 For a transport retry within the **same app session**, `--operation-id <uuid>`
 deduplicates an identical request. Reusing it for a different request is rejected.

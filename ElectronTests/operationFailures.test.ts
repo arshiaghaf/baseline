@@ -12,6 +12,16 @@ describe("sanitized operation failures", () => {
   it.each([
     ["Could not resolve host example.test?token=private", "network"],
     ["Permission denied /Users/fixture/private", "permission"],
+    ["sudo is disabled by HOMEBREW_NO_SUDO.", "administrator"],
+    ["sudo is unavailable or disabled by HOMEBREW_NO_SUDO.", "administrator"],
+    [
+      "Error: fixture: The pkg artifact requires sudo, but HOMEBREW_NO_SUDO is set.",
+      "administrator"
+    ],
+    ["sudo is disabled by HOMEBREW_NO_SUDO.\nconnection failed", "network"],
+    ["Cancelled\nsudo is disabled by HOMEBREW_NO_SUDO.", "command"],
+    ["sudo: a password is required", "command"],
+    ["Zugriff verweigert", "command"],
     ["SHA256 checksum mismatch", "integrity"],
     ["No available formula", "unavailable"],
     ["Another operation is running", "locked"],

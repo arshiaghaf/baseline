@@ -137,7 +137,6 @@ describe("main startup activation", () => {
       const snapshot = { ...defaultPersistedSnapshot(), showMenuBarIcon: false };
       class FakeStore extends EventEmitter {
         catchUpAutoRefresh = catchUpAutoRefresh;
-        waitingAdminPrompt = () => undefined;
         getSnapshot() {
           return snapshot;
         }
@@ -192,7 +191,6 @@ describe("main startup activation", () => {
           }
         },
         "./permissionGuide": {},
-        "./adminAskpassRuntime": {},
         "./homebrewCleanupConfirmation": {},
         "./appMetadata": { appMetadata: () => ({ version: "1", buildNumber: "1" }) },
         "../shared/diagnostics": {},
