@@ -870,10 +870,19 @@ test("fits menu panel content on opening, grows without focus loss, and shrinks 
       )
     )
     .toBe(false);
-  await application.evaluate(() => {
+  await application.evaluate(({ app, BrowserWindow }) => {
     const tray = (globalThis as typeof globalThis & { nativeTrayProbe?: NativeTrayProbe })
       .nativeTrayProbe!.tray!;
+    const panel = BrowserWindow.getAllWindows().find((window) =>
+      window.webContents.getURL().endsWith("#/menubar")
+    )!;
     tray.emit("click");
+    // AppKit can deliver dismissal notifications for the previous hide after
+    // this click has requested fresh measurement, but before the panel shows.
+    // Reproduce that ordering in one main-process turn without timing a race.
+    if (panel.isVisible()) throw new Error("Expected a pending warm menu opening.");
+    panel.emit("blur");
+    app.emit("did-resign-active");
   });
   await expect
     .poll(() =>
