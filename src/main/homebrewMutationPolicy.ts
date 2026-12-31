@@ -9,7 +9,20 @@ import { isValidHomebrewToken } from "../shared/security";
 export type HomebrewManualReason = "unsupported-brew" | "administrator" | "unverified-cask";
 
 export function supportsNoSudo(stdout: string): boolean {
-  const match = /^Homebrew (\d{1,4})\.(\d{1,4})\.(\d{1,4})$/u.exec(stdout.trim());
+  // Homebrew cmd/--version.sh permits core, cask or both, in that order.
+  const [first, ...lines] = stdout.replace(/\r?\n$/u, "").split(/\r?\n/u);
+  let last = 0;
+  for (const line of lines) {
+    const repo =
+      /^Homebrew\/homebrew-(core|cask) (N\/A|\(no Git repository\)|\(git revision [a-f0-9]{4,64}; last commit \d{4}-\d{2}-\d{2}\))$/u.exec(
+        line
+      );
+    if (!repo || (repo[1] === "cask" && repo[2] === "N/A")) return false;
+    const position = repo[1] === "core" ? 1 : 2;
+    if (position <= last) return false;
+    last = position;
+  }
+  const match = /^Homebrew (\d{1,4})\.(\d{1,4})\.(\d{1,4})$/u.exec(first ?? "");
   if (!match) return false;
   const [major, minor, patch] = match.slice(1).map(Number);
   return major! > 7 || (major === 7 && (minor! > 0 || patch! >= 7));

@@ -17,9 +17,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const executable = vi.hoisted(() => ({ path: "" }));
 vi.mock("../src/shared/security", async (original) => ({
   ...(await original<object>()),
-  brewExecutableCandidates: () => [executable.path]
+  brewExecutableCandidates: () => [executable.path],
+  masExecutableCandidates: () => [executable.path + ".mas"]
 }));
-import { runBrewCommand } from "../src/main/commandRunner";
+import { runMasCommand, runBrewCommand } from "../src/main/commandRunner";
 
 describe.skipIf(existsSync("/etc/homebrew/brew.env"))(
   "Homebrew askpass policy through the real launcher",
@@ -36,11 +37,12 @@ describe.skipIf(existsSync("/etc/homebrew/brew.env"))(
       await chmod(executable.path, 0o755);
       await writeFile(
         path.join(directory, "Library/Homebrew/brew.sh"),
-        '#!/bin/bash\n[[ "$HOMEBREW_NO_SUDO" == 1 && -z "${SUDO_ASKPASS+x}" && -z "${HOMEBREW_BASELINE_ASKPASS_SOCKET+x}" && -z "${HOMEBREW_BASELINE_ASKPASS_OPERATION+x}" && -z "${BASELINE_ASKPASS_SOCKET+x}" ]] || exit 31\nprintf "%s\\n" "$*" >> "$HOME/log"\ncase "$1" in\n--version) printf "%s" "$HOMEBREW_FIXTURE_VERSION";;\ninfo) printf "%s" "$HOMEBREW_FIXTURE_INFO";;\n*) printf "fixture completed";;\nesac\n'
+        '#!/bin/bash\n[[ -z "${HOMEBREW_VERSION+x}" && "$HOMEBREW_NO_SUDO" == 1 && -z "${SUDO_ASKPASS+x}" && -z "${HOMEBREW_BASELINE_ASKPASS_SOCKET+x}" && -z "${HOMEBREW_BASELINE_ASKPASS_OPERATION+x}" && -z "${BASELINE_ASKPASS_SOCKET+x}" ]] || exit 31\nprintf "%s\\n" "$*" >> "$HOME/log"\ncase "$1" in\n--version) printf "%s" "$HOMEBREW_FIXTURE_VERSION";;\ninfo) printf "%s" "$HOMEBREW_FIXTURE_INFO";;\n*) printf "fixture completed";;\nesac\n'
       );
       environment = {
         HOME: path.join(directory, "user"),
         HOMEBREW_FIXTURE_VERSION: "Homebrew 7.0.7",
+        HOMEBREW_VERSION: "7.0.7",
         HOMEBREW_FIXTURE_INFO: JSON.stringify({
           casks: [
             {
@@ -81,28 +83,63 @@ describe.skipIf(existsSync("/etc/homebrew/brew.env"))(
       }
     );
 
+    it("refuses a redirected mas symlink after checking a legacy version", async () => {
+      const link = executable.path + ".mas";
+      await writeFile(
+        link + ".legacy",
+        '#!/bin/bash\necho "$1" >> "$HOME/log"\n/bin/ln -sf "$0.new" "$0.link"\necho 3.1.0\n',
+        { mode: 0o755 }
+      );
+      await writeFile(
+        link + ".legacy.new",
+        '#!/bin/bash\necho unsafe >> "$HOME/log"\necho 4.0.0\n',
+        { mode: 0o755 }
+      );
+      await symlink(link + ".legacy", link + ".legacy.link");
+      await symlink(link + ".legacy.link", link);
+      expect(await runMasCommand(["upgrade", "123"], { env: environment })).toMatchObject({
+        success: false,
+        appStoreHandoff: true
+      });
+      expect(await log()).toEqual(["version"]);
+    });
     const log = async () =>
       (await readFile(path.join(directory, "user/log"), "utf8")).trim().split("\n");
     const run = (...args: string[]) => runBrewCommand(args, undefined, { env: environment });
-    it.each(["Homebrew 7.0.6", "Homebrew 7.0.7-rc1", "unknown"])(
-      "keeps %s read-only",
-      async (version) => {
-        environment.HOMEBREW_FIXTURE_VERSION = version;
-        for (const args of [
-          ["update"],
-          ["cleanup"],
-          ["install", "fixture"],
-          ["upgrade", "fixture"],
-          ["uninstall", "--cask", "fixture"]
-        ]) {
-          expect(await run(...args)).toMatchObject({
-            success: false,
-            homebrewAction: "unsupported-brew"
-          });
-        }
-        expect(await log()).toEqual(Array(5).fill("--version"));
+    it("rejects a version assigned by brew.env", async () => {
+      await writeFile(configuration, "HOMEBREW_VERSION=7.0.7\n");
+      expect((await run("update")).failure?.kind).toBe("configuration-blocked");
+    });
+    it.each([
+      "Homebrew/homebrew-core N/A",
+      "Homebrew/homebrew-cask (no Git repository)",
+      "Homebrew/homebrew-core (git revision abcdef9; last commit 2026-01-01)\nHomebrew/homebrew-cask (git revision 987abcdef; last commit 2026-02-01)"
+    ])("accepts upstream repository lines %s", async (suffix) => {
+      environment.HOMEBREW_FIXTURE_VERSION = "Homebrew 7.0.7\n" + suffix;
+      expect((await run("cleanup")).success).toBe(true);
+    });
+    it.each([
+      "Homebrew 7.0.7\nHomebrew 8.0.0",
+      "Homebrew 7.0.7\nHomebrew/homebrew-core unknown",
+      "Homebrew 7.0.6",
+      "Homebrew 7.0.7-rc1",
+      "unknown"
+    ])("keeps %s read-only", async (version) => {
+      environment.HOMEBREW_FIXTURE_VERSION = version;
+      for (const args of [
+        ["update"],
+        ["cleanup"],
+        ["install", "fixture"],
+        ["upgrade", "fixture"],
+        ["uninstall", "--cask", "fixture"]
+      ]) {
+        expect(await run(...args)).toMatchObject({
+          success: false,
+          homebrewAction: "unsupported-brew"
+        });
       }
-    );
+      expect(await log()).toEqual(Array(5).fill("--version"));
+    });
     it.each(["install", "upgrade", "cleanup", "update"])(
       "admits supported %s without changing cleanup settings",
       async (op) => {
@@ -157,6 +194,23 @@ describe.skipIf(existsSync("/etc/homebrew/brew.env"))(
         ]);
       }
     );
+    it("uses the effective prefix when the lexical prefix has a conflicting receipt", async () => {
+      info("1.0", [app]);
+      await installed([{ uninstall: [{ launchctl: "service" }] }]);
+      const actual = directory;
+      directory = path.join(actual, "compat");
+      try {
+        await installed([app]);
+        await symlink(path.join(actual, "bin"), path.join(directory, "bin"));
+        executable.path = path.join(directory, "bin/brew");
+        expect((await run("uninstall", "--cask", "fixture")).homebrewAction).toMatchObject([
+          { reason: "unverified-cask" }
+        ]);
+      } finally {
+        directory = actual;
+      }
+      expect(await log()).toEqual(["--version", "info --json=v2 --cask fixture"]);
+    });
     it("runs only the verified app in a mixed cask batch", async () => {
       await installed([app]);
       info("1.0", [app]);

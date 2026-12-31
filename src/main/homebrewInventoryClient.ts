@@ -95,7 +95,8 @@ export class HomebrewInventoryClient {
     );
     if (blockedInfo) return configurationBlockedInventory(blockedInfo.failure?.configurationReason);
 
-    const metadataReady = !updateResult || updateResult.success;
+    const metadataReady =
+      !updateResult || updateResult.success || updateResult.homebrewAction === "unsupported-brew";
     const parsed = this.parser.buildInventoryWithStatus(
       commandStdout(formulaVersions),
       commandStdout(caskVersions),
@@ -404,7 +405,7 @@ function inventoryWarning({
 }): string | undefined {
   const failed: string[] = [];
   if (updateResult?.homebrewAction === "unsupported-brew")
-    return "Baseline needs Homebrew 7.0.7 or newer to refresh package metadata without requesting your Mac password.";
+    return "Homebrew is read-only. Baseline can check local records, but needs Homebrew 7.0.7 or newer to make changes.";
   if (updateResult && !updateResult.success) failed.push("brew update");
   if (!formulaVersions.success) failed.push("formula inventory");
   if (!caskVersions.success) failed.push("cask inventory");

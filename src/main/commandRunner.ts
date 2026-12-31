@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { spawn } from "node:child_process";
-import { access } from "node:fs/promises";
+import { access, realpath, stat } from "node:fs/promises";
 import { constants } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, join } from "node:path";
 import type { HomebrewConfigurationReason } from "../shared/domain";
 import {
   checkHomebrewConfiguration,
@@ -402,12 +402,7 @@ export async function runBrewCommand(
           const info = await probe(["info", "--json=v2", "--cask", ...tokens]);
           if (!info.success) return { ...info, output: "", stdout: "" };
           const plans = await preflight.run(() =>
-            planCasks(
-              operation,
-              tokens,
-              info.stdout ?? "",
-              join(dirname(dirname(executable)), "Caskroom")
-            )
+            planCasks(operation, tokens, info.stdout ?? "", join(configuration.prefix, "Caskroom"))
           );
           const deferred = plans.filter((plan) => plan.reason);
           if (deferred.length === plans.length) return { ...stopped, homebrewAction: plans };
@@ -448,6 +443,18 @@ export async function runBrewCommand(
   }
 }
 
+async function masIdentity(file: string) {
+  try {
+    const path = await realpath(file);
+    const info = await stat(path, { bigint: true });
+    if (info.isFile())
+      return { path, key: [info.dev, info.ino, info.size, info.ctimeNs, info.mtimeNs].join(":") };
+  } catch {
+    // A disappearing installation must not inherit a previous version decision.
+  }
+  return undefined;
+}
+
 export async function runMasCommand(
   args: string[],
   options: CommandOptions = {}
@@ -455,11 +462,16 @@ export async function runMasCommand(
   if (masCleanupUnconfirmed) return blockedMasCommand();
   const executable = await resolvedMasExecutablePath();
   if (masCleanupUnconfirmed) return blockedMasCommand();
-  if (!executable) return missingExecutable("mas");
+  const handoff = { success: false, status: null, output: "", appStoreHandoff: true };
+  if (!executable) return args[0] === "upgrade" ? handoff : missingExecutable("mas");
+  let launch = executable;
   if (args.length !== 1 || args[0] !== "version") {
     // mas 4+ requests root itself. Never launch that path, even with cached sudo.
+    const identity = await masIdentity(executable);
+    if (!identity) return handoff;
+    launch = identity.path;
     const version = await executeCommand(
-      executable,
+      launch,
       ["version"],
       undefined,
       {
@@ -480,10 +492,13 @@ export async function runMasCommand(
       args[0] !== "upgrade" ||
       !/^[1-9]\d*$/u.test(args[1]!)
     )
-      return { success: false, status: null, output: "", appStoreHandoff: true };
+      return handoff;
+    const current = await masIdentity(executable);
+    if (masCleanupUnconfirmed) return blockedMasCommand();
+    if (current?.path !== launch || current.key !== identity.key) return handoff;
   }
   return executeCommand(
-    executable,
+    launch,
     args,
     undefined,
     {

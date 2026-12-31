@@ -16,6 +16,7 @@ export type HomebrewConfigurationCheck =
   | { supported: false; reason: BlockReason; detail: HomebrewConfigurationReason }
   | {
       supported: true;
+      prefix: string;
       revalidate(): Promise<boolean>;
       revalidateDetailed(): Promise<HomebrewRevalidation>;
     };
@@ -142,7 +143,10 @@ function assignments(content: Buffer, file: string): Map<string, string> {
       );
     const key = match[1]!,
       value = match[2]!;
-    if ((key === "HOMEBREW_NO_SUDO" || key === "HOMEBREW_NO_AUTO_UPDATE") && value !== "1")
+    if (
+      key === "HOMEBREW_VERSION" ||
+      ((key === "HOMEBREW_NO_SUDO" || key === "HOMEBREW_NO_AUTO_UPDATE") && value !== "1")
+    )
       throw new UnsupportedConfiguration("conflict", fileReason("interaction-policy", file));
     if (key === "SUDO_ASKPASS" || key.startsWith("HOMEBREW_BASELINE_ASKPASS_"))
       throw new UnsupportedConfiguration(
@@ -253,6 +257,7 @@ async function launcherPrefix(executable: string): Promise<string> {
 }
 
 type ConfigurationInspection = {
+  prefix: string;
   fingerprint: string;
   files: { file: string; fingerprint: string }[];
 };
@@ -398,7 +403,7 @@ async function inspect(
       : path.join(absolute(effective.HOME, "HOME", sources.get("HOME")), ".homebrew");
   await load(path.join(userDirectory, "brew.env"));
   if (systemPriority) await load("/etc/homebrew/brew.env");
-  return { fingerprint: hash.digest("hex"), files };
+  return { prefix, fingerprint: hash.digest("hex"), files };
 }
 
 /** Assumes ordinary stable user configuration. Fingerprint revalidation reduces
@@ -415,7 +420,8 @@ export async function checkHomebrewConfiguration(
     const revalidateDetailed = async (): Promise<HomebrewRevalidation> => {
       try {
         const current = await inspect(executable, environment, signal);
-        if (current.fingerprint === original.fingerprint) return { valid: true };
+        if (current.prefix === original.prefix && current.fingerprint === original.fingerprint)
+          return { valid: true };
         const changed = current.files.find(
           (entry, index) =>
             original.files[index]?.file === entry.file &&
@@ -434,6 +440,7 @@ export async function checkHomebrewConfiguration(
     };
     return {
       supported: true,
+      prefix: original.prefix,
       revalidate: async () => (await revalidateDetailed()).valid,
       revalidateDetailed
     };

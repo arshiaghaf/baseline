@@ -26,6 +26,7 @@ vi.mock("../src/main/homebrewConfiguration", async (original) => ({
 // invoke real Homebrew, even on a host where it is installed.
 vi.mock("node:fs/promises", async (original) => ({
   ...(await original<typeof import("node:fs/promises")>()),
+  realpath: async () => process.execPath,
   access: vi.fn(async () => {
     await control.accessGate;
   })

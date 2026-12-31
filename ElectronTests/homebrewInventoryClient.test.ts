@@ -370,6 +370,19 @@ describe("HomebrewInventoryClient", () => {
     ).toBeUndefined();
   });
 
+  it("keeps read-only outdated detection when metadata updates need newer Homebrew", async () => {
+    const { HomebrewInventoryClient } = await import("../src/main/homebrewInventoryClient");
+    const { runBrewCommand } = await import("../src/main/commandRunner");
+    vi.mocked(runBrewCommand).mockResolvedValueOnce({
+      success: false,
+      status: null,
+      output: "",
+      homebrewAction: "unsupported-brew"
+    });
+    const result = await new HomebrewInventoryClient().fetchInventory({ updateMetadata: true });
+    expect(result.outdatedDetectionSucceeded).toBe(true);
+    expect(result.warning).toContain("read-only");
+  });
   it("runs brew update before inventory commands when metadata updates are requested", async () => {
     const { HomebrewInventoryClient } = await import("../src/main/homebrewInventoryClient");
     const { runBrewCommand } = await import("../src/main/commandRunner");
