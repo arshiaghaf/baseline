@@ -180,7 +180,7 @@ it.each(["resolution", "check", "revalidate", "final revalidation"])(
 it("does not add a default deadline to mutation preflight", async () => {
   const deferred = gate();
   stall("check", deferred.promise);
-  const result = observe(runBrewCommand(["upgrade", "fixture"]));
+  const result = observe(runBrewCommand(["cleanup"]));
   await vi.advanceTimersByTimeAsync(120_001);
   expect(result()).toBeUndefined();
   deferred.resolve();

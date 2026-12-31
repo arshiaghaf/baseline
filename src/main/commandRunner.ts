@@ -11,7 +11,12 @@ import {
   homebrewConfigurationBlockedMessage,
   type HomebrewRevalidation
 } from "./homebrewConfiguration";
-import { planCasks, supportsNoSudo, type CaskPlan } from "./homebrewMutationPolicy";
+import {
+  planPackages,
+  supportsNoSudo,
+  type PackagePlan,
+  type ApprovedPackage
+} from "./homebrewMutationPolicy";
 import { OperationOutputTail } from "./operationOutputTail";
 import { CommandCapture, CommandOutputStream } from "./commandOutput";
 import { terminateCommandGroup } from "./commandProcessGroup";
@@ -47,9 +52,9 @@ export type CommandResult = {
   success: boolean;
   appStoreHandoff?: boolean;
   /** Read-only admission stopped before this mutation. Never set from error text. */
-  homebrewAction?: "unsupported-brew" | CaskPlan[];
-  /** Only these casks were omitted from an otherwise admitted group. */
-  deferredCasks?: CaskPlan[];
+  homebrewAction?: "unsupported-brew" | PackagePlan[];
+  /** Only these packages were omitted from an otherwise admitted group. */
+  deferredPackages?: PackagePlan[];
   /** Independent of cleanup failure; never infer cancellation from exit status. */
   cancelled?: boolean;
   status: number | null;
@@ -79,6 +84,7 @@ export type CommandFailure = {
 };
 
 export type CommandOptions = {
+  approvedPackages?: ApprovedPackage[];
   collectOutputTail?: boolean;
   signal?: AbortSignal;
   /** Zero disables the deadline. Generic commands have no default deadline. */
@@ -384,7 +390,7 @@ export async function runBrewCommand(
       return result;
     };
     let argv = args;
-    let deferredCasks: CaskPlan[] | undefined;
+    let deferredPackages: PackagePlan[] | undefined;
     if (!read) {
       const stopped = { success: false, status: null, output: "", stdout: "", stderr: "" };
       const version = await probe(["--version"]);
@@ -398,25 +404,39 @@ export async function runBrewCommand(
           cask ? (operation === "upgrade" && args[2] === "--greedy" ? 3 : 2) : 1
         );
         if (!tokens.length || !tokens.every(isValidHomebrewToken)) return stopped;
-        if (cask) {
-          const info = await probe(["info", "--json=v2", "--cask", ...tokens]);
-          if (!info.success) return { ...info, output: "", stdout: "" };
-          const plans = await preflight.run(() =>
-            planCasks(operation, tokens, info.stdout ?? "", join(configuration.prefix, "Caskroom"))
+        const kind = cask ? "--cask" : "--formula";
+        const approved = options.approvedPackages ?? [];
+        const inspect = (subset: string[], stdout: string) =>
+          preflight.run(() =>
+            planPackages(
+              cask,
+              approved,
+              operation,
+              subset,
+              stdout,
+              join(configuration.prefix, "Caskroom")
+            )
           );
-          const deferred = plans.filter((plan) => plan.reason);
-          if (deferred.length === plans.length) return { ...stopped, homebrewAction: plans };
-          if (deferred.length) {
-            deferredCasks = deferred;
-            argv = [
-              ...args.slice(0, args.length - tokens.length),
-              ...plans.filter((plan) => !plan.reason).map((plan) => plan.token)
-            ];
+        const readInfo = (subset: string[]) => probe(["info", "--json=v2", kind, ...subset]);
+        const info = await readInfo(tokens);
+        let plans: PackagePlan[] = [];
+        if (info.success) plans = await inspect(tokens, info.stdout ?? "");
+        else if (info.failure || tokens.length === 1) return { ...info, output: "", stdout: "" };
+        else {
+          // Only retry reads. One missing recipe can fail an entire info request.
+          for (const token of tokens) {
+            const single = await readInfo([token]);
+            if (single.failure) return { ...single, output: "", stdout: "" };
+            plans.push(...(await inspect([token], single.success ? (single.stdout ?? "") : "")));
           }
-        } else {
-          // Prevent an absent or renamed formula resolving to a same-name cask.
-          argv = [operation, "--formula", ...tokens];
         }
+        const deferred = plans.filter((plan) => plan.reason);
+        if (deferred.length === plans.length) return { ...stopped, homebrewAction: plans };
+        if (deferred.length) deferredPackages = deferred;
+        argv = [
+          ...(cask ? args.slice(0, args.length - tokens.length) : [operation, kind]),
+          ...plans.filter((plan) => !plan.reason).map((plan) => plan.token)
+        ];
       } else if (args.length !== 1 || (operation !== "cleanup" && operation !== "update"))
         return stopped;
     }
@@ -434,7 +454,7 @@ export async function runBrewCommand(
       },
       cleanupBudget
     );
-    return deferredCasks ? { ...result, deferredCasks } : result;
+    return deferredPackages ? { ...result, deferredPackages } : result;
   } catch (error) {
     if (error instanceof PreflightInterrupted) return error.result();
     throw error;

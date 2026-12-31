@@ -84,7 +84,12 @@ export type HomebrewOperationsLock = Pick<
   "isCommandActive" | "reserveCommand"
 >;
 
+export type HomebrewAttempt = {
+  admitted: boolean;
+  reason?: import("./homebrewMutationPolicy").HomebrewManualReason;
+};
 type HomebrewItemUpdateOptions = {
+  attempt?: HomebrewAttempt;
   profileStatsEvent?: ProfileStatsEvent;
   appUpdateAppID?: string;
   requiredRemoteVersion?: VersionValue;
@@ -93,7 +98,7 @@ type HomebrewItemUpdateOptions = {
 
 type HomebrewUpdateQueueEntry = Pick<
   HomebrewItemUpdateOptions,
-  "profileStatsEvent" | "appUpdateAppID" | "requiredRemoteVersion"
+  "profileStatsEvent" | "appUpdateAppID" | "requiredRemoteVersion" | "attempt"
 > &
   Required<Pick<HomebrewItemUpdateOptions, "requireOutdated">> & {
     item: HomebrewManagedItem;
@@ -104,6 +109,26 @@ type HomebrewUpdateQueueEntry = Pick<
 // Command results never enter the shared/renderer operation-failure contract.
 export type PendingOperationFailure = Pick<OperationFailure, "entityID" | "operation"> &
   Partial<Pick<OperationFailure, "reason">> & { result: CommandResult };
+
+function captureAttempt(
+  attempt: HomebrewAttempt | undefined,
+  item: HomebrewManagedItem,
+  result: CommandResult,
+  completed: Set<string>,
+  unchanged: Set<string>
+) {
+  if (!attempt) return;
+  const plans = result.homebrewAction ?? result.deferredPackages;
+  attempt.reason =
+    plans === "unsupported-brew"
+      ? plans
+      : plans?.find((plan) => plan.token === homebrewCommandToken(item))?.reason;
+  attempt.admitted =
+    !attempt.reason &&
+    !result.homebrewAction &&
+    !unchanged.has(item.id) &&
+    (result.success || completed.has(item.id));
+}
 
 const TRANSIENT_HOMEBREW_FAILURE_MS = 4000;
 const successfulUpdateHoldMs = 2000;
@@ -194,12 +219,12 @@ export class HomebrewOperationsService {
     this.homebrewDiscoverFailureClearTimers.clear();
   }
 
-  async performHomebrewUpdate(itemID: string): Promise<void> {
+  async performHomebrewUpdate(itemID: string, attempt?: HomebrewAttempt): Promise<void> {
     const item = this.state.homebrewItems.find((candidate) => candidate.id === itemID);
     if (!item?.isOutdated || item.pinned || item.isSelf || !homebrewCommandToken(item)) {
       return;
     }
-    await this.performHomebrewItemUpdate(item, { requireOutdated: true });
+    await this.performHomebrewItemUpdate(item, { requireOutdated: true, attempt });
   }
 
   async performHomebrewItemUpdate(
@@ -239,6 +264,7 @@ export class HomebrewOperationsService {
     return new Promise<void>((resolve, reject) => {
       this.homebrewUpdateQueue.push({
         item,
+        attempt: options.attempt,
         profileStatsEvent: options.profileStatsEvent,
         appUpdateAppID: options.appUpdateAppID,
         requiredRemoteVersion: options.requiredRemoteVersion,
@@ -252,7 +278,8 @@ export class HomebrewOperationsService {
 
   private async runHomebrewItemUpdate(
     item: HomebrewManagedItem,
-    profileStatsEvent?: ProfileStatsEvent
+    profileStatsEvent?: ProfileStatsEvent,
+    attempt?: HomebrewAttempt
   ): Promise<void> {
     const itemID = item.id;
     const command =
@@ -265,16 +292,20 @@ export class HomebrewOperationsService {
     const affectedKindByID = new Map([[itemID, item.kind]]);
     const completedItemIDs = new Set<string>();
     const unchangedItemIDs = new Set<string>();
-    const commandResult = await this.runBrewWithResultEvents(command, (event) => {
-      this.applyHomebrewProgressEvent(
-        event,
-        parser,
-        affectedByToken,
-        affectedKindByID,
-        completedItemIDs,
-        unchangedItemIDs
-      );
-    });
+    const commandResult = await this.runBrewWithResultEvents(
+      command,
+      (event) => {
+        this.applyHomebrewProgressEvent(
+          event,
+          parser,
+          affectedByToken,
+          affectedKindByID,
+          completedItemIDs,
+          unchangedItemIDs
+        );
+      },
+      [item]
+    );
     this.applyHomebrewResultOutput(
       commandResult,
       command,
@@ -284,6 +315,7 @@ export class HomebrewOperationsService {
       completedItemIDs,
       unchangedItemIDs
     );
+    captureAttempt(attempt, item, commandResult, completedItemIDs, unchangedItemIDs);
     if (
       await this.reconcileStoppedOperation(
         commandResult,
@@ -389,7 +421,8 @@ export class HomebrewOperationsService {
     if (itemsWithEvents.length === 1 && firstItemWithEvent) {
       await this.runHomebrewItemUpdate(
         firstItemWithEvent.item,
-        firstItemWithEvent.entry.profileStatsEvent
+        firstItemWithEvent.entry.profileStatsEvent,
+        firstItemWithEvent.entry.attempt
       );
       return;
     }
@@ -422,16 +455,20 @@ export class HomebrewOperationsService {
     let failedResult: CommandResult | undefined;
     let failedCommand: string[] = [];
     for (const command of sequence) {
-      const commandResult = await this.runBrewWithResultEvents(command, (event) => {
-        this.applyHomebrewProgressEvent(
-          event,
-          parser,
-          affectedByToken,
-          affectedKindByID,
-          completedItemIDs,
-          unchangedItemIDs
-        );
-      });
+      const commandResult = await this.runBrewWithResultEvents(
+        command,
+        (event) => {
+          this.applyHomebrewProgressEvent(
+            event,
+            parser,
+            affectedByToken,
+            affectedKindByID,
+            completedItemIDs,
+            unchangedItemIDs
+          );
+        },
+        affected
+      );
       this.applyHomebrewResultOutput(
         commandResult,
         command,
@@ -441,6 +478,9 @@ export class HomebrewOperationsService {
         completedItemIDs,
         unchangedItemIDs
       );
+      for (const { item, entry } of itemsWithEvents)
+        if (item.kind === homebrewUpgradeKindForCommand(command))
+          captureAttempt(entry.attempt, item, commandResult, completedItemIDs, unchangedItemIDs);
       if (
         await this.reconcileStoppedOperation(
           commandResult,
@@ -614,16 +654,20 @@ export class HomebrewOperationsService {
       for (const command of sequence) {
         let commandResult: CommandResult;
         try {
-          commandResult = await this.runBrewWithResultEvents(command, (event) => {
-            this.applyHomebrewProgressEvent(
-              event,
-              parser,
-              affectedByToken,
-              affectedKindByID,
-              completedItemIDs,
-              unchangedItemIDs
-            );
-          });
+          commandResult = await this.runBrewWithResultEvents(
+            command,
+            (event) => {
+              this.applyHomebrewProgressEvent(
+                event,
+                parser,
+                affectedByToken,
+                affectedKindByID,
+                completedItemIDs,
+                unchangedItemIDs
+              );
+            },
+            affected
+          );
         } catch (error) {
           // A runner may reject after earlier groups or streamed completions.
           // Reconcile those through the same outcome path as a nonzero exit;
@@ -870,7 +914,7 @@ export class HomebrewOperationsService {
             outcome
           );
         };
-        const commandResult = await this.runBrewWithResultEvents(command, applyInstallEvent);
+        const commandResult = await this.runBrewWithResultEvents(command, applyInstallEvent, item);
         // Streamed evidence survives output truncation; returned output also covers
         // runners that do not stream every line. Replaying evidence is idempotent.
         for (const line of commandResult.output.split(outputLineBreak)) {
@@ -994,7 +1038,8 @@ export class HomebrewOperationsService {
     try {
       const result = await this.runBrewWithResultEvents(
         ["uninstall", "--cask", homebrewCommandToken(item)!],
-        () => undefined
+        () => undefined,
+        [item]
       );
       if (await this.reconcileStoppedOperation(result, [itemID])) return;
       this.patch({
@@ -1093,7 +1138,8 @@ export class HomebrewOperationsService {
 
   async runBrewWithResultEvents(
     command: string[],
-    onEvent: (event: HomebrewMaintenanceRunEvent) => void
+    onEvent: (event: HomebrewMaintenanceRunEvent) => void,
+    approved?: HomebrewManagedItem[] | HomebrewCaskDiscoveryItem
   ): Promise<CommandResult> {
     const started: HomebrewMaintenanceRunEvent = { type: "commandStarted", command };
     this.emitHomebrewCommand(started);
@@ -1126,7 +1172,31 @@ export class HomebrewOperationsService {
     };
     let result: CommandResult;
     try {
-      result = await this.runBrewCommand(command, onLine);
+      if (!tracked) result = await this.runBrewCommand(command, onLine);
+      else {
+        const approvedPackages = Array.isArray(approved)
+          ? approved
+              .filter(
+                (item) =>
+                  item.kind === kind &&
+                  !item.pinned &&
+                  !item.unverifiedPinObservation &&
+                  !item.isSelf &&
+                  homebrewCommandToken(item)
+              )
+              .map((item) => ({
+                token: homebrewCommandToken(item)!,
+                installed:
+                  item.receiptVersion ??
+                  (item.packageInstalledVersion ?? item.installedVersion).raw,
+                target: item.caskMetadata?.recipeVersion ?? item.latestVersion?.raw,
+                checksum: item.caskMetadata?.recipeChecksum ?? item.recipeChecksum
+              }))
+          : approved
+            ? [{ token: approved.token, target: approved.version.raw }]
+            : [];
+        result = await this.runBrewCommand(command, onLine, { approvedPackages });
+      }
     } finally {
       if (operation && this.activeOperation?.id === operation.id)
         this.patch({ homebrewOperation: { ...operation, phase: "reconciling" } });
@@ -1291,11 +1361,11 @@ export class HomebrewOperationsService {
     }
     // A mixed group only ran the admitted subset. Exclude deferred targets
     // even when an admitted package mentioned their names in progress output.
-    if (result.deferredCasks) {
+    if (result.deferredPackages) {
       for (const item of this.state.homebrewItems) {
         if (
-          item.kind !== "cask" ||
-          !result.deferredCasks.some((plan) => plan.token === homebrewCommandToken(item))
+          item.kind !== homebrewUpgradeKindForCommand(command) ||
+          !result.deferredPackages.some((plan) => plan.token === homebrewCommandToken(item))
         )
           continue;
         completedItemIDs.delete(item.id);
@@ -1366,6 +1436,14 @@ export class HomebrewOperationsService {
       item.pinned ||
       item.isSelf ||
       !homebrewCommandToken(item) ||
+      (item.receiptVersion ?? item.packageInstalledVersion?.raw ?? item.installedVersion.raw) !==
+        (entry.item.receiptVersion ??
+          entry.item.packageInstalledVersion?.raw ??
+          entry.item.installedVersion.raw) ||
+      item.latestVersion?.raw !== entry.item.latestVersion?.raw ||
+      item.caskMetadata?.recipeVersion !== entry.item.caskMetadata?.recipeVersion ||
+      (item.caskMetadata?.recipeChecksum ?? item.recipeChecksum) !==
+        (entry.item.caskMetadata?.recipeChecksum ?? entry.item.recipeChecksum) ||
       homebrewItemIdentity(item) !== homebrewItemIdentity(entry.item)
     )
       return false;

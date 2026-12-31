@@ -68,7 +68,7 @@ export class HomebrewSteps {
   }
 
   plan(state: BaselineSnapshot, args: string[], result: CommandResult) {
-    const plans = result.homebrewAction ?? result.deferredCasks;
+    const plans = result.homebrewAction ?? result.deferredPackages;
     if (!plans || !["upgrade", "install", "uninstall"].includes(args[0]!)) return;
     const operation =
       args[0] === "upgrade" ? "update" : args[0] === "install" ? "install" : "uninstall";

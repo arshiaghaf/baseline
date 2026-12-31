@@ -81,6 +81,8 @@ export type HomebrewLookupResult = {
 };
 
 type HomebrewCatalogueEntry = {
+  recipeVersion?: string;
+  recipeChecksum?: string;
   token: string;
   version: VersionValue;
   homepageURL?: string;
@@ -227,6 +229,8 @@ export type ProfileStats = {
 export const profileStatsSignatureVersion = 2;
 
 export type HomebrewManagedItem = {
+  receiptVersion?: string;
+  recipeChecksum?: string;
   id: string;
   token: string;
   // Keep the stable short-token ID for saved preferences; route using verified identity.
@@ -354,7 +358,7 @@ export type HomebrewStep = {
   itemID: string;
   name: string;
   operation: "install" | "update" | "uninstall";
-  reason: "administrator" | "unverified-cask" | "unsupported-brew";
+  reason: "administrator" | "unverified-cask" | "unsupported-brew" | "unverified-package";
   action?: "app" | "website" | "listing";
   discrepancy?: boolean;
 };

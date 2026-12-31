@@ -247,6 +247,18 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
     this.runBrewCommand = async (...args) => {
       const generation = this.mutationGeneration;
       const before = this.state;
+      if (args[0][0] === "install" && args[2]?.approvedPackages) {
+        const cask = args[0][1] === "--cask";
+        const index = cask
+          ? this.refreshComputation.caskIndex
+          : this.refreshComputation.formulaIndex;
+        args[2].approvedPackages = args[2].approvedPackages.flatMap(({ token, target }) => {
+          const entry = index.byToken[token];
+          return entry?.token === token && entry.version.raw === target && !token.includes("/")
+            ? [{ token, target: entry.recipeVersion ?? target, checksum: entry.recipeChecksum }]
+            : [];
+        });
+      }
       const result = { ...(await runBrew(...args)) };
       if (
         !commandWasCancelled(result) &&
@@ -1267,9 +1279,12 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
     await this.openAppBundle(app.bundlePath);
   }
 
-  async performHomebrewUpdate(itemID: string): Promise<void> {
+  async performHomebrewUpdate(
+    itemID: string,
+    attempt?: import("./homebrewOperationsService").HomebrewAttempt
+  ): Promise<void> {
     this.beginUserMutation();
-    await this.homebrewOperations.performHomebrewUpdate(itemID);
+    await this.homebrewOperations.performHomebrewUpdate(itemID, attempt);
   }
 
   async performHomebrewUpdateAll(itemIDs?: string[]): Promise<void> {

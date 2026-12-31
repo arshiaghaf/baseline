@@ -523,20 +523,18 @@ export class CLIService {
             // Existing store revalidates membership, canonical identity, pins and locks
             // immediately before the command, and reconciles before it resolves.
             const previousMaintenance = maintenanceEvidence(snapshot);
-            await this.store.performHomebrewUpdate(target.id.slice(5));
+            const attempt: import("./homebrewOperationsService").HomebrewAttempt = {
+              admitted: false
+            };
+            await this.store.performHomebrewUpdate(target.id.slice(5), attempt);
             const after = this.store.getSnapshot();
-            const step = after.homebrewSteps?.find(
-              (step) =>
-                step.operation === "update" &&
-                "brew:" + step.itemID === target.id &&
-                !snapshot.homebrewSteps?.some((old) => old.id === step.id)
-            );
-            if (step) {
+            const reason = attempt.reason;
+            if (reason) {
               op.results.push({
                 id: target.id,
                 status: "requires-user-action",
                 message:
-                  step.reason === "unsupported-brew"
+                  reason === "unsupported-brew"
                     ? "Use Homebrew 7.0.7 or newer, then run baseline check. No package update was started."
                     : "No package update was started. Review this item in Baseline or use the developer’s updater, then run baseline check. Homebrew tracks its receipt separately."
               });
@@ -563,6 +561,7 @@ export class CLIService {
               continue;
             }
             const verified =
+              attempt.admitted &&
               !failure &&
               after.homebrewCheckStatus === "complete" &&
               item &&

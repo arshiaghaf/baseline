@@ -17,7 +17,7 @@ export const cliHelp = `Usage: baseline <command> [options]
 
 Options:
   --json                     One versioned JSON response on stdout
-  --interactive              Allow cask authorization and open app handoffs
+  --interactive              Attempt cask updates and allow graphical handoffs
   --expect-plan <id>         Apply only if a dry-run plan still matches
   --operation-id <uuid>      Reuse an identical request in this app session
   --no-wait                  Return as soon as check/update is accepted

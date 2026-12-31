@@ -649,7 +649,8 @@ describe("HomebrewOperationsService", () => {
       expect(h.lock.activeCommandCount).toBe(1);
       expect(h.runCommand).toHaveBeenCalledExactlyOnceWith(
         ["upgrade", "example"],
-        expect.any(Function)
+        expect.any(Function),
+        expect.objectContaining({ approvedPackages: expect.any(Array) })
       );
       releaseRefresh();
       expect((await Promise.allSettled(pending)).map((result) => result.status)).toEqual([
@@ -1022,7 +1023,11 @@ describe("HomebrewOperationsService", () => {
       finish({ success: true, status: 0, output: "" });
       await pending;
     }
-    expect(h.runCommand).toHaveBeenCalledWith(["upgrade", "example"], expect.any(Function));
+    expect(h.runCommand).toHaveBeenCalledWith(
+      ["upgrade", "example"],
+      expect.any(Function),
+      expect.objectContaining({ approvedPackages: expect.any(Array) })
+    );
     expect(h.state.homebrewUpdatedPendingRefreshItemIDs).toEqual(["formula:example"]);
     expect(h.stats).toHaveBeenCalledTimes(1);
     expect(h.refresh).toHaveBeenCalledTimes(1);

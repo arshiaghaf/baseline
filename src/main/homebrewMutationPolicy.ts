@@ -6,7 +6,14 @@ import { lstat, open, readdir } from "node:fs/promises";
 import path from "node:path";
 import { isValidHomebrewToken } from "../shared/security";
 
-export type HomebrewManualReason = "unsupported-brew" | "administrator" | "unverified-cask";
+export type ApprovedPackage = {
+  token: string;
+  installed?: string;
+  target?: string;
+  checksum?: string;
+};
+export type HomebrewManualReason =
+  "unverified-package" | "unsupported-brew" | "administrator" | "unverified-cask";
 
 export function supportsNoSudo(stdout: string): boolean {
   // Homebrew cmd/--version.sh permits core, cask or both, in that order.
@@ -126,42 +133,82 @@ async function installedReason(
   return undefined;
 }
 
-export type CaskPlan = { token: string; reason?: HomebrewManualReason };
+export type PackagePlan = { token: string; reason?: HomebrewManualReason };
 
-export async function planCasks(
+export async function planPackages(
+  cask: boolean,
+  approved: ApprovedPackage[],
   operation: string,
   tokens: string[],
   stdout: string,
   room: string
-): Promise<CaskPlan[]> {
+): Promise<PackagePlan[]> {
   let rows: unknown;
   try {
-    rows = JSON.parse(stdout).casks;
+    rows = JSON.parse(stdout)[cask ? "casks" : "formulae"];
   } catch {
     /* inconclusive metadata */
   }
-  const invalid = tokens.map((token) => ({ token, reason: "unverified-cask" as const }));
-  if (
-    !Array.isArray(rows) ||
-    rows.length !== tokens.length ||
-    new Set(tokens).size !== tokens.length
-  )
-    return invalid;
-  const plans: CaskPlan[] = [];
+  const invalid = (token: string): PackagePlan => ({
+    token,
+    reason: cask ? "unverified-cask" : "unverified-package"
+  });
+  if (!Array.isArray(rows) || new Set(tokens).size !== tokens.length) return tokens.map(invalid);
+  const plans: PackagePlan[] = [];
   for (const token of tokens) {
     const parts = token.split("/");
     const name = parts.at(-1)!;
-    const tap = parts.length === 3 ? parts.slice(0, 2).join("/") : "homebrew/cask";
-    const matches = rows.filter(
-      (row) =>
-        record(row) &&
-        row.token === name &&
+    const official = cask ? "homebrew/cask" : "homebrew/core";
+    const tap = parts.length === 3 ? parts.slice(0, 2).join("/") : official;
+    const matches = rows.filter((row) => {
+      if (!record(row)) return false;
+      const full = cask ? row.full_token : row.full_name;
+      return (
+        (cask ? row.token : row.name) === name &&
         row.tap === tap &&
-        (row.full_token === tap + "/" + name ||
-          (tap === "homebrew/cask" && row.full_token === name))
-    );
-    if (!isValidHomebrewToken(token) || matches.length !== 1) return invalid;
-    const row = matches[0]!;
+        (full === tap + "/" + name || (tap === official && full === name))
+      );
+    });
+    const row = matches[0];
+    const approvals = approved.filter((item) => item.token === token);
+    const approval = approvals[0];
+    if (
+      !isValidHomebrewToken(token) ||
+      matches.length !== 1 ||
+      !approval ||
+      approvals.length !== 1 ||
+      row.pinned !== false ||
+      (approval.checksum && row.ruby_source_checksum?.sha256 !== approval.checksum) ||
+      (operation === "install" ? approval.installed !== undefined : !approval.installed)
+    ) {
+      plans.push(invalid(token));
+      continue;
+    }
+    if (!cask) {
+      const revision = row.revision;
+      const stable = row.versions?.stable;
+      const target =
+        typeof stable === "string" && stable && Number.isSafeInteger(revision) && revision >= 0
+          ? stable + (revision ? "_" + revision : "")
+          : undefined;
+      const installed = row.installed;
+      const valid =
+        target &&
+        target === approval.target &&
+        Array.isArray(installed) &&
+        (operation === "install"
+          ? installed.length === 0
+          : installed.length === 1 && installed[0]?.version === approval.installed);
+      plans.push(valid ? { token } : invalid(token));
+      continue;
+    }
+    if (
+      (operation !== "uninstall" && (!approval.target || row.version !== approval.target)) ||
+      (operation === "install" ? row.installed !== null : row.installed !== approval.installed)
+    ) {
+      plans.push(invalid(token));
+      continue;
+    }
     let reason: HomebrewManualReason | undefined;
     if (operation !== "uninstall") {
       reason = artifactsReason(row.artifacts);
@@ -180,13 +227,6 @@ export async function planCasks(
       )
         reason = "unverified-cask";
     }
-    if (
-      row.pinned !== false ||
-      (operation === "install"
-        ? row.installed !== null
-        : typeof row.installed !== "string" || !row.installed)
-    )
-      return invalid;
     if (operation !== "install" && !reason) {
       try {
         reason = await installedReason(room, name, tap, row.installed);

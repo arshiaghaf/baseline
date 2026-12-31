@@ -100,13 +100,27 @@ function fixture() {
       snapshot.lastRefreshDate = new Date(time).toISOString();
     }),
     performCLIAppHandoff: vi.fn(async () => undefined),
-    performHomebrewUpdate: vi.fn(async (id: string) => {
-      const target = snapshot.homebrewItems.find((i) => i.id === id)!;
-      target.installedVersion = version("2");
-      target.isOutdated = false;
-    })
+    performHomebrewUpdate: vi.fn(
+      async (
+        id: string
+      ): Promise<void | import("../src/main/homebrewOperationsService").HomebrewAttempt> => {
+        const target = snapshot.homebrewItems.find((i) => i.id === id)!;
+        target.installedVersion = version("2");
+        target.isOutdated = false;
+      }
+    )
   };
-  const service = new CLIService(store, "1.0.0", () => time);
+  const service = new CLIService(
+    {
+      ...store,
+      performHomebrewUpdate: async (id, attempt) => {
+        const result: unknown = await store.performHomebrewUpdate(id);
+        if (attempt) Object.assign(attempt, result ?? { admitted: true });
+      }
+    },
+    "1.0.0",
+    () => time
+  );
   return {
     service,
     snapshot,
@@ -485,15 +499,11 @@ describe("shared backend operations", () => {
     const f = fixture();
     await check(f);
     f.store.performHomebrewUpdate.mockImplementation(async (id) => {
-      f.snapshot.homebrewSteps = [
-        {
-          id: "attempt",
-          operation: "update",
-          itemID: id,
-          reason: "unsupported-brew",
-          name: "Fixture"
-        }
-      ];
+      // Another client updated the receipt. Reconciliation dropped the GUI step.
+      const item = f.snapshot.homebrewItems.find((item) => item.id === id)!;
+      item.installedVersion = version("2");
+      item.isOutdated = false;
+      return { admitted: false, reason: "unsupported-brew" };
     });
     const operation = await finished(
       f.service,

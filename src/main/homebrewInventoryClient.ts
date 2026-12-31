@@ -472,6 +472,12 @@ async function applyInstalledCaskMetadata(
     item.fullToken = candidate.fullToken;
     item.tap = candidate.tap;
     item.caskMetadata = entry;
+    if (
+      typeof raw.installed === "string" &&
+      raw.installed.includes(",") &&
+      displayVersion(raw.installed, "cask") === item.installedVersion.raw
+    )
+      item.receiptVersion = raw.installed;
     if (item.isOutdated) item.latestVersion = entry.version;
   }
   return verified;
@@ -536,6 +542,8 @@ function applyInstalledFormulaMetadata(
       continue;
     }
     item.formulaIdentity = identity;
+    if (typeof raw.ruby_source_checksum?.sha256 === "string")
+      item.recipeChecksum = raw.ruby_source_checksum.sha256;
     item.formulaIdentityVerified = true;
     item.fullToken = identity.fullName;
     item.tap = identity.tap;

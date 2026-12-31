@@ -37,7 +37,7 @@ describe.skipIf(existsSync("/etc/homebrew/brew.env"))(
       await chmod(executable.path, 0o755);
       await writeFile(
         path.join(directory, "Library/Homebrew/brew.sh"),
-        '#!/bin/bash\n[[ -z "${HOMEBREW_VERSION+x}" && "$HOMEBREW_NO_SUDO" == 1 && -z "${SUDO_ASKPASS+x}" && -z "${HOMEBREW_BASELINE_ASKPASS_SOCKET+x}" && -z "${HOMEBREW_BASELINE_ASKPASS_OPERATION+x}" && -z "${BASELINE_ASKPASS_SOCKET+x}" ]] || exit 31\nprintf "%s\\n" "$*" >> "$HOME/log"\ncase "$1" in\n--version) printf "%s" "$HOMEBREW_FIXTURE_VERSION";;\ninfo) printf "%s" "$HOMEBREW_FIXTURE_INFO";;\n*) printf "fixture completed";;\nesac\n'
+        '#!/bin/bash\n[[ -z "${HOMEBREW_VERSION+x}" && "$HOMEBREW_NO_SUDO" == 1 && -z "${SUDO_ASKPASS+x}" && -z "${HOMEBREW_BASELINE_ASKPASS_SOCKET+x}" && -z "${HOMEBREW_BASELINE_ASKPASS_OPERATION+x}" && -z "${BASELINE_ASKPASS_SOCKET+x}" ]] || exit 31\nprintf "%s\\n" "$*" >> "$HOME/log"\ncase "$1" in\n--version) printf "%s" "$HOMEBREW_FIXTURE_VERSION";;\ninfo) [[ -n "$HOMEBREW_FIXTURE_FAIL_BATCH" && "$#" -gt 4 ]] && exit 1; printf "%s" "$HOMEBREW_FIXTURE_INFO";;\n*) printf "fixture completed";;\nesac\n'
       );
       environment = {
         HOME: path.join(directory, "user"),
@@ -49,6 +49,7 @@ describe.skipIf(existsSync("/etc/homebrew/brew.env"))(
               token: "fixture",
               tap: "homebrew/cask",
               full_token: "fixture",
+              version: "2.0",
               installed: null,
               pinned: false,
               artifacts: [{ app: ["Fixture.app"] }]
@@ -74,7 +75,8 @@ describe.skipIf(existsSync("/etc/homebrew/brew.env"))(
       "clears inherited helper metadata for %j, including caller overlays",
       async (...args) => {
         const result = await runBrewCommand(args, undefined, {
-          env: environment
+          env: environment,
+          approvedPackages: [{ token: "fixture", target: "2.0" }]
         });
         expect(result.success).toBe(true);
         expect(result.output).toBe(
@@ -105,7 +107,18 @@ describe.skipIf(existsSync("/etc/homebrew/brew.env"))(
     });
     const log = async () =>
       (await readFile(path.join(directory, "user/log"), "utf8")).trim().split("\n");
-    const run = (...args: string[]) => runBrewCommand(args, undefined, { env: environment });
+    const run = (...args: string[]) =>
+      runBrewCommand(args, undefined, {
+        env: environment,
+        approvedPackages: args
+          .slice(1)
+          .filter((token) => !token.startsWith("-"))
+          .map((token) => ({
+            token,
+            target: "2.0",
+            installed: args[0] === "install" ? undefined : "1.0"
+          }))
+      });
     it("rejects a version assigned by brew.env", async () => {
       await writeFile(configuration, "HOMEBREW_VERSION=7.0.7\n");
       expect((await run("update")).failure?.kind).toBe("configuration-blocked");
@@ -145,8 +158,26 @@ describe.skipIf(existsSync("/etc/homebrew/brew.env"))(
       async (op) => {
         await writeFile(configuration, "HOMEBREW_NO_SUDO=1\n");
         const formula = op === "install" || op === "upgrade";
+        if (formula)
+          environment.HOMEBREW_FIXTURE_INFO = JSON.stringify({
+            formulae: [
+              {
+                name: "fixture",
+                full_name: "fixture",
+                tap: "homebrew/core",
+                installed: op === "install" ? [] : [{ version: "1.0" }],
+                pinned: false,
+                revision: 0,
+                versions: { stable: "2.0" }
+              }
+            ]
+          });
         expect((await run(op, ...(formula ? ["fixture"] : []))).success).toBe(true);
-        expect(await log()).toEqual(["--version", formula ? op + " --formula fixture" : op]);
+        expect(await log()).toEqual([
+          "--version",
+          ...(formula ? ["info --json=v2 --formula fixture"] : []),
+          formula ? op + " --formula fixture" : op
+        ]);
       }
     );
     const app = { app: ["Fixture.app"] };
@@ -157,6 +188,7 @@ describe.skipIf(existsSync("/etc/homebrew/brew.env"))(
             token: "fixture",
             tap: "homebrew/cask",
             full_token: "fixture",
+            version: "2.0",
             installed,
             pinned: false,
             artifacts,
@@ -211,6 +243,82 @@ describe.skipIf(existsSync("/etc/homebrew/brew.env"))(
       }
       expect(await log()).toEqual(["--version", "info --json=v2 --cask fixture"]);
     });
+    it.each(["pinned", "missing", "failed aggregate"])(
+      "isolates %s in a mixed batch",
+      async (scenario) => {
+        await installed([app]);
+        info("1.0", [app]);
+        const parsed = JSON.parse(environment.HOMEBREW_FIXTURE_INFO!);
+        if (scenario === "pinned")
+          parsed.casks.push({
+            ...parsed.casks[0],
+            token: "manual",
+            full_token: "manual",
+            pinned: true
+          });
+        if (scenario === "failed aggregate") environment.HOMEBREW_FIXTURE_FAIL_BATCH = "1";
+        environment.HOMEBREW_FIXTURE_INFO = JSON.stringify(parsed);
+        expect(await run("upgrade", "--cask", "--greedy", "fixture", "manual")).toMatchObject({
+          success: true,
+          deferredPackages: [{ token: "manual" }]
+        });
+        expect((await log()).filter((line) => line.startsWith("upgrade"))).toEqual([
+          "upgrade --cask --greedy fixture"
+        ]);
+      }
+    );
+    it.each(["receipt", "target", "both", "checksum", "pin", "tap"])(
+      "refuses changed %s for both providers",
+      async (scenario) => {
+        await installed([app]);
+        const observed = ["receipt", "both"].includes(scenario) ? "3.0" : "1.0";
+        const target = ["target", "both"].includes(scenario) ? "4.0" : "2.0";
+        const common = {
+          pinned: scenario === "pin",
+          ruby_source_checksum: { sha256: scenario === "checksum" ? "replaced" : "approved" }
+        };
+        environment.HOMEBREW_FIXTURE_INFO = JSON.stringify({
+          casks: [
+            {
+              ...common,
+              token: "fixture",
+              full_token: "fixture",
+              tap: scenario === "tap" ? "other/tap" : "homebrew/cask",
+              installed: observed,
+              version: target,
+              artifacts: [app]
+            }
+          ],
+          formulae: [
+            {
+              ...common,
+              name: "fixture",
+              full_name: "fixture",
+              tap: scenario === "tap" ? "other/tap" : "homebrew/core",
+              installed: [{ version: observed }],
+              revision: 0,
+              versions: { stable: target }
+            }
+          ]
+        });
+        for (const args of [
+          ["upgrade", "fixture"],
+          ["upgrade", "--cask", "fixture"]
+        ]) {
+          expect(
+            (
+              await runBrewCommand(args, undefined, {
+                env: environment,
+                approvedPackages: [
+                  { token: "fixture", installed: "1.0", target: "2.0", checksum: "approved" }
+                ]
+              })
+            ).homebrewAction
+          ).toBeTruthy();
+        }
+        expect((await log()).some((line) => line.startsWith("upgrade"))).toBe(false);
+      }
+    );
     it("runs only the verified app in a mixed cask batch", async () => {
       await installed([app]);
       info("1.0", [app]);
@@ -223,7 +331,7 @@ describe.skipIf(existsSync("/etc/homebrew/brew.env"))(
       });
       expect(await run("upgrade", "--cask", "--greedy", "fixture", "manual")).toMatchObject({
         success: true,
-        deferredCasks: [{ token: "manual", reason: "administrator" }]
+        deferredPackages: [{ token: "manual", reason: "administrator" }]
       });
       expect(await log()).toEqual([
         "--version",

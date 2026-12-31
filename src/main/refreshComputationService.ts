@@ -141,6 +141,10 @@ export class RefreshComputationService {
     this.clients.appStore = client;
   }
 
+  get formulaIndex(): HomebrewFormulaIndex {
+    return this.latestFormulaIndex;
+  }
+
   get caskIndex(): HomebrewCaskIndex {
     return this.latestCaskIndex;
   }

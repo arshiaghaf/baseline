@@ -243,7 +243,8 @@ it.each([
           snapshot.lastRefreshDate = new Date().toISOString();
         },
         performCLIAppHandoff: async () => undefined,
-        performHomebrewUpdate: async () => {
+        performHomebrewUpdate: async (_id, attempt) => {
+          if (attempt) attempt.admitted = true;
           updates++;
           // Leave a window for an early stderr EPIPE; observation must continue.
           await new Promise((resolve) => setTimeout(resolve, 30));

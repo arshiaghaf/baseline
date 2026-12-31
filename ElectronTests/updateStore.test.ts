@@ -234,7 +234,7 @@ describe("Homebrew graphical routing", () => {
         success: true,
         status: 0,
         output: "",
-        deferredCasks:
+        deferredPackages:
           args[0] === "upgrade" ? [{ token: item.token, reason: "administrator" }] : undefined
       })
     });
@@ -3859,7 +3859,8 @@ describe("update store helpers", () => {
     expect(runBrewCommand).toHaveBeenCalledTimes(1);
     expect(runBrewCommand).toHaveBeenCalledWith(
       ["uninstall", "--cask", "notion"],
-      expect.any(Function)
+      expect.any(Function),
+      expect.objectContaining({ approvedPackages: expect.any(Array) })
     );
     expect(store.getSnapshot().refreshErrorMessage).toContain("Error: still running");
   });
@@ -5670,7 +5671,11 @@ describe("update store helpers", () => {
     const secondInstall = store.installHomebrewItem(item);
 
     expect(runBrewCommand).toHaveBeenCalledOnce();
-    expect(runBrewCommand).toHaveBeenCalledWith(["install", "ripgrep"], expect.any(Function));
+    expect(runBrewCommand).toHaveBeenCalledWith(
+      ["install", "ripgrep"],
+      expect.any(Function),
+      expect.objectContaining({ approvedPackages: expect.any(Array) })
+    );
 
     resolveCommand({ success: true, status: 0, output: "" });
     await Promise.all([firstInstall, secondInstall]);
@@ -7593,7 +7598,8 @@ describe("verified formula identity and Homebrew pins", () => {
     await store.performHomebrewUpdateAll();
     expect(runBrewCommand).toHaveBeenCalledWith(
       ["upgrade", "example/tools/new-tool", "failed-tool"],
-      expect.any(Function)
+      expect.any(Function),
+      expect.objectContaining({ approvedPackages: expect.any(Array) })
     );
     expect(store.getSnapshot().homebrewBatchFailedItemIDs).toContain(failed.id);
     expect(store.getSnapshot().homebrewBatchFailedItemIDs).not.toContain(renamed.id);
@@ -7657,7 +7663,8 @@ describe("verified formula identity and Homebrew pins", () => {
     await store.performHomebrewUpdate(item.id);
     expect(runBrewCommand).toHaveBeenCalledWith(
       ["upgrade", "example/tools/utility"],
-      expect.any(Function)
+      expect.any(Function),
+      expect.objectContaining({ approvedPackages: expect.any(Array) })
     );
     expect(store.getSnapshot().ignoredHomebrewItemIDs).toEqual([item.id]);
   });
