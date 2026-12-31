@@ -18,14 +18,15 @@ import { defaultPersistedSnapshot } from "../src/shared/domain";
 describe("main startup activation", () => {
   it.each([
     { outcome: "resolve", cli: false },
+    { outcome: "resolve", cli: false, packaged: true },
     { outcome: "reject", cli: false },
     { outcome: "resolve", cli: true, afterCLI: false },
     { outcome: "resolve", cli: true, afterCLI: true },
     { outcome: "unreadable", cli: false },
     { outcome: "unreadable", cli: true }
   ])(
-    "handles $outcome during startup with CLI background mode set to $cli",
-    async ({ outcome, cli, afterCLI }) => {
+    "handles $outcome with CLI background $cli and packaged $packaged",
+    async ({ outcome, cli, afterCLI, packaged = false }) => {
       let release!: () => void;
       let reject!: (error: Error) => void;
       const probe = new Promise<void>((yes, no) => {
@@ -38,7 +39,7 @@ describe("main startup activation", () => {
       });
       let startup: Promise<void> | undefined;
       const electronApp = Object.assign(new EventEmitter(), {
-        isPackaged: false,
+        isPackaged: packaged,
         quit: vi.fn(),
         requestSingleInstanceLock: () => true,
         getPath: () => "/fixture/profile",
@@ -164,7 +165,7 @@ describe("main startup activation", () => {
           })
         },
         "node:path": path,
-        "node:fs/promises": {},
+        "node:fs/promises": { realpath: async (value: string) => value },
         "node:url": { pathToFileURL },
         "../../build-support/electron-entrypoints.json": electronEntrypoints,
         "./appOpener": {},
@@ -222,7 +223,11 @@ describe("main startup activation", () => {
           return modules[name];
         },
         __dirname: "/fixture/main",
-        process: { env: {}, argv: cli ? ["--baseline-cli-background"] : [] },
+        process: {
+          env: {},
+          argv: cli ? ["--baseline-cli-background"] : [],
+          resourcesPath: "/fixture/Baseline.app/Contents/Resources"
+        },
         console: { error: errors },
         URL,
         MAIN_WINDOW_VITE_DEV_SERVER_URL: "https://example.test",
@@ -374,6 +379,35 @@ describe("main startup activation", () => {
         runInContext(`updateMenuPanelHeight(177,440,${opening})`, context);
         expect(replacement.isVisible()).toBe(true);
         expect(replacement.getBounds()).toEqual({ x: 170, y: 24, width: 440, height: 177 });
+        if (packaged) {
+          // Dismissal notifications can arrive after a new click starts its
+          // warm measurement while the panel is still hidden.
+          replacement.hide();
+          runInContext("toggleMenuWindow()", context);
+          replacement.emit("blur");
+          runInContext("updateMenuPanelHeight(180,440,menuOpening)", context);
+          expect(replacement.isVisible()).toBe(true);
+          expect(replacement.getBounds().height).toBe(180);
+          // Actual visible panel blur still dismisses it.
+          replacement.emit("blur");
+          expect(replacement.isVisible()).toBe(false);
+          runInContext("toggleMenuWindow()", context);
+          electronApp.emit("did-resign-active");
+          await vi.advanceTimersByTimeAsync(80);
+          expect(replacement.isVisible()).toBe(true);
+          expect(replacement.getBounds().height).toBe(72);
+          // The bounded fallback can grow normally, and application-level
+          // dismissal of a visible panel must also continue to work.
+          runInContext("updateMenuPanelHeight(181,440,menuOpening)", context);
+          electronApp.emit("did-resign-active");
+          expect(replacement.isVisible()).toBe(false);
+          // An explicit second click still cancels a pending opening.
+          runInContext("toggleMenuWindow(); toggleMenuWindow()", context);
+          await vi.advanceTimersByTimeAsync(80);
+          expect(replacement.isVisible()).toBe(false);
+          runInContext("toggleMenuWindow(); updateMenuPanelHeight(177,440,menuOpening)", context);
+          expect(replacement.isVisible()).toBe(true);
+        }
         runInContext("toggleMenuWindow()", context);
         workWidth = 350;
         runInContext(
@@ -411,7 +445,7 @@ describe("main startup activation", () => {
         expect(loads).toHaveLength(7);
         // Dev builds intentionally keep the panel open to permit inspection.
         recovered.emit("blur");
-        expect(recovered.isVisible()).toBe(true);
+        expect(recovered.isVisible()).toBe(!packaged);
         // A tray removed while loading must not let its late rejection close
         // the replacement created by the next tray or log a misleading error.
         runInContext("destroyTray()", context);

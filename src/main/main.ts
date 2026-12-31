@@ -701,7 +701,10 @@ function updateMenuPanelHeight(height: number, width: number, opening?: number):
 }
 
 function hideMenuWindowForNativeDismissal(): void {
-  if (!isDevelopment) {
+  // A previous hide can deliver its blur or app-deactivation event after
+  // another click starts warm-open measurement. Only dismiss a visible panel;
+  // explicit commands still cancel pending openings through hideMenuWindow.
+  if (!isDevelopment && menuWindow && !menuWindow.isDestroyed() && menuWindow.isVisible()) {
     hideMenuWindow();
   }
 }
