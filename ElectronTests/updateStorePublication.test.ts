@@ -236,7 +236,6 @@ describe("store snapshot publications", () => {
       isOutdated: true
     };
     let output!: (line: string) => void;
-    let waiting!: (promptID: string | undefined) => void;
     let started!: () => void;
     const commandStarted = new Promise<void>((resolve) => {
       started = resolve;
@@ -246,10 +245,9 @@ describe("store snapshot publications", () => {
       release = resolve;
     });
     const { store } = await makeStore({
-      runBrewCommand: async (command, onLine, options) => {
+      runBrewCommand: async (command, onLine) => {
         if (command[0] === "upgrade") {
           output = onLine!;
-          waiting = options!.adminOperation!.onWaitingChanged;
           started();
           await commandGate;
         }
@@ -329,19 +327,6 @@ describe("store snapshot publications", () => {
         applySnapshotProgress({ ...full, snapshotRevision: base }, events[2]!).needsResync
       ).toBe(true);
       expect(store.getSnapshot().homebrewBatchProgressByItemID[item.id]).toBe(1);
-
-      waiting("a".repeat(32));
-      expect(current.homebrewOperation?.phase).toBe("waiting");
-      expect(store.waitingAdminPrompt()).toEqual({
-        operationID: current.homebrewOperation!.id,
-        promptID: "a".repeat(32)
-      });
-      const waitingRevision = current.snapshotRevision;
-      waiting("a".repeat(32));
-      expect(current.snapshotRevision).toBe(waitingRevision);
-      waiting(undefined);
-      expect(current.homebrewOperation?.phase).toBe("running");
-      expect(store.waitingAdminPrompt()).toBeUndefined();
     } finally {
       vi.useRealTimers();
       release();

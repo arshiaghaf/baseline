@@ -25,7 +25,6 @@ type Store = Pick<
   UpdateStore,
   | "getSnapshot"
   | "hasActiveUpdateOperation"
-  | "isWaitingForAdmin"
   | "refreshToolStatus"
   | "refresh"
   | "performHomebrewUpdate"
@@ -393,8 +392,7 @@ export class CLIService {
   }
 
   private operationView(operation: CLIOperation): CLIOperation {
-    const waiting = !operation.finishedAt && this.store.isWaitingForAdmin();
-    return structuredClone({ ...operation, state: waiting ? "waiting-for-user" : operation.state });
+    return structuredClone(operation);
   }
 
   private async run(

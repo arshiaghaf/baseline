@@ -43,9 +43,8 @@ export function PermissionHelp({ recovery = false }: { recovery?: boolean }) {
         </p>
       )}
       <p>
-        <strong>Administrator authorization:</strong> some Homebrew installations and App Store
-        update tools separately need your Mac administrator password. This is different from App
-        Management. You can cancel and use the app’s own update route instead.
+        <strong>Administrator authorization:</strong> Baseline never asks for your Mac password. If
+        an update needs administrator access, use the app’s built-in updater or the App Store.
       </p>
       <p>
         Checking updates does not require Accessibility, Automation, or Full Disk Access. Additional

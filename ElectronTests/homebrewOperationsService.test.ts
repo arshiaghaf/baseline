@@ -649,8 +649,7 @@ describe("HomebrewOperationsService", () => {
       expect(h.lock.activeCommandCount).toBe(1);
       expect(h.runCommand).toHaveBeenCalledExactlyOnceWith(
         ["upgrade", "example"],
-        expect.any(Function),
-        expect.any(Object)
+        expect.any(Function)
       );
       releaseRefresh();
       expect((await Promise.allSettled(pending)).map((result) => result.status)).toEqual([
@@ -680,8 +679,8 @@ describe("HomebrewOperationsService", () => {
     ["single", true, true, true],
     ["queued", true, true, true]
   ] as const)(
-    "preserves only confirmed same-version %s completion on cancellation (complete:%s, save rejection:%s, helper fault:%s)",
-    async (scenario, completed, saveRejects, helperFault) => {
+    "preserves only confirmed same-version %s completion on cancellation (complete:%s, save rejection:%s, cleanup fault:%s)",
+    async (scenario, completed, saveRejects, cleanupFault) => {
       const item = formula({
         id: "cask:example",
         kind: "cask",
@@ -709,7 +708,7 @@ describe("HomebrewOperationsService", () => {
           status: 1,
           output: "",
           cancelled: true,
-          failure: helperFault ? { kind: "admin-helper", message: "fixture" } : undefined
+          failure: cleanupFault ? { kind: "cleanup", message: "fixture" } : undefined
         };
       });
       h.setState({ homebrewItems: [item] });
@@ -752,9 +751,7 @@ describe("HomebrewOperationsService", () => {
       expect(h.lock.activeCommandCount).toBe(0);
       if (saveRejects)
         expect(h.state.lastRefreshNoticeMessage).toContain("could not be saved to history");
-      if (helperFault)
-        expect(h.state.refreshErrorMessage).toContain("administrator password helper failed");
-      else expect(h.state.refreshErrorMessage).toBeUndefined();
+      expect(h.state.refreshErrorMessage).toBeUndefined();
     }
   );
 
@@ -764,8 +761,8 @@ describe("HomebrewOperationsService", () => {
     ["batch", true],
     ["queued", true]
   ] as const)(
-    "reconciles %s cancellation despite history persistence rejection (helper fault: %s)",
-    async (scenario, helperFault) => {
+    "reconciles %s cancellation despite history persistence rejection (cleanup fault: %s)",
+    async (scenario, cleanupFault) => {
       const h = harness(async (args) =>
         args.includes("--cask")
           ? {
@@ -773,7 +770,7 @@ describe("HomebrewOperationsService", () => {
               status: 1,
               output: "",
               cancelled: true,
-              failure: helperFault ? { kind: "admin-helper", message: "fixture" } : undefined
+              failure: cleanupFault ? { kind: "cleanup", message: "fixture" } : undefined
             }
           : { success: true, status: 0, output: "" }
       );
@@ -816,9 +813,7 @@ describe("HomebrewOperationsService", () => {
       expect(h.stats).toHaveBeenCalledOnce();
       expect(h.refresh).toHaveBeenCalledOnce();
       expect(h.state.lastRefreshNoticeMessage).toContain("could not be saved to history");
-      if (helperFault)
-        expect(h.state.refreshErrorMessage).toContain("administrator password helper failed");
-      else expect(h.state.refreshErrorMessage).toBeUndefined();
+      expect(h.state.refreshErrorMessage).toBeUndefined();
       expect(h.failure).not.toHaveBeenCalled();
       expect(h.failures).not.toHaveBeenCalled();
       expect(h.state.homebrewBatchFailedItemIDs).toEqual([]);
@@ -828,12 +823,11 @@ describe("HomebrewOperationsService", () => {
   );
 
   it.each(["formula", "cask"] as const)(
-    "limits %s waiting targets to the actual command kind when installed tokens collide",
+    "limits %s running targets to the actual command kind when installed tokens collide",
     async (kind) => {
-      const h = harness(async (_args, _line, options) => {
-        options?.adminOperation?.onWaitingChanged("a".repeat(32));
+      const h = harness(async () => {
         expect(h.state.homebrewOperation).toMatchObject({
-          phase: "waiting",
+          phase: "running",
           itemIDs: [`${kind}:example`],
           appIDs: kind === "cask" ? ["fixture-app"] : []
         });
@@ -915,25 +909,6 @@ describe("HomebrewOperationsService", () => {
     }
   );
 
-  it("retains an independent helper fault alongside reconciliation errors after cancellation", async () => {
-    const h = harness(async () => ({
-      success: false,
-      cancelled: true,
-      status: 1,
-      output: "",
-      failure: { kind: "admin-helper", message: "fixture helper failure" }
-    }));
-    h.refresh.mockImplementation(async () => {
-      h.setState({ refreshErrorMessage: "Inventory unavailable." });
-    });
-    await h.service.performHomebrewUpdate("formula:example");
-    expect(h.state.refreshErrorMessage).toContain("Inventory unavailable.");
-    expect(h.state.refreshErrorMessage).toContain("administrator password helper failed");
-    expect(h.failure).not.toHaveBeenCalled();
-    expect(h.state.homebrewOperation).toBeUndefined();
-    expect(h.lock.activeCommandCount).toBe(0);
-  });
-
   it.each(["single", "batch", "queued", "install", "uninstall"] as const)(
     "reconciles cancelled %s without failure UI/history while holding the reservation",
     async (scenario) => {
@@ -1001,26 +976,6 @@ describe("HomebrewOperationsService", () => {
     }
   );
 
-  it("publishes a recoverable waiting snapshot and ignores status after the command settles", async () => {
-    let notify: ((id: string | undefined) => void) | undefined;
-    const h = harness(async (_args, _line, options) => {
-      notify = options?.adminOperation?.onWaitingChanged;
-      notify?.("a".repeat(32));
-      expect(h.state.homebrewOperation).toMatchObject({
-        phase: "waiting",
-        waitingPromptID: "a".repeat(32),
-        itemIDs: ["formula:example"]
-      });
-      // getSnapshot uses a clone of this authoritative state; reopening does not
-      // depend on having observed the notification that established the wait.
-      expect(structuredClone(h.state).homebrewOperation?.waitingPromptID).toBe("a".repeat(32));
-      return { success: false, status: 1, output: "", cancelled: true };
-    });
-    await h.service.performHomebrewUpdate("formula:example");
-    notify?.("b".repeat(32));
-    expect(h.state.homebrewOperation).toBeUndefined();
-  });
-
   it("queues during refresh and verifies fresh installed identity before execution", async () => {
     const h = harness();
     h.lock.beginRefresh(1);
@@ -1067,11 +1022,7 @@ describe("HomebrewOperationsService", () => {
       finish({ success: true, status: 0, output: "" });
       await pending;
     }
-    expect(h.runCommand).toHaveBeenCalledWith(
-      ["upgrade", "example"],
-      expect.any(Function),
-      expect.objectContaining({ adminOperation: expect.any(Object) })
-    );
+    expect(h.runCommand).toHaveBeenCalledWith(["upgrade", "example"], expect.any(Function));
     expect(h.state.homebrewUpdatedPendingRefreshItemIDs).toEqual(["formula:example"]);
     expect(h.stats).toHaveBeenCalledTimes(1);
     expect(h.refresh).toHaveBeenCalledTimes(1);

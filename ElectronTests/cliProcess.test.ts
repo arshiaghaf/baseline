@@ -66,7 +66,6 @@ it("returns status with active work without waiting for it or losing scan health
   const service = new CLIService(
     {
       getSnapshot: () => structuredClone(snapshot),
-      isWaitingForAdmin: () => false,
       hasActiveUpdateOperation: () => false,
       refreshToolStatus: async () => undefined,
       refresh: async () => {
@@ -135,7 +134,6 @@ it.each(["timeout", "SIGINT", "SIGTERM"] as const)(
     const service = new CLIService(
       {
         getSnapshot: () => structuredClone(snapshot),
-        isWaitingForAdmin: () => snapshot.homebrewOperation?.phase === "waiting",
         hasActiveUpdateOperation: () => false,
         refreshToolStatus: async () => undefined,
         refresh: async () => {
@@ -239,7 +237,6 @@ it.each([
     const service = new CLIService(
       {
         getSnapshot: () => structuredClone(snapshot),
-        isWaitingForAdmin: () => snapshot.homebrewOperation?.phase === "waiting",
         hasActiveUpdateOperation: () => false,
         refreshToolStatus: async () => undefined,
         refresh: async () => {
@@ -308,7 +305,6 @@ it("reports oversized applied batches as usage errors, not uncertain operations"
   const service = new CLIService(
     {
       getSnapshot: () => structuredClone(snapshot),
-      isWaitingForAdmin: () => false,
       hasActiveUpdateOperation: () => false,
       refreshToolStatus: async () => undefined,
       refresh: async () => undefined,
@@ -366,7 +362,6 @@ it("keeps human coverage warnings on stderr and exact Unicode identities in JSON
   const service = new CLIService(
     {
       getSnapshot: () => structuredClone(snapshot),
-      isWaitingForAdmin: () => snapshot.homebrewOperation?.phase === "waiting",
       hasActiveUpdateOperation: () => false,
       refreshToolStatus: async () => undefined,
       refresh: async () => undefined,
@@ -422,7 +417,6 @@ it.each([
           defaultScanDirectories: []
         } as unknown as BaselineSnapshot;
       },
-      isWaitingForAdmin: () => false,
       hasActiveUpdateOperation: () => false,
       refreshToolStatus: async () => undefined,
       refresh: async () => undefined,

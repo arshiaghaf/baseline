@@ -761,17 +761,6 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
     }
   }
 
-  isWaitingForAdmin(): boolean {
-    return this.state.homebrewOperation?.phase === "waiting";
-  }
-
-  waitingAdminPrompt(): { operationID: string; promptID: string } | undefined {
-    const operation = this.state.homebrewOperation;
-    return operation?.phase === "waiting" && operation.waitingPromptID
-      ? { operationID: operation.id, promptID: operation.waitingPromptID }
-      : undefined;
-  }
-
   hasActiveUpdateOperation(): boolean {
     return (
       this.homebrewWorkLock.activeCommandCount > 0 ||
@@ -1110,6 +1099,15 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
         this.clearOperationFailure(appID, "update");
         this.toolStatus.beginMasCommand();
         const result = await this.runMasCommand(["upgrade", String(update.appStoreItemID)]);
+        if (commandWasCancelled(result) && result.failure?.kind !== "cleanup") {
+          await this.refresh(false, { forceMetadata: false });
+          return;
+        }
+        if (result.appStoreHandoff) {
+          if (this.state.updates.find((candidate) => candidate.appID === appID) === update)
+            await this.routeExternalUpdate(appRecord, update);
+          return;
+        }
         this.toolStatus.recordMasCommandResult(result);
         if (result.success) {
           // A zero exit may mean mas found nothing outdated. Reconcile first;
@@ -1585,9 +1583,9 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
         );
         message = result.success
           ? "Homebrew cleanup completed."
-          : "Homebrew cleanup did not complete. Some old versions, downloads, or unused dependencies may remain. Try again or check Homebrew in Terminal.";
+          : "Homebrew cleanup did not complete. Some old versions, downloads, or unused dependencies may remain. Refresh and check Homebrew in Settings.";
       } catch {
-        message = "Homebrew cleanup could not run. Try again or check Homebrew in Terminal.";
+        message = "Homebrew cleanup could not run. Refresh and check Homebrew in Settings.";
       }
       const refreshed = await this.refreshHomebrewCleanupInventory();
       if (!refreshed) {

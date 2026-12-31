@@ -153,7 +153,8 @@ jobs:
       - name: Verify Apple Silicon package architecture and icons
         run: |
           app="out/Baseline-darwin-arm64/Baseline.app"
-          for binary in "$app/Contents/MacOS/Baseline" "$app/Contents/Frameworks/Electron Framework.framework/Electron Framework" "$app/Contents/Resources/admin-askpass"; do
+          [[ ! -e "$app/Contents/Resources/admin-askpass" && ! -L "$app/Contents/Resources/admin-askpass" ]]
+          for binary in "$app/Contents/MacOS/Baseline" "$app/Contents/Frameworks/Electron Framework.framework/Electron Framework"; do
             [[ "$(lipo -archs "$binary")" == "arm64" ]]
           done
           icon_file="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$app/Contents/Info.plist")"

@@ -3707,8 +3707,7 @@ describe("update store helpers", () => {
     expect(runBrewCommand).toHaveBeenCalledTimes(1);
     expect(runBrewCommand).toHaveBeenCalledWith(
       ["uninstall", "--cask", "notion"],
-      expect.any(Function),
-      expect.objectContaining({ adminOperation: expect.any(Object) })
+      expect.any(Function)
     );
     expect(store.getSnapshot().refreshErrorMessage).toContain("Error: still running");
   });
@@ -5499,11 +5498,7 @@ describe("update store helpers", () => {
     const secondInstall = store.installHomebrewItem(item);
 
     expect(runBrewCommand).toHaveBeenCalledOnce();
-    expect(runBrewCommand).toHaveBeenCalledWith(
-      ["install", "ripgrep"],
-      expect.any(Function),
-      expect.objectContaining({ adminOperation: expect.any(Object) })
-    );
+    expect(runBrewCommand).toHaveBeenCalledWith(["install", "ripgrep"], expect.any(Function));
 
     resolveCommand({ success: true, status: 0, output: "" });
     await Promise.all([firstInstall, secondInstall]);
@@ -7426,8 +7421,7 @@ describe("verified formula identity and Homebrew pins", () => {
     await store.performHomebrewUpdateAll();
     expect(runBrewCommand).toHaveBeenCalledWith(
       ["upgrade", "example/tools/new-tool", "failed-tool"],
-      expect.any(Function),
-      expect.objectContaining({ adminOperation: expect.any(Object) })
+      expect.any(Function)
     );
     expect(store.getSnapshot().homebrewBatchFailedItemIDs).toContain(failed.id);
     expect(store.getSnapshot().homebrewBatchFailedItemIDs).not.toContain(renamed.id);
@@ -7491,8 +7485,7 @@ describe("verified formula identity and Homebrew pins", () => {
     await store.performHomebrewUpdate(item.id);
     expect(runBrewCommand).toHaveBeenCalledWith(
       ["upgrade", "example/tools/utility"],
-      expect.any(Function),
-      expect.objectContaining({ adminOperation: expect.any(Object) })
+      expect.any(Function)
     );
     expect(store.getSnapshot().ignoredHomebrewItemIDs).toEqual([item.id]);
   });

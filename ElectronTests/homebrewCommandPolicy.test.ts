@@ -27,7 +27,7 @@ describe.skipIf(existsSync("/etc/homebrew/brew.env"))(
       await chmod(executable.path, 0o755);
       await writeFile(
         path.join(directory, "Library/Homebrew/brew.sh"),
-        '#!/bin/bash\n[[ -z "${SUDO_ASKPASS+x}" && -z "${HOMEBREW_BASELINE_ASKPASS_SOCKET+x}" && -z "${HOMEBREW_BASELINE_ASKPASS_OPERATION+x}" && -z "${BASELINE_ASKPASS_SOCKET+x}" ]] || exit 31\nprintf "fixture completed"\n'
+        '#!/bin/bash\n[[ "$HOMEBREW_NO_SUDO" == 1 && -z "${SUDO_ASKPASS+x}" && -z "${HOMEBREW_BASELINE_ASKPASS_SOCKET+x}" && -z "${HOMEBREW_BASELINE_ASKPASS_OPERATION+x}" && -z "${BASELINE_ASKPASS_SOCKET+x}" ]] || exit 31\nprintf "fixture completed"\n'
       );
       environment = {
         HOME: path.join(directory, "user"),
@@ -35,6 +35,7 @@ describe.skipIf(existsSync("/etc/homebrew/brew.env"))(
         XDG_CONFIG_HOME: undefined,
         HOMEBREW_XDG_CONFIG_HOME: undefined,
         HOMEBREW_SYSTEM_ENV_TAKES_PRIORITY: undefined,
+        HOMEBREW_NO_SUDO: "0",
         SUDO_ASKPASS: "/inherited helper",
         HOMEBREW_BASELINE_ASKPASS_SOCKET: "/inherited socket",
         HOMEBREW_BASELINE_ASKPASS_OPERATION: "untrusted",
@@ -48,14 +49,11 @@ describe.skipIf(existsSync("/etc/homebrew/brew.env"))(
     it.each([["--version"], ["install", "--cask", "fixture"]])(
       "clears inherited helper metadata for %j, including caller overlays",
       async (...args) => {
-        const changed = vi.fn();
         const result = await runBrewCommand(args, undefined, {
-          env: environment,
-          adminOperation: { operationID: "1".repeat(32), onWaitingChanged: changed }
+          env: environment
         });
         expect(result.success).toBe(true);
         expect(result.output).toBe("fixture completed");
-        expect(changed).not.toHaveBeenCalled();
       }
     );
 

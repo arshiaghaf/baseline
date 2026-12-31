@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
-/** Starts only when cleanup starts, never while a command/password is running.
+/** Starts only when cleanup starts, never while a command is running.
  * All teardown stages share the existing budget. A timed-out task remains
  * observed; its owner must retain resources until eventual disposal completes. */
 export class CommandCleanup {

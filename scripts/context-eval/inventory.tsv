@@ -101,11 +101,6 @@ docs/SELF_UPDATES.md	9440	operator/security contract	136-154	judgment	explicit t
 docs/VALIDATION.md	2632	human operations	1-19	judgment	manual smoke matrix and real provider variability	not established by synthetic tests
 docs/VALIDATION.md	2632	human operations	20-40	enforceable	arm64, DMG artifacts, notes and verification checks	release scripts and CI; preserve explicit release commands
 docs/VALIDATION.md	2632	human operations	41-61	judgment	installed preview replacement, lock recovery and ordinary profile effects	retain operational decision and warning
-docs/admin-askpass.md	6038	operator/internal contract	1-26	enforceable	native helper and lifecycle state machine	admin askpass policy and coordinator tests
-docs/admin-askpass.md	6038	operator/internal contract	27-31	judgment	static hidden-answer UI and trust caveat	retain expected user-facing security context
-docs/admin-askpass.md	6038	operator/internal contract	32-64	enforceable	private frame protocol, acknowledgment, cancellation and verified renderer state	adminAskpass tests and native harness
-docs/admin-askpass.md	6038	operator/internal contract	65-85	enforceable	config revalidation and strict environment parsing	homebrew configuration/command integration tests
-docs/admin-askpass.md	6038	operator/internal contract	86-90	judgment	real sudo/GUI test limitations and permission requirements	retain operator caveat
 docs/operation-failures.md	1493	human/recovery contract	1-15	enforceable	safe bounded saved failure detail and explicit clipboard/open operations	operation and persistence fixtures
 docs/operation-failures.md	1493	human/recovery contract	16-23	judgment	interpretation of missing/stale detail and user recovery limits	retain human support
 e2e/visual-baselines/README.md	5026	human fixture evidence	1-39	judgment	fixture setup, comparator scope and human decision whether to update images	retain visual validation procedure

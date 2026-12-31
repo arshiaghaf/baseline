@@ -16,7 +16,6 @@ type ItemControlState = {
   isIgnored: boolean;
   isUninstalling: boolean;
   isUpdating: boolean;
-  waitingForAdmin: boolean;
   homebrewUninstallBlocked: boolean;
 };
 
@@ -30,7 +29,7 @@ export type AppControlState = ItemControlState & {
 export function useAppControlState(app: AppRecord, snapshot: BaselineSnapshot): AppControlState {
   const { updates, homebrewItems } = snapshot;
   // Progress deltas retain the inventory arrays. Resolve targets once, but always
-  // read the current progress, locks and prompt ownership below.
+  // read the current progress, and locks below.
   const { update, selectedItem, uninstallableItem } = useMemo(() => {
     const update = updates.find((candidate) => candidate.appID === app.id);
     return {
@@ -41,18 +40,10 @@ export function useAppControlState(app: AppRecord, snapshot: BaselineSnapshot): 
   }, [app, updates, homebrewItems]);
   const isHomebrewUpdatePinned = Boolean(selectedItem?.pinned);
   const isIgnored = snapshot.ignoredIDs.includes(app.id);
-  const waitingForAdmin =
-    isWaitingForAdmin(snapshot, { appID: app.id, itemID: selectedItem?.id }) ||
-    isWaitingForAdmin(snapshot, { itemID: uninstallableItem?.id });
   const isUninstalling = uninstallableItem
     ? snapshot.homebrewUninstallingItemIDs.includes(uninstallableItem.id)
     : false;
-  const { state: actionState, isUpdating } = appUpdateActionState(
-    app,
-    snapshot,
-    selectedItem,
-    waitingForAdmin
-  );
+  const { state: actionState, isUpdating } = appUpdateActionState(app, snapshot, selectedItem);
   const homebrewCommandActive = isHomebrewCommandActive(snapshot);
   const homebrewUninstallBlocked = Boolean(
     uninstallableItem &&
@@ -65,7 +56,6 @@ export function useAppControlState(app: AppRecord, snapshot: BaselineSnapshot): 
     uninstallableItem,
     isUninstalling,
     actionState,
-    waitingForAdmin,
     isUpdating,
     homebrewUninstallBlocked,
     isHomebrewUpdatePinned
@@ -87,20 +77,17 @@ export function homebrewControlState(
   const failed = snapshot.homebrewBatchFailedItemIDs.includes(item.id);
   const done = snapshot.homebrewUpdatedPendingRefreshItemIDs.includes(item.id);
   const progress = snapshot.homebrewBatchProgressByItemID[item.id];
-  const waitingForAdmin = isWaitingForAdmin(snapshot, { itemID: item.id });
   const homebrewUninstallBlocked =
     (snapshot.homebrewConfigurationBlocked || isHomebrewCommandActive(snapshot)) && !isUninstalling;
   return {
     isUpdating,
     isUninstalling,
     isIgnored,
-    waitingForAdmin,
     updateState: actionStateFromFlags({
       failed,
       queued,
       updating: isUpdating,
       progress,
-      waitingForAdmin,
       done
     }),
     homebrewUninstallBlocked
@@ -112,14 +99,12 @@ export function actionStateFromFlags({
   queued = false,
   updating,
   progress,
-  waitingForAdmin = false,
   done
 }: {
   failed: boolean;
   queued?: boolean;
   updating: boolean;
   progress?: number;
-  waitingForAdmin?: boolean;
   done: boolean;
 }): ActionState {
   if (failed) {
@@ -134,8 +119,7 @@ export function actionStateFromFlags({
   if (updating) {
     return {
       type: "updating",
-      ...(progress === undefined ? {} : { progress }),
-      ...(waitingForAdmin ? { waitingForAdmin: true } : {})
+      ...(progress === undefined ? {} : { progress })
     };
   }
   return { type: "ready" };
@@ -153,7 +137,7 @@ export function isHomebrewCommandActive(snapshot: BaselineSnapshot): boolean {
 
 export function actionStateLabel(state: Exclude<ActionState, { type: "ready" }>): string {
   if (state.type === "updating") {
-    return state.waitingForAdmin ? "Waiting for admin password" : "Updating";
+    return "Updating";
   }
   if (state.type === "queued") {
     return "Queued";
@@ -167,8 +151,7 @@ export function actionStateLabel(state: Exclude<ActionState, { type: "ready" }>)
 function appUpdateActionState(
   app: AppRecord,
   snapshot: BaselineSnapshot,
-  matchedHomebrewItem: HomebrewManagedItem | undefined,
-  waitingForAdmin: boolean
+  matchedHomebrewItem: HomebrewManagedItem | undefined
 ): { state: ActionState; isUpdating: boolean } {
   const isUpdating =
     snapshot.appUpdatingIDs.includes(app.id) ||
@@ -202,23 +185,9 @@ function appUpdateActionState(
       queued,
       updating: isUpdating,
       progress,
-      waitingForAdmin,
       done
     })
   };
-}
-
-export function isWaitingForAdmin(
-  snapshot: BaselineSnapshot,
-  target: { itemID?: string; appID?: string }
-): boolean {
-  const operation = snapshot.homebrewOperation;
-  return Boolean(
-    operation?.phase === "waiting" &&
-    operation.waitingPromptID &&
-    ((target.itemID && operation.itemIDs.includes(target.itemID)) ||
-      (target.appID && operation.appIDs.includes(target.appID)))
-  );
 }
 
 export function homebrewBatchActionState(

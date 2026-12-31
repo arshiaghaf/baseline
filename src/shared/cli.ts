@@ -53,8 +53,7 @@ export type CLITarget = {
 export type CLIOperation = {
   id: string;
   kind: "check" | "update";
-  state:
-    "running" | "waiting-for-user" | "succeeded" | "partial" | "failed" | "requires-user-action";
+  state: "running" | "succeeded" | "partial" | "failed" | "requires-user-action";
   startedAt: string;
   finishedAt?: string;
   results: {

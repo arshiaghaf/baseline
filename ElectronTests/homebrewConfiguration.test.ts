@@ -89,12 +89,15 @@ describe.skipIf(existsSync("/etc/homebrew/brew.env"))(
     });
 
     it.each([
+      "HOMEBREW_NO_SUDO=\n",
+      "HOMEBREW_NO_SUDO=0\n",
+      "HOMEBREW_NO_AUTO_UPDATE=\n",
       "SUDO_ASKPASS=/fixture/helper\n",
       " \tSUDO_ASKPASS= \t\n",
       "HOMEBREW_BASELINE_ASKPASS_SOCKET=/fixture/status\n",
       "HOMEBREW_BASELINE_ASKPASS_OPERATION=fixture\n"
     ])(
-      "refuses accepted askpass or reserved assignment without exposing its value: %j",
+      "refuses conflicting interaction settings without exposing its value: %j",
       async (content) => {
         await writeFile(userFile, content);
         expect(await checkHomebrewConfiguration(executable, env)).toMatchObject({

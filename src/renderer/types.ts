@@ -19,7 +19,7 @@ export type { WindowRoute as Route } from "../shared/ipc";
 export type ActionState =
   | { type: "ready" }
   | { type: "queued" }
-  | { type: "updating"; progress?: number; waitingForAdmin?: boolean }
+  | { type: "updating"; progress?: number }
   | { type: "done" }
   | { type: "failed" };
 

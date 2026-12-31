@@ -12,6 +12,7 @@ import { buildNumberForAppVersion } from "./release-build-number.mjs";
 export function verifyReleaseBundle(version, app) {
   assert.ok(lstatSync(app).isDirectory(), "Expected a real Baseline.app directory.");
   const contents = path.join(app, "Contents");
+  assert.equal(lstatSync(path.join(contents, "Resources/admin-askpass"), { throwIfNoEntry: false }), undefined, "Unexpected administrator helper.");
   const publisher = JSON.parse(readFileSync("native/self-updater/publisher.json", "utf8"));
   const feed = "https://github.com/arshiaghaf/baseline/releases/latest/download/appcast.xml";
   const info = JSON.parse(
@@ -40,7 +41,6 @@ export function verifyReleaseBundle(version, app) {
   );
   for (const file of [
     "MacOS/Baseline",
-    "Resources/admin-askpass",
     "Frameworks/Electron Framework.framework/Electron Framework",
     "Helpers/Baseline Updater.app/Contents/MacOS/Baseline Updater"
   ]) {

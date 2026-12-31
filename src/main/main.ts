@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { performPermissionGuideAction } from "./permissionGuide";
-import { configureAdminAskpass, focusAdminAskpass } from "./adminAskpassRuntime";
 import { confirmHomebrewCleanup } from "./homebrewCleanupConfirmation";
 import {
   app,
@@ -128,10 +127,6 @@ if (hasSingleInstanceLock) {
       copyright: "© 2026 Arshia Ghaf"
     });
 
-    if (app.isPackaged) {
-      await configureAdminAskpass(path.join(process.resourcesPath, "admin-askpass"));
-    }
-
     const persistence = new SnapshotPersistence(app.getPath("userData"));
     const persisted = await persistence.load().catch(() => {
       const message = "Baseline couldn’t read your saved data.";
@@ -248,9 +243,7 @@ app.on("before-quit", (event) => {
   if (isQuitting || !store) return;
   event.preventDefault();
   if (store.hasActiveUpdateOperation()) {
-    // Keep the existing wait-before-quit policy. A waiting dialog must stay
-    // reachable so the user can answer or cancel, then quit after reconciliation.
-    if (focusCurrentAdminPrompt()) return;
+    // Wait for command cleanup and inventory reconciliation before quitting.
     if (!quitNoticeOpen) {
       quitNoticeOpen = true;
       void dialog
@@ -646,7 +639,6 @@ function showMeasuredMenuWindow(): void {
   positionMenuWindow(true);
   window.setAlwaysOnTop(true, "pop-up-menu");
   window.show();
-  focusCurrentAdminPrompt();
 }
 
 function handleMenuDisplayMetrics(_event: Electron.Event, changed: Electron.Display): void {
@@ -768,12 +760,6 @@ function showWindow(window?: BrowserWindow): void {
   }
   window.show();
   window.focus();
-  focusCurrentAdminPrompt();
-}
-
-function focusCurrentAdminPrompt(): boolean {
-  const prompt = store?.waitingAdminPrompt();
-  return prompt ? focusAdminAskpass(prompt.operationID, prompt.promptID) : false;
 }
 
 function wireStoreEvents(): void {

@@ -316,6 +316,7 @@ export type HomebrewConfigurationSetting = "HOME" | "XDG_CONFIG_HOME" | "HOMEBRE
 export type HomebrewConfigurationReason = {
   kind:
     | "sudo-askpass"
+    | "interaction-policy"
     | "reserved-askpass"
     | "unsupported-content"
     | "invalid-assignment"
@@ -388,8 +389,7 @@ export type HomebrewRuntimeOperation = {
   id: string;
   itemIDs: string[];
   appIDs: string[];
-  phase: "running" | "waiting" | "reconciling";
-  waitingPromptID?: string;
+  phase: "running" | "reconciling";
 };
 
 export type SnapshotProgress = Pick<

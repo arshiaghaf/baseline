@@ -1119,29 +1119,9 @@ export class HomebrewOperationsService {
       onEvent(event);
     };
     let result: CommandResult;
-    let acceptingStatus = true;
     try {
-      result = operation
-        ? await this.runBrewCommand(command, onLine, {
-            adminOperation: {
-              operationID: operation.id,
-              onWaitingChanged: (waitingPromptID) => {
-                if (!acceptingStatus || this.activeOperation?.id !== operation.id) return;
-                if (waitingPromptID !== undefined && !/^[a-f0-9]{32}$/u.test(waitingPromptID))
-                  throw new Error("Invalid admin helper prompt identity.");
-                this.patch({
-                  homebrewOperation: {
-                    ...operation,
-                    waitingPromptID,
-                    phase: waitingPromptID ? "waiting" : "running"
-                  }
-                });
-              }
-            }
-          })
-        : await this.runBrewCommand(command, onLine);
+      result = await this.runBrewCommand(command, onLine);
     } finally {
-      acceptingStatus = false;
       if (operation && this.activeOperation?.id === operation.id)
         this.patch({ homebrewOperation: { ...operation, phase: "reconciling" } });
     }
@@ -1234,18 +1214,6 @@ export class HomebrewOperationsService {
       if (configurationBlocked) this.applyOperationNotice(homebrewConfigurationBlockedMessage);
       if (completionHistoryFailed) {
         this.applyOperationNotice("Some completed Homebrew updates could not be saved to history.");
-      }
-      if (result.failure?.kind === "admin-helper") {
-        this.patch({
-          refreshErrorMessage: [
-            ...new Set(
-              [
-                this.state.refreshErrorMessage,
-                "The administrator password helper failed. Refresh before retrying."
-              ].filter(Boolean)
-            )
-          ].join(" ")
-        });
       }
     }
     return true;
