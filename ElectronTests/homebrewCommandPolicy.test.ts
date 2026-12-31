@@ -5,6 +5,8 @@ import { existsSync } from "node:fs";
 import {
   chmod,
   copyFile,
+  cp,
+  rename,
   mkdir,
   readFile,
   symlink,
@@ -37,7 +39,7 @@ describe.skipIf(existsSync("/etc/homebrew/brew.env"))(
       await chmod(executable.path, 0o755);
       await writeFile(
         path.join(directory, "Library/Homebrew/brew.sh"),
-        '#!/bin/bash\n[[ -z "${HOMEBREW_VERSION+x}" && "$HOMEBREW_NO_SUDO" == 1 && -z "${SUDO_ASKPASS+x}" && -z "${HOMEBREW_BASELINE_ASKPASS_SOCKET+x}" && -z "${HOMEBREW_BASELINE_ASKPASS_OPERATION+x}" && -z "${BASELINE_ASKPASS_SOCKET+x}" ]] || exit 31\nprintf "%s\\n" "$*" >> "$HOME/log"\ncase "$1" in\n--version) printf "%s" "$HOMEBREW_FIXTURE_VERSION";;\ninfo) [[ -n "$HOMEBREW_FIXTURE_FAIL_BATCH" && "$#" -gt 4 ]] && exit 1; printf "%s" "$HOMEBREW_FIXTURE_INFO";;\n*) printf "fixture completed";;\nesac\n'
+        '#!/bin/bash\n[[ -z "${HOMEBREW_VERSION+x}" && "$HOMEBREW_NO_SUDO" == 1 && -z "${SUDO_ASKPASS+x}" && -z "${HOMEBREW_BASELINE_ASKPASS_SOCKET+x}" && -z "${HOMEBREW_BASELINE_ASKPASS_OPERATION+x}" && -z "${BASELINE_ASKPASS_SOCKET+x}" ]] || exit 31\nprintf "%s\\n" "$*" >> "$HOME/log"\ncase "$1" in\n--version) printf "%s" "$HOMEBREW_FIXTURE_VERSION";;\ninfo) [[ -n "$HOMEBREW_FIXTURE_FAIL_BATCH" && "$#" -gt 4 && ( "$HOMEBREW_FIXTURE_FAIL_BATCH" == 1 || "$*" == *manual* ) ]] && exit 1; if [[ "$4" == manual && -n "$HOMEBREW_FIXTURE_CHANGE" ]]; then printf "%s" "$HOMEBREW_FIXTURE_CHANGE" > "$HOMEBREW_FIXTURE_FILE"; exit 1; fi; if [[ -f "$HOME/changed" ]]; then /bin/cat "$HOME/changed"; else printf "%s" "$HOMEBREW_FIXTURE_INFO"; fi;;\n*) printf "fixture completed";;\nesac\n'
       );
       environment = {
         HOME: path.join(directory, "user"),
@@ -267,6 +269,78 @@ describe.skipIf(existsSync("/etc/homebrew/brew.env"))(
         });
         expect((await log()).filter((line) => line.startsWith("upgrade"))).toEqual([
           "upgrade --cask --greedy fixture"
+        ]);
+      }
+    );
+    it.each([false, true])(
+      "only admits unchanged siblings from the final subset (read failed: %s)",
+      async (failed) => {
+        await installed([app]);
+        await cp(path.join(directory, "Caskroom/fixture"), path.join(directory, "Caskroom/other"), {
+          recursive: true
+        });
+        const saved = path.join(directory, "Caskroom/other/.metadata/1.0/20260101000000.000/Casks");
+        await rename(path.join(saved, "fixture.json"), path.join(saved, "other.json"));
+        info("1.0", [app]);
+        const rows = JSON.parse(environment.HOMEBREW_FIXTURE_INFO!);
+        rows.casks.push({ ...rows.casks[0], token: "other", full_token: "other" });
+        environment.HOMEBREW_FIXTURE_INFO = JSON.stringify(rows);
+        environment.HOMEBREW_FIXTURE_FAIL_BATCH = failed ? "1" : "manual";
+        environment.HOMEBREW_FIXTURE_FILE = path.join(directory, "user/changed");
+        rows.casks[0].version = "3.0";
+        environment.HOMEBREW_FIXTURE_CHANGE = JSON.stringify(rows);
+        const result = await run("upgrade", "--cask", "--greedy", "fixture", "other", "manual");
+        expect(result.success).toBe(!failed);
+        const commands = await log();
+        expect(
+          commands.filter((line) => line === "info --json=v2 --cask fixture other")
+        ).toHaveLength(1);
+        expect(commands.filter((line) => line.startsWith("upgrade"))).toEqual(
+          failed ? [] : ["upgrade --cask --greedy other"]
+        );
+      }
+    );
+    it.each(["receipt", "removal recipe", "new recipe", "same-version replacement"])(
+      "checks the admitted subset again when a later probe changes the %s",
+      async (scenario) => {
+        const saved = await installed([app]);
+        info("1.0", [app]);
+        environment.HOMEBREW_FIXTURE_FAIL_BATCH = "1";
+        const hooks = [{ uninstall: [{ launchctl: "fixture" }] }];
+        if (scenario === "receipt") {
+          environment.HOMEBREW_FIXTURE_FILE = path.join(
+            directory,
+            "Caskroom/fixture/.metadata/INSTALL_RECEIPT.json"
+          );
+          environment.HOMEBREW_FIXTURE_CHANGE = JSON.stringify({
+            source: { tap: "homebrew/cask", version: "1.0" },
+            uninstall_flight_blocks: false,
+            uninstall_artifacts: hooks
+          });
+        } else if (scenario === "removal recipe") {
+          environment.HOMEBREW_FIXTURE_FILE = saved;
+          environment.HOMEBREW_FIXTURE_CHANGE = JSON.stringify({ artifacts: hooks });
+        } else {
+          const changed = JSON.parse(environment.HOMEBREW_FIXTURE_INFO!);
+          changed.casks[0].artifacts =
+            scenario === "new recipe" ? [{ pkg: ["Changed.pkg"] }] : [{ app: ["Changed.app"] }];
+          environment.HOMEBREW_FIXTURE_FILE = path.join(directory, "user/changed");
+          environment.HOMEBREW_FIXTURE_CHANGE = JSON.stringify(changed);
+        }
+        const result = await run("upgrade", "--cask", "--greedy", "fixture", "manual");
+        expect(result.success).toBe(false);
+        expect(result.homebrewAction).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ token: "fixture", reason: expect.any(String) }),
+            expect.objectContaining({ token: "manual" })
+          ])
+        );
+        expect(await log()).toEqual([
+          "--version",
+          "info --json=v2 --cask fixture manual",
+          "info --json=v2 --cask fixture",
+          "info --json=v2 --cask manual",
+          "info --json=v2 --cask fixture"
         ]);
       }
     );

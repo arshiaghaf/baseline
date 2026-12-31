@@ -406,7 +406,7 @@ export async function runBrewCommand(
         if (!tokens.length || !tokens.every(isValidHomebrewToken)) return stopped;
         const kind = cask ? "--cask" : "--formula";
         const approved = options.approvedPackages ?? [];
-        const inspect = (subset: string[], stdout: string) =>
+        const inspect = (subset: string[], stdout: string, evidence?: Map<string, string>) =>
           preflight.run(() =>
             planPackages(
               cask,
@@ -414,7 +414,8 @@ export async function runBrewCommand(
               operation,
               subset,
               stdout,
-              join(configuration.prefix, "Caskroom")
+              join(configuration.prefix, "Caskroom"),
+              evidence
             )
           );
         const readInfo = (subset: string[]) => probe(["info", "--json=v2", kind, ...subset]);
@@ -424,10 +425,26 @@ export async function runBrewCommand(
         else if (info.failure || tokens.length === 1) return { ...info, output: "", stdout: "" };
         else {
           // Only retry reads. One missing recipe can fail an entire info request.
+          const evidence = new Map<string, string>();
           for (const token of tokens) {
             const single = await readInfo([token]);
             if (single.failure) return { ...single, output: "", stdout: "" };
-            plans.push(...(await inspect([token], single.success ? (single.stdout ?? "") : "")));
+            plans.push(
+              ...(await inspect([token], single.success ? (single.stdout ?? "") : "", evidence))
+            );
+          }
+          // Earlier single reads can become stale while probing siblings. Do
+          // one bounded final read together. A failed final read grants nothing.
+          const subset = plans.filter((plan) => !plan.reason).map((plan) => plan.token);
+          if (subset.length) {
+            const final = await readInfo(subset);
+            if (final.failure) return { ...final, output: "", stdout: "" };
+            const fresh = await inspect(
+              subset,
+              final.success ? (final.stdout ?? "") : "",
+              evidence
+            );
+            plans = [...plans.filter((plan) => plan.reason), ...fresh];
           }
         }
         const deferred = plans.filter((plan) => plan.reason);

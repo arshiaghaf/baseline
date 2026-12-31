@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { createHash, type Hash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, readdir } from "node:fs/promises";
 import path from "node:path";
@@ -84,7 +85,8 @@ async function installedReason(
   room: string,
   token: string,
   tap: string,
-  installed: string
+  installed: string,
+  evidence?: Hash
 ): Promise<HomebrewManualReason | undefined> {
   if (!(await lstat(room)).isDirectory()) return "unverified-cask";
   const root = path.join(room, token);
@@ -127,6 +129,7 @@ async function installedReason(
     (!record(saved.variations) || Object.keys(saved.variations).length)
   )
     return "unverified-cask";
+  evidence?.update(JSON.stringify([receipt, saved]));
   if (saved.artifacts !== undefined) return artifactsReason(saved.artifacts);
   if (Object.keys(saved).some((key) => key !== "url_specs" && key !== "version"))
     return "unverified-cask";
@@ -141,7 +144,8 @@ export async function planPackages(
   operation: string,
   tokens: string[],
   stdout: string,
-  room: string
+  room: string,
+  evidence?: Map<string, string>
 ): Promise<PackagePlan[]> {
   let rows: unknown;
   try {
@@ -184,6 +188,17 @@ export async function planPackages(
       plans.push(invalid(token));
       continue;
     }
+    // Only fallback reads share this ephemeral evidence. Even a same-version
+    // replacement that looks safe independently must not inherit admission.
+    const digest = evidence ? createHash("sha256").update(JSON.stringify(row)) : undefined;
+    const matchesProbe = () => {
+      if (!digest || !evidence) return true;
+      const current = digest.digest("hex");
+      const previous = evidence.get(token);
+      if (previous !== undefined) return previous === current;
+      evidence.set(token, current);
+      return true;
+    };
     if (!cask) {
       const revision = row.revision;
       const stable = row.versions?.stable;
@@ -199,7 +214,7 @@ export async function planPackages(
         (operation === "install"
           ? installed.length === 0
           : installed.length === 1 && installed[0]?.version === approval.installed);
-      plans.push(valid ? { token } : invalid(token));
+      plans.push(valid && matchesProbe() ? { token } : invalid(token));
       continue;
     }
     if (
@@ -229,12 +244,12 @@ export async function planPackages(
     }
     if (operation !== "install" && !reason) {
       try {
-        reason = await installedReason(room, name, tap, row.installed);
+        reason = await installedReason(room, name, tap, row.installed, digest);
       } catch {
         reason = "unverified-cask";
       }
     }
-    plans.push({ token, reason });
+    plans.push(!reason && !matchesProbe() ? invalid(token) : { token, reason });
   }
   return plans;
 }
