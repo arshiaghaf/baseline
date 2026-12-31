@@ -6,8 +6,10 @@ old snapshot URL directly. Sparkle's signed information-only checks run at start
 hourly, on wake, and when reopening Baseline after five minutes, as well as during
 app scans. They only update the toolbar badge; they do not show a prompt or download
 an archive. An explicit check cancels any active information check and opens
-Sparkle's standard user interface. A later-started check supersedes an earlier
-response. Failed interactive checks offer retry or the release page.
+Sparkle's standard user interface, without the release notes panel. Signed release
+notes remain available on GitHub and to older updater versions. A later-started
+check supersedes an earlier response. Failed interactive checks offer retry or
+the release page.
 
 ## Distribution and trust
 

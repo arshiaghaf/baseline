@@ -124,6 +124,12 @@ static BOOL configurationIsValid(NSBundle *host) {
     (void)updater;
     return hostBundle().infoDictionary[@"SUFeedURL"];
 }
+- (BOOL)updater:(SPUUpdater *)updater shouldDownloadReleaseNotesForUpdate:(SUAppcastItem *)updateItem {
+    (void)updater; (void)updateItem;
+    // The host hides notes in the native alert. Keep publishing authenticated
+    // notes for older clients, but avoid requesting them for this one.
+    return NO;
+}
 - (BOOL)isSupportedUpdate:(SUAppcastItem *)item {
     BOOL secureURL = !item.fileURL || [item.fileURL.scheme isEqualToString:@"https"];
 #ifdef BASELINE_SELF_UPDATE_FIXTURE
