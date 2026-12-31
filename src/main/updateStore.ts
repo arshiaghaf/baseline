@@ -41,7 +41,7 @@ import {
   type VersionValue
 } from "../shared/version";
 import { AppStoreLookupClient } from "./appStoreLookupClient";
-import { BundleScannerClient } from "./bundleScanner";
+import { BundleScannerClient, isCurrentAppBundle } from "./bundleScanner";
 import {
   runBrewCommand as defaultRunBrewCommand,
   commandWasCancelled,
@@ -170,7 +170,7 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
   private quitTask?: Promise<boolean>;
   private readonly pendingProducers = new Set<Promise<unknown>>();
   private saveQueue = Promise.resolve();
-  private readonly steps = new HomebrewSteps();
+  private readonly steps = new HomebrewSteps(() => this.refreshComputation.formulaIndex);
   private mutationGeneration = 0;
   private readonly failureGenerations = new Map<string, number>();
   private readonly resultGenerations = new WeakMap<CommandResult, number>();
@@ -1071,7 +1071,25 @@ export class UpdateStore extends EventEmitter<StoreEvents> {
     if (destination.kind === "app") {
       this.assertUnambiguousAppID(destination.app.id);
       if (this.isSelfApp(destination.app)) return false;
-      await this.openAppBundle(destination.app.bundlePath);
+      if (!(await isCurrentAppBundle(destination.app))) {
+        await this.refresh(true, { forceAppDiscovery: true });
+        return false;
+      }
+      this.requireOpen();
+      if (
+        this.homebrewWorkLock.isCommandActive ||
+        this.homebrewCleanupRequiresInventory ||
+        this.isHomebrewCleanupUnconfirmed()
+      )
+        return false;
+      const current = this.steps.destination(
+        id,
+        action,
+        this.state,
+        this.refreshComputation.caskIndex
+      );
+      if (current?.kind !== "app" || this.isSelfApp(current.app)) return false;
+      await this.openAppBundle(current.app.bundlePath);
       return true;
     }
     return this.openExternal(destination.url);

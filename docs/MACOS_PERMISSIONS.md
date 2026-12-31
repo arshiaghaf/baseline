@@ -82,13 +82,17 @@ lists the old package. Opening a link or an app never counts as an update.
 ## Tool compatibility
 
 - Baseline uses Homebrew 7.0.7 or later for changes, including metadata updates
-  and cleanup. Older or unrecognized versions retain read-only checks. A full
-  check may report incomplete metadata until Homebrew is updated.
+  and cleanup. Older or unrecognized versions retain read-only checks using
+  local metadata, which can be out of date. Baseline cannot safely use an
+  unverified Homebrew installation to update Homebrew itself.
 - Baseline sets `HOMEBREW_NO_SUDO=1`, disables automatic metadata updates during
   commands, disconnects input and removes inherited password helpers. Homebrew’s
   launcher filters ordinary environment variables and reads `brew.env`. Baseline
   refuses conflicting settings without editing those files. This is not a sandbox
   for third-party code.
+- Baseline checks package names, pins, installed and target versions, and
+  available recipe checksums before each change. It skips packages that no
+  longer match the request. **Check Again** refreshes the available choices.
 - Cask support is conservative. Simple app moves can run directly. Missing or
   ambiguous receipts, Ruby removal hooks, service changes and complex recipes
   can require a separate step. Running a package installer directly would skip
@@ -98,7 +102,8 @@ lists the old package. Opening a link or an app never counts as an update.
 - With **Use mas for App Store updates** enabled, Baseline can try an unprivileged
   upgrade with recognized mas 1–3 versions. Newer macOS versions may prevent
   these upgrades. For mas 4 or newer, unknown versions or a missing tool,
-  Baseline uses the App Store route. It never runs mas as root.
+  Baseline uses the App Store route. The same applies if the mas executable
+  changes during the version check. Baseline never runs mas as root.
 
 ## Sources
 

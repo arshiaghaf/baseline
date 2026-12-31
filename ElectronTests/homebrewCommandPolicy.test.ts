@@ -121,7 +121,10 @@ describe.skipIf(existsSync("/etc/homebrew/brew.env"))(
       });
     it("rejects a version assigned by brew.env", async () => {
       await writeFile(configuration, "HOMEBREW_VERSION=7.0.7\n");
-      expect((await run("update")).failure?.kind).toBe("configuration-blocked");
+      expect((await run("update")).failure).toMatchObject({
+        kind: "configuration-blocked",
+        configurationReason: { kind: "version-override" }
+      });
     });
     it.each([
       "Homebrew/homebrew-core N/A",

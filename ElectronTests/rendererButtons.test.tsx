@@ -4654,19 +4654,29 @@ describe("manual Homebrew steps", () => {
             reason: "administrator",
             operation: "install",
             action: "website"
+          },
+          {
+            id: "other",
+            itemID: "cask:second",
+            name: "Second",
+            operation: "update",
+            action: "app",
+            reason: "unverified-cask"
           }
         ]
       });
       render(<Dashboard compact={compact} snapshot={state} onOpenSettings={() => undefined} />);
-      expect(screen.getByText(/never asks for your Mac password/)).toHaveTextContent(
+      expect(screen.getByRole("button", { name: "Open App for Second" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Check Again for Second" })).toBeEnabled();
+      expect(screen.getByText(/won’t add this app/)).toHaveTextContent(
         "won’t add this app to Homebrew"
       );
       expect(screen.queryByText(/Terminal|Copy command/i)).not.toBeInTheDocument();
       expect(window.baseline.respondToHomebrewStep).not.toHaveBeenCalled();
-      fireEvent.click(screen.getByRole("button", { name: "Visit Developer Website" }));
+      fireEvent.click(screen.getByRole("button", { name: "Visit Developer Website for Fixture" }));
       expect(window.baseline.respondToHomebrewStep).toHaveBeenCalledWith("attempt", "website");
       await screen.findByText("Check again when you’re done.");
-      fireEvent.click(screen.getByRole("button", { name: "Check Again" }));
+      fireEvent.click(screen.getByRole("button", { name: "Check Again for Fixture" }));
       expect(window.baseline.refresh).toHaveBeenCalledWith(true, true);
       expect(window.baseline.installHomebrewItem).not.toHaveBeenCalled();
     }

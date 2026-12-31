@@ -321,6 +321,7 @@ export type HomebrewConfigurationReason = {
   kind:
     | "sudo-askpass"
     | "interaction-policy"
+    | "version-override"
     | "reserved-askpass"
     | "unsupported-content"
     | "invalid-assignment"

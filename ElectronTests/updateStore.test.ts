@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Arshia Ghaf
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { mkdtemp, rm } from "node:fs/promises";
+import { BundleScannerClient } from "../src/main/bundleScanner";
+import { mkdtemp, mkdir, writeFile, rename, symlink, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -182,23 +183,74 @@ describe("Homebrew graphical routing", () => {
       expect(open).toHaveBeenCalledOnce();
     }
   );
+  it("keeps a verified formula listing usable across Discover queries in both windows", async () => {
+    const formula = {
+      id: "formula:fixture",
+      token: "fixture",
+      kind: "formula" as const,
+      version: version("2"),
+      displayName: "Fixture"
+    };
+    const open = vi.fn(async () => true);
+    const store = await makeStore({
+      runBrewCommand: async () => ({ ...deferred, homebrewAction: "unsupported-brew" }),
+      openExternalURL: open,
+      clients: {
+        homebrewInventory: { fetchInventory: async () => inventory([]) },
+        homebrewFormula: {
+          fetchIndex: async () => ({ byToken: { fixture: formula } }),
+          searchFormulae: (term) => (term === "fixture" ? [formula] : [])
+        }
+      }
+    });
+    await store.refresh();
+    const dashboard = vi.fn(),
+      tray = vi.fn();
+    store.on("progress", dashboard);
+    store.on("progress", tray);
+    await store.setSearchText("fixture");
+    await store.installHomebrewItem(formula);
+    const id = store.getSnapshot().homebrewSteps?.[0]?.id;
+    expect(id).toBeTruthy();
+    dashboard.mockClear();
+    tray.mockClear();
+    await store.setSearchText("other");
+    expect(dashboard).toHaveBeenCalledOnce();
+    expect(tray.mock.calls).toEqual(dashboard.mock.calls);
+    expect(store.getSnapshot().homebrewSteps?.[0]).toMatchObject({ id, action: "listing" });
+    expect(await store.respondToHomebrewStep(id!, "listing")).toBe(true);
+    await store.setSearchText("");
+    expect(await store.respondToHomebrewStep(id!, "listing")).toBe(true);
+    expect(open).toHaveBeenCalledWith("https://formulae.brew.sh/formula/fixture");
+  });
   it("opens only an owned updater and distinguishes app changes from receipt changes", async () => {
-    let local = "1.0.0";
+    const root = await mkdtemp(path.join(os.tmpdir(), "baseline-launch-"));
+    tempDirs.push(root);
+    const file = path.join(root, "Fixture.app");
+    const executable = path.join(file, "Contents", "MacOS", "fixture");
+    await mkdir(path.dirname(executable), { recursive: true });
+    await writeFile(executable, "fixture", { mode: 0o755 });
+    const writeVersion = async (value: string) =>
+      writeFile(
+        path.join(file, "Contents", "Info.plist"),
+        JSON.stringify({
+          CFBundlePackageType: "APPL",
+          CFBundleIdentifier: "org.example.fixture",
+          CFBundleName: "Fixture",
+          CFBundleExecutable: "fixture",
+          CFBundleShortVersionString: value,
+          SUFeedURL: "https://developer.example/feed.xml"
+        })
+      );
+    await writeVersion("1.0.0");
+    const scanner = new BundleScannerClient();
     const open = vi.fn(async () => undefined);
     const store = await makeStore({
       runBrewCommand: async () => deferred,
       openAppBundle: open,
       clients: {
         scanner: {
-          scanApplications: async () => [
-            appRecord({
-              displayName: "Fixture",
-              bundlePath: "/Applications/Fixture.app",
-              bundleIdentifier: "org.example.fixture",
-              localVersion: version(local),
-              sparkleFeedURL: "https://developer.example/feed.xml"
-            })
-          ]
+          scanApplications: async () => scanner.scanApplications([root])
         },
         homebrewInventory: {
           fetchInventory: async () => inventory([{ ...item, caskMetadata: metadata }])
@@ -210,13 +262,20 @@ describe("Homebrew graphical routing", () => {
     const step = store.getSnapshot().homebrewSteps?.[0];
     expect(step?.action).toEqual("app");
     expect(await store.respondToHomebrewStep(step!.id, "app")).toBe(true);
-    expect(open).toHaveBeenCalledWith("/Applications/Fixture.app");
-    local = "2";
-    await store.refresh();
+    expect(open).toHaveBeenCalledWith(file);
+    await writeVersion("2");
+    expect(await store.respondToHomebrewStep(step!.id, "app")).toBe(false);
+    expect(open).toHaveBeenCalledOnce();
     expect(store.getSnapshot().homebrewSteps).toMatchObject([
       { discrepancy: true, action: undefined }
     ]);
     expect(await store.respondToHomebrewStep(step!.id, "app")).toBe(false);
+    const current = (await scanner.scanApplications([root]))[0]!;
+    const { isCurrentAppBundle } = await import("../src/main/bundleScanner");
+    expect(await isCurrentAppBundle(current)).toBe(true);
+    await rename(file, file + ".old");
+    await symlink(file + ".old", file);
+    expect(await isCurrentAppBundle(current)).toBe(false);
     expect(store.getSnapshot().homebrewRecentlyUpdated).toEqual([]);
     expect(store.getSnapshot().profileStats.events).toEqual([]);
   });

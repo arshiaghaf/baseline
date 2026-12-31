@@ -84,7 +84,7 @@ export function NextStep({ step, busy }: { step: HomebrewStep; busy: boolean }) 
           (step.reason === "administrator"
             ? "This installer needs administrator access. "
             : step.reason === "unsupported-brew"
-              ? "Automatic changes need Homebrew 7.0.7 or newer. "
+              ? "Homebrew is read-only. Baseline needs Homebrew 7.0.7 or newer to make changes. "
               : "Baseline couldn’t verify that Homebrew can safely finish this change. ")}
         {guidance} {!step.discrepancy && "Baseline never asks for your Mac password."}
       </p>
@@ -92,6 +92,7 @@ export function NextStep({ step, busy }: { step: HomebrewStep; busy: boolean }) 
         {action && (
           <button
             type="button"
+            aria-label={label + " for " + step.name}
             disabled={busy || opening}
             onClick={() => {
               setOpening(true);
@@ -114,6 +115,7 @@ export function NextStep({ step, busy }: { step: HomebrewStep; busy: boolean }) 
         )}
         <button
           type="button"
+          aria-label={"Check Again for " + step.name}
           disabled={busy || opening}
           onClick={() =>
             void baseline.refresh(true, true).catch(() => setMessage("Couldn’t check for changes."))

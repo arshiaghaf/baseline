@@ -7,6 +7,7 @@ import {
   type AppRecord,
   type BaselineSnapshot,
   type HomebrewCaskIndex,
+  type HomebrewFormulaIndex,
   type HomebrewStep
 } from "../shared/domain";
 import { homebrewCommandToken, installedCaskEntry } from "../shared/homebrewIdentity";
@@ -23,6 +24,7 @@ type Pending = {
   appID?: string;
   appVersion?: string;
   appIdentifier?: string;
+  fingerprint?: string;
   destinationKey?: string;
 };
 type Destination = { kind: "app"; app: AppRecord } | { kind: "website" | "listing"; url: string };
@@ -56,6 +58,7 @@ function key(destination?: Destination) {
 // Only a live, unstarted operation can issue a step. Never persist destinations,
 // accept renderer URLs, or interpret a command's diagnostic text as authority.
 export class HomebrewSteps {
+  constructor(private readonly formulaIndex: () => HomebrewFormulaIndex) {}
   private readonly pending = new Map<string, Pending>();
   get size() {
     return this.pending.size;
@@ -98,10 +101,12 @@ export class HomebrewSteps {
         },
         token,
         kind,
-        receipt: (item?.packageInstalledVersion ?? item?.installedVersion)?.raw,
+        receipt:
+          item?.receiptVersion ?? (item?.packageInstalledVersion ?? item?.installedVersion)?.raw,
         target: item?.latestVersion?.raw ?? discovery?.version.raw,
         appID: item?.appID,
         appIdentifier: app?.bundleIdentifier,
+        fingerprint: app?.providerFingerprint,
         appVersion: app?.localVersion.raw
       });
     }
@@ -129,16 +134,12 @@ export class HomebrewSteps {
         )
       )
         return "obsolete";
-      if (kind === "formula")
-        return state.homebrewDiscoverItems.some(
-          (item) =>
-            item.kind === kind &&
-            item.id === step.itemID &&
-            item.token === token &&
-            item.version.raw === entry.target
-        )
+      if (kind === "formula") {
+        const source = this.formulaIndex().byToken[token];
+        return source?.token === token && source.version.raw === entry.target
           ? listing(kind, token)
           : undefined;
+      }
       const source = index.byToken[token];
       if (
         source?.token === token &&
@@ -161,7 +162,8 @@ export class HomebrewSteps {
       item.isSelf ||
       item.pinned ||
       item.unverifiedPinObservation ||
-      (item.packageInstalledVersion ?? item.installedVersion).raw !== entry.receipt ||
+      (item.receiptVersion ?? (item.packageInstalledVersion ?? item.installedVersion).raw) !==
+        entry.receipt ||
       item.appID !== entry.appID
     )
       return "obsolete";
@@ -188,7 +190,15 @@ export class HomebrewSteps {
       if (step.operation === "update") {
         if (app.localVersion.raw !== entry.appVersion) return "changed";
         if (!item.isOutdated || item.latestVersion?.raw !== entry.target) return "obsolete";
-        if (app.sparkleFeedURL && isAllowedFeedURL(app.sparkleFeedURL)) return { kind: "app", app };
+        if (app.providerFingerprint !== entry.fingerprint) return "obsolete";
+        if (
+          app.providerFingerprint &&
+          app.canonicalBundlePath &&
+          app.bundleIdentifier &&
+          app.sparkleFeedURL &&
+          isAllowedFeedURL(app.sparkleFeedURL)
+        )
+          return { kind: "app", app };
       }
     } else if (
       step.operation === "update" &&

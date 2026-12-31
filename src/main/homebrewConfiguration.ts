@@ -54,6 +54,7 @@ function safePath(value: string): string | undefined {
 const reasonKinds = new Set<HomebrewConfigurationReason["kind"]>([
   "sudo-askpass",
   "interaction-policy",
+  "version-override",
   "reserved-askpass",
   "unsupported-content",
   "invalid-assignment",
@@ -143,10 +144,9 @@ function assignments(content: Buffer, file: string): Map<string, string> {
       );
     const key = match[1]!,
       value = match[2]!;
-    if (
-      key === "HOMEBREW_VERSION" ||
-      ((key === "HOMEBREW_NO_SUDO" || key === "HOMEBREW_NO_AUTO_UPDATE") && value !== "1")
-    )
+    if (key === "HOMEBREW_VERSION")
+      throw new UnsupportedConfiguration("conflict", fileReason("version-override", file));
+    if ((key === "HOMEBREW_NO_SUDO" || key === "HOMEBREW_NO_AUTO_UPDATE") && value !== "1")
       throw new UnsupportedConfiguration("conflict", fileReason("interaction-policy", file));
     if (key === "SUDO_ASKPASS" || key.startsWith("HOMEBREW_BASELINE_ASKPASS_"))
       throw new UnsupportedConfiguration(
