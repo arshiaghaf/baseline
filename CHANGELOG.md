@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026.1231.1 — 2026-12-31
+
+### Highlights
+
+- Removed the administrator password prompt and native askpass helper. Baseline no longer collects Mac passwords or forwards them to subprocesses. Verified unprivileged Homebrew operations stay in-app; privileged or unsupported operations are deferred to graphical next steps. ([#473](https://github.com/arshiaghaf/baseline/pull/473))
+
+### Added
+
+- A Next steps section in the main window and menu bar for deferred installs, updates, and removals, with verified links to the app, developer website, or Homebrew listing. ([#473](https://github.com/arshiaghaf/baseline/pull/473))
+- Homebrew preflight validation for package identity, pins, installed and target versions, and recipe checksums. Homebrew 7.0.7+ is required for mutations; older or unrecognized versions remain read-only. ([#473](https://github.com/arshiaghaf/baseline/pull/473))
+- Cask recipe and receipt verification, distinguishing installed app versions from Homebrew receipt versions. ([#473](https://github.com/arshiaghaf/baseline/pull/473))
+
+### Fixed
+
+- Homebrew commands run without sudo or interactive input, with inherited askpass variables removed. Conflicting environment settings and unsupported installer artifacts are deferred rather than overridden. ([#473](https://github.com/arshiaghaf/baseline/pull/473))
+- App Store updates use unprivileged mas where supported, otherwise route to the App Store. ([#473](https://github.com/arshiaghaf/baseline/pull/473))
+- Graphical handoffs are revalidated against current metadata and app identity, and no longer count as successful updates without verified version or receipt changes. ([#473](https://github.com/arshiaghaf/baseline/pull/473))
+- Batch updates continue with independent casks when formula updates are deferred. Approved targets are rechecked before execution. ([#473](https://github.com/arshiaghaf/baseline/pull/473))
+- Deferred CLI operations return `requires-user-action` (exit code 3), without the obsolete administrator prompt state. ([#473](https://github.com/arshiaghaf/baseline/pull/473))
+- Fixed a race where delayed macOS focus-loss events could cancel a pending menu-bar reopening. ([#477](https://github.com/arshiaghaf/baseline/pull/477))
+- Simplified the native Sparkle update alert by hiding embedded release notes. The published changelog and signed feed remain available. ([#478](https://github.com/arshiaghaf/baseline/pull/478))
+
 ## 0.13.3 — 2026-12-28
 
 ### Highlights
